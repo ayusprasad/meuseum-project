@@ -10,3 +10,4 @@ data/images/
 data/qrs/
 data/vectors/
 data/models/
+data/*.log

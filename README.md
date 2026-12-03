@@ -24,6 +24,8 @@ The workspace already has the database, generated media, local model cache, fron
 
 Open [http://localhost:5173](http://localhost:5173). A sample directly shareable page is [Shah Jahan](http://localhost:5173/artifact/CMA-101358). Leave the backend and frontend windows running. The app does not visit the URLs embedded in QR codes; it compares their normalized text to the local index.
 
+Alternatively run **`./scripts/dev.ps1`** from the project directory. It checks the local Ollama model, starts the backend and frontend if needed, waits for the API to warm, and prints the local URLs. Keep the PowerShell window open; Ctrl+C stops the services it started. Existing services on those ports are reused and may need to be restarted after code changes.
+
 For a fresh installation, install Python 3.11 and Node.js, then:
 
 ```powershell
@@ -52,7 +54,7 @@ The loader hashes input PDFs and skips unchanged records, and the vector builder
 
 ## Phone and HTTPS
 
-Camera access needs `localhost` or HTTPS and permission from the visitor. For a phone, create a locally trusted certificate covering the computer's LAN hostname/IP (for example with mkcert), install its local CA certificate on the phone, and then set `VITE_HTTPS_KEY` and `VITE_HTTPS_CERT` to the key and certificate paths before starting the frontend. Open `https://<computer-LAN-address>:5173` on the same network. The Vite server proxies `/api` and `/media` to the local backend. Only use a network you trust. Upload and paste are available when camera access is unavailable.
+Camera access needs `localhost` or HTTPS and permission from the visitor. For a phone, create a locally trusted certificate covering the computer's LAN hostname/IP (for example with mkcert), install its local CA certificate on the phone, and then set `VITE_HTTPS_KEY` and `VITE_HTTPS_CERT` to the key and certificate paths before starting the frontend. Run `./scripts/dev.ps1 -Https` and open `https://<computer-LAN-address>:5173` on the same network. The Vite server proxies `/api` and `/media` to the local backend. Only use a network you trust. Upload and paste are available when camera access is unavailable. Phone HTTPS has not yet been verified on a physical device.
 
 ## Retrieval profile (local Qwen model resident)
 
