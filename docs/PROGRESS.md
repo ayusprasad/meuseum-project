@@ -15,6 +15,6 @@
 
 ## TODO
 
-- Step 3: run the specified latency and retrieval comparison benchmarks.
+- Step 3: `scripts/bench_latency.py` is running the requested 108-request benchmark and checkpointing to `docs/latency_results.jsonl`; final summaries, matched 2-versus-3 comparison and cache/budget analysis remain outstanding. To resume an interrupted run, use `python scripts/bench_latency.py --resume` with the project runtime configured.
 - Step 4: replace the judge with deterministic grading, run evaluation and generate review material.
 - Steps 5–8: groundedness, launcher, browser verification and hardening; consider OpenVINO only if the specified measured gate is met.
