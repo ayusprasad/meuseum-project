@@ -38,3 +38,15 @@ def test_status_arrives_before_token_and_field_has_no_model(monkeypatch):
         trace=next(json.loads(line[6:]) for block in response.text.split('\n\n') if block.startswith('event: trace') for line in block.splitlines() if line.startswith('data: '))
         assert trace['branch']=='structured_fast_path' and trace['llm_calls']==0
         assert trace['status_ms']<300
+
+def test_failed_warm_is_silent(monkeypatch):
+    async def startup(client,question,context):yield 'ready'
+    async def fail(client,prefix):raise main.ProviderError('unavailable')
+    monkeypatch.setattr(main,'stream_answer',startup);monkeypatch.setattr(main,'warm_prefix',fail)
+    with TestClient(main.app) as client:
+        main.limits.clear()
+        assert client.post('/api/artifacts/CMA-101358/warm').json()['status']=='scheduled'
+        deadline=time.time()+3
+        while main.state['warm_task'] and not main.state['warm_task'].done() and time.time()<deadline:time.sleep(.02)
+        assert main.state['warm_task'].done() and main.state['warm_task'].exception() is None
+        assert client.get('/api/artifacts/CMA-101358').status_code==200
