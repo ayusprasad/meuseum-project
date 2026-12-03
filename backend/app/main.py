@@ -130,6 +130,8 @@ def event(kind,data): return f'event: {kind}\ndata: {json.dumps(data,ensure_asci
 @app.post('/api/chat')
 async def chat(body:Chat):
     if body.artifact_id not in state['records']: raise HTTPException(404,'Artifact not found')
+    # A completed chat may replace the provider's single-slot prompt prefix.
+    state['last_warmed']=None
     state['chat_active']+=1
     async def generate():
         answer='';stats={'llm_calls':0}; context_token=request_stats.set(stats);started=time.perf_counter()

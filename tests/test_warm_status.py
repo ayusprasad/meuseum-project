@@ -1,0 +1,40 @@
+import asyncio
+import json
+import threading
+import time
+from fastapi.testclient import TestClient
+import backend.app.main as main
+
+def test_warm_dedup_skip_and_failure(monkeypatch):
+    started=threading.Event();release=threading.Event();calls=[]
+    async def warm(client,prefix):
+        calls.append(prefix);started.set()
+        while not release.is_set():await asyncio.sleep(.01)
+    async def startup(client,question,context):yield 'ready'
+    monkeypatch.setattr(main,'stream_answer',startup)
+    monkeypatch.setattr(main,'warm_prefix',warm)
+    with TestClient(main.app) as client:
+        first=client.post('/api/artifacts/CMA-101358/warm');assert first.json()['status']=='scheduled'
+        assert started.wait(3)
+        assert client.post('/api/artifacts/CMA-101358/warm').json()['status']=='busy'
+        release.set()
+        deadline=time.time()+3
+        while not main.state.get('last_warmed') and time.time()<deadline:time.sleep(.02)
+        assert client.post('/api/artifacts/CMA-101358/warm').json()['status']=='already warm'
+        assert len(calls)==1
+        main.state['chat_active']=1
+        assert client.post('/api/artifacts/CMA-102578/warm').json()['status']=='busy'
+        main.state['chat_active']=0
+        assert client.post('/api/artifacts/unknown/warm').status_code==404
+
+def test_status_arrives_before_token_and_field_has_no_model(monkeypatch):
+    async def startup(client,question,context):yield 'ready'
+    monkeypatch.setattr(main,'stream_answer',startup)
+    monkeypatch.setattr(main.config,'DEBUG_TRACE',True)
+    with TestClient(main.app) as client:
+        main.limits.clear()
+        response=client.post('/api/chat',json={'artifact_id':'CMA-101358','question':'What materials were used?'})
+        assert response.text.index('event: status')<response.text.index('event: token')
+        trace=next(json.loads(line[6:]) for block in response.text.split('\n\n') if block.startswith('event: trace') for line in block.splitlines() if line.startswith('data: '))
+        assert trace['branch']=='structured_fast_path' and trace['llm_calls']==0
+        assert trace['status_ms']<300
