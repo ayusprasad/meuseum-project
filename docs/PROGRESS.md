@@ -4,6 +4,7 @@
 
 - Step 0: initialized Git and committed the existing workspace as `wip: latency changes (unverified)`. Secrets, generated indexes, model weights and dependencies remain ignored.
 - Step 0: existing tests: 17 passed; configured local generation and fast-model JSON smoke requests completed successfully on this machine.
+- Step 1: constrained corrective calls; explicit off-topic and very-low-scoring questions refuse without an LLM call, ambiguous questions use one grader, and borderline incorrect questions use at most one rewrite followed by conservative refusal. Existing branch tests and an off-topic regression pass; full suite: 18 passed. This conservatively sacrifices answers recovered only by rewrite, a quality trade-off requiring evaluation.
 
 ## PARTIAL
 
@@ -13,7 +14,6 @@
 
 ## TODO
 
-- Step 1: bound corrective LLM calls and regression-test each branch.
 - Step 2: verify warm deduplication, field path and status UI.
 - Step 3: run the specified latency and retrieval comparison benchmarks.
 - Step 4: replace the judge with deterministic grading, run evaluation and generate review material.

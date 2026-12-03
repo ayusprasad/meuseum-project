@@ -141,6 +141,7 @@ async def chat(body:Chat):
         try:
             question=' '.join(body.question.split()); visitor_question=question;r=state['records'][body.artifact_id]
             configured=bool(config.LLM_BASE_URL and config.LLM_MODEL)
+            followup=bool(body.history and re.search(r'\b(it|its|they|them|their|this|that|these|those|he|she|his|her)\b',question,re.I))
             mentioned_ids={x.upper() for x in re.findall(r'\b(?:CMA|WAM)-\d+\b',question,re.I)}
             foreign_ids={x for x in mentioned_ids if x in state['records'] and x!=body.artifact_id}
             if not foreign_ids:
@@ -157,13 +158,11 @@ async def chat(body:Chat):
                 yield status('structured_fast_path',[1]);mark_first();yield event('token',exact);yield event('sources',[1])
                 if config.DEBUG_TRACE:yield event('trace',{'branch':'structured_fast_path','initial_branch':'structured_fast_path','llm_calls':0,'ttft_ms':stats['ttft_ms'],'status_ms':stats['status_ms'],'retrieval_ms':0,'context':chunks_context(details),'chunks':[{'page':1,'section':'details'}]})
                 yield event('done',{});return
-            if configured and re.search(r'[^\x00-\x7f]',question):
-                translated=await fast_json(state['client'],'Translate the visitor question to English for searching. Preserve its meaning. Return {"question": string}.',{'question':question})
-                if translated and isinstance(translated.get('question'),str):question=translated['question'][:2000]
-            followup=bool(body.history and re.search(r'\b(it|its|they|them|their|this|that|these|those|he|she|his|her)\b',question,re.I))
-            if followup and configured:
-                condensed=await fast_json(state['client'],'Rewrite the visitor follow-up as a standalone question using the history. Return {"question": string}.',{'question':question,'history':[x.model_dump() for x in body.history[-8:]]})
-                if condensed and isinstance(condensed.get('question'),str): question=condensed['question'][:2000]
+            if followup:
+                # Include the most recent visitor question as retrieval context without
+                # spending a model call before the relevance decision.
+                previous=next((x.text for x in reversed(body.history[-8:]) if x.role=='user'),'')
+                if previous:question=question+' '+previous[:300]
             chunks=[{'page':1,'text':r['title']+'. '+' '.join(f'{k}: {v}.' for k,v in details.items()),'section':'details'}]+state['chunks'][body.artifact_id]
             retrieval_started=time.perf_counter()
             result=await asyncio.to_thread(plan,question,chunks,state['models'],body.artifact_id)
@@ -172,16 +171,20 @@ async def chat(body:Chat):
             budget=config.BROAD_CONTEXT_BUDGET if is_broad(question) else config.CONTEXT_BUDGET
             result['context'],result['pages']=select_context(question,result['ranked'],budget)
             yield status(original_branch,result['pages'] if original_branch!='INCORRECT' else [],tentative=original_branch!='CORRECT')
-            if configured and result['branch']=='AMBIGUOUS':
+            off_topic=bool(re.search(r'\b(?:weather|horoscope|stock price|football score|write (?:me )?a poem|recipe|bitcoin)\b',visitor_question,re.I)) and not followup
+            if off_topic or result['score']<config.T_VERY_LOW:
+                result['branch']='INCORRECT';corrective='immediate low-confidence or off-topic refusal'
+            elif configured and result['branch']=='AMBIGUOUS':
+                grade=await fast_json(state['client'],'Decide whether the museum context contains evidence sufficient to answer the question. Return {"supported": true or false}.',{'question':question,'context':result['context']})
+                # A malformed grader result does not override the reranker's band;
+                # an ambiguous verdict is conservatively refused.
+                result['branch']='CORRECT' if grade and grade.get('supported') is True else 'INCORRECT'
+                corrective='LLM graded' if grade else 'grader invalid; ambiguous reranker verdict retained for refusal'
+            elif configured and result['branch']=='INCORRECT':
                 rewrite=await fast_json(state['client'],'Rewrite this question once for searching the museum record. Preserve its intent. Return {"question": string}.',{'question':question,'artifact':r['title']})
                 if rewrite and isinstance(rewrite.get('question'),str) and rewrite['question'].strip():
-                    result=await asyncio.to_thread(plan,rewrite['question'][:2000],chunks,state['models'],body.artifact_id)
-                    result['context'],result['pages']=select_context(question,result['ranked'],budget)
-                    corrective='rewritten same-document search'
-                if result['branch']=='AMBIGUOUS':
-                    grade=await fast_json(state['client'],'Decide whether the museum context contains evidence sufficient to answer the question. Return {"supported": true or false}.',{'question':question,'context':result['context']})
-                    result['branch']='CORRECT' if grade and grade.get('supported') is True else 'INCORRECT'
-                    corrective+='; LLM graded' if grade else '; grader unavailable; refused'
+                    retried=await asyncio.to_thread(plan,rewrite['question'][:2000],chunks,state['models'],body.artifact_id)
+                    corrective='rewritten search; conservative refusal' if retried['branch']!='CORRECT' else 'rewritten search found evidence; conservative refusal'
             cache_key=(body.artifact_id,question.casefold())
             direct=offline_answer(question,details) if not configured else None
             cached=state['cache'].get(cache_key) if configured and not followup and config.ENABLE_ANSWER_CACHE else None
@@ -192,7 +195,8 @@ async def chat(body:Chat):
                 result['pages']=[1]
                 mark_first();yield event('token',answer)
             elif result['branch']!='CORRECT' or not result['context']:
-                answer="I don't know; the museum records available for this object don't cover that question. Try asking about its materials, date, or origin."
+                suggestions=json.loads(r['questions'])[:3]
+                answer="I don't know; the museum records available for this object don't cover that question. Try asking: "+' '.join(suggestions)
                 mark_first();yield event('token',answer)
             elif configured:
                 async for token in stream_answer(state['client'],visitor_question,result['context'],record_prefix=artifact_prefix(r),history=[x.model_dump() for x in body.history[-8:]]):

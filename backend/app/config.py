@@ -14,6 +14,7 @@ LLM_MODEL=os.getenv('LLM_MODEL','')
 LLM_FAST_MODEL=os.getenv('LLM_FAST_MODEL') or LLM_MODEL
 T_HIGH=float(os.getenv('T_HIGH','0.65'))
 T_LOW=float(os.getenv('T_LOW','0.25'))
+T_VERY_LOW=float(os.getenv('T_VERY_LOW','0.000014'))
 DEBUG_TRACE=os.getenv('DEBUG_TRACE','false').lower()=='true'
 ENABLE_LOCAL_MODELS=os.getenv('ENABLE_LOCAL_MODELS','false').lower()=='true'
 CONTEXT_BUDGET=int(os.getenv('CONTEXT_BUDGET','350'))

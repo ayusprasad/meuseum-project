@@ -100,5 +100,16 @@ def test_corrective_branches_with_mock_provider(client, monkeypatch, branch):
     response=client.post('/api/chat',json={'artifact_id':'CMA-101358','question':'A unique question?'})
     assert response.status_code==200 and 'event: done' in response.text
     if branch=='CORRECT': assert calls==['generate']
-    elif branch=='AMBIGUOUS': assert calls==['fast','fast','generate']
-    else: assert calls==[] and "don't know" in response.text.lower()
+    elif branch=='AMBIGUOUS': assert calls==['fast','generate']
+    else: assert calls==['fast'] and "don't know" in response.text.lower()
+
+def test_off_topic_uses_no_llm(client,monkeypatch):
+    import backend.app.main as main
+    calls=[]
+    monkeypatch.setattr(main.config,'LLM_BASE_URL','http://provider.invalid')
+    monkeypatch.setattr(main.config,'LLM_MODEL','mock')
+    monkeypatch.setattr(main,'plan',lambda *args:{'branch':'AMBIGUOUS','score':.5,'context':'','pages':[],'ranked':[]})
+    async def fast(*args):calls.append('llm');return None
+    monkeypatch.setattr(main,'fast_json',fast);main.limits.clear()
+    response=client.post('/api/chat',json={'artifact_id':'CMA-101358','question':'What is the weather today?'})
+    assert response.status_code==200 and calls==[] and "don't know" in response.text.lower()
