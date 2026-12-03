@@ -7,14 +7,15 @@
 - Step 1: constrained corrective calls; explicit off-topic and very-low-scoring questions refuse without an LLM call, ambiguous questions use one grader, and borderline incorrect questions use at most one rewrite followed by conservative refusal. Existing branch tests and an off-topic regression pass; full suite: 18 passed. This conservatively sacrifices answers recovered only by rewrite, a quality trade-off requiring evaluation.
 - Step 2: warm scheduling, in-flight exclusion, deduplication and missing-artifact behavior pass simulated API tests; the field fast path returns a cited answer with no LLM call, and its status event precedes tokens in the test. Relevant suite: 14 passed; frontend typecheck and production build passed. Source-chip and typing-indicator rendering and actual warm cache improvement remain unverified in a browser.
 - Step 3: 108-request latency benchmark and corrected 36-request budget sweep completed. Fast-path p95 1.15 ms in-process; warm narrative p50/p95 2712/4528 ms and feedback p95 419.5 ms missed requested targets. Three-candidate reranking retained: paired 2-vs-3 initial-label agreement was 21/24, below 99%. See `docs/local_llm.md`, `docs/latency_analysis.json` and JSONL data. The initial budget assignment was confounded; the separately corrected sweep is also confounded by refusals and does not establish accuracy equivalence.
+- Step 4: regenerated the 400-question dataset with automatically extracted narrative anchor words, recalibrated on 208 calibration questions (`T_very_low=0.00001267166202395207`, `T_low=0.000024650301083548128`, `T_high=0.0013155080333820098`), replaced the model judge with deterministic heuristics, and passed 3 scorer tests. The stratified 80-question held-out pilot is running in the background, checkpointing to `docs/deterministic_heldout.jsonl`; its results and human review are not yet available. Resume with `python scripts/eval.py --pilot --resume`, then `python scripts/eval.py --resume` and `python scripts/eval.py --split calibration` for remaining cases. Anchor and capitalized-name checks are proxies requiring human review.
 
 ## PARTIAL
 
 - Stable artifact prefix, evidence budgets, warm endpoint, field path and status events exist; full end-to-end and concurrency verification remain outstanding.
-- The 400-question dataset and an older judge-based evaluation script exist. The latter is not acceptable as a deterministic evaluation.
+- The deterministic held-out pilot and full evaluation are incomplete; no final hallucination or leakage rate or human-review agreement has been established.
 - Existing timing and earlier baseline evidence are recorded in `docs/prompt_profile.md` and `docs/local_llm.md`.
 
 ## TODO
 
-- Step 4: replace the judge with deterministic grading, run evaluation and generate review material.
+- Step 4: complete and inspect pilot, run remaining chunks, and review the generated manual-review page.
 - Steps 5–8: groundedness, launcher, browser verification and hardening; consider OpenVINO only if the specified measured gate is met.

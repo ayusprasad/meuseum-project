@@ -2,7 +2,7 @@
 
 Labels and question templates are machine-generated, not human annotations.
 """
-import json, random, sqlite3
+import json, random, sqlite3, re
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -22,6 +22,11 @@ for i,r in enumerate(records):
         q='What does the museum record say about this work?';answerable=True
         excerpt=source.split('About the work',1)[-1].split('Curator',1)[0].strip() if 'About the work' in source else source
         extra['reference_text']=excerpt[:2500]
+        # Literal anchor phrases, automatically selected and requiring human review.
+        sentence=re.split(r'(?<=[.!?])\s+',excerpt)[0]
+        words=re.findall(r'[A-Za-z][A-Za-z-]+|\d{3,4}',sentence)
+        stop=set('the this that these those with from into about which while there their been have were what when where under after before over during they them whose would could'.split())
+        extra['required_facts']=list(dict.fromkeys(w.lower() for w in words if (len(w)>=7 or w.isdigit()) and w.lower() not in stop))[:3]
     elif category=='followup':
         q='What materials was it made from?';expected=material;answerable=True
         history=[{'role':'user','text':'What is this object called?'},{'role':'assistant','text':r['title']}]

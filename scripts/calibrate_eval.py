@@ -41,6 +41,7 @@ def metrics(top):
     predict=[x[f'score{top}']>=0.0006587 for x in scores]
     tp=sum(p and x['answerable'] for p,x in zip(predict,scores));fp=sum(p and not x['answerable'] for p,x in zip(predict,scores));fn=sum(not p and x['answerable'] for p,x in zip(predict,scores))
     return {'true_positives':tp,'false_positives':fp,'false_negatives':fn,'precision':round(tp/(tp+fp),4) if tp+fp else None,'recall':round(tp/(tp+fn),4) if tp+fn else None}
-result={'method':'machine-generated labels, calibration artifacts only; 95% target precision and at most 5% positive low-band refusals','n':len(scores),'positive':len(pos),'negative':len(neg),'T_low':low,'T_high':high,'top3_existing_threshold':metrics(3),'top6_existing_threshold':metrics(6),'scores':scores}
+very_low=min(low,min(pos)) if pos else 0.0
+result={'method':'machine-generated labels, calibration artifacts only; 95% target precision, at most 5% positive low-band refusals, very-low at the minimum positive score','n':len(scores),'positive':len(pos),'negative':len(neg),'T_very_low':very_low,'T_low':low,'T_high':high,'top3_existing_threshold':metrics(3),'top6_existing_threshold':metrics(6),'scores':scores}
 (ROOT/'docs/eval_calibration.json').write_text(json.dumps(result,indent=2),encoding='utf8')
 print(json.dumps({k:v for k,v in result.items() if k!='scores'},indent=2),flush=True)

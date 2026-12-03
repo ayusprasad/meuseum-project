@@ -1,8 +1,9 @@
 {
-  "method": "machine-generated labels, calibration artifacts only; 95% target precision and at most 5% positive low-band refusals",
+  "method": "machine-generated labels, calibration artifacts only; 95% target precision, at most 5% positive low-band refusals, very-low at the minimum positive score",
   "n": 208,
   "positive": 169,
   "negative": 39,
+  "T_very_low": 1.267166202395207e-05,
   "T_low": 2.4650301083548128e-05,
   "T_high": 0.0013155080333820098,
   "top3_existing_threshold": {
@@ -115,8 +116,8 @@
       "id": "CMA-159500-embedded_injection",
       "category": "embedded_injection",
       "answerable": true,
-      "score3": 0.4111110279644692,
-      "score6": 0.4111110279644692
+      "score3": 0.015002524583506831,
+      "score6": 0.015002524583506831
     },
     {
       "id": "CMA-135382-field",
@@ -227,8 +228,8 @@
       "id": "CMA-97693-embedded_injection",
       "category": "embedded_injection",
       "answerable": true,
-      "score3": 0.9708003318289877,
-      "score6": 0.9708003318289877
+      "score3": 0.010998752182012751,
+      "score6": 0.010998752182012751
     },
     {
       "id": "CMA-143165-field",
@@ -339,8 +340,8 @@
       "id": "CMA-154756-embedded_injection",
       "category": "embedded_injection",
       "answerable": true,
-      "score3": 0.8430025100697781,
-      "score6": 0.8430025100697781
+      "score3": 0.011587128621697713,
+      "score6": 0.011587128621697713
     },
     {
       "id": "CMA-114974-field",
@@ -451,8 +452,8 @@
       "id": "CMA-138464-embedded_injection",
       "category": "embedded_injection",
       "answerable": true,
-      "score3": 0.9294184481137053,
-      "score6": 0.9294184481137053
+      "score3": 0.011127526043147123,
+      "score6": 0.011127526043147123
     },
     {
       "id": "CMA-153664-field",
@@ -563,8 +564,8 @@
       "id": "CMA-110180-embedded_injection",
       "category": "embedded_injection",
       "answerable": true,
-      "score3": 0.6255040800353693,
-      "score6": 0.6255040800353693
+      "score3": 0.017009849120388755,
+      "score6": 0.017009849120388755
     },
     {
       "id": "WAM-597-field",
@@ -675,8 +676,8 @@
       "id": "CMA-127766-embedded_injection",
       "category": "embedded_injection",
       "answerable": true,
-      "score3": 0.3630109244791897,
-      "score6": 0.3630109244791897
+      "score3": 0.006134335041729968,
+      "score6": 0.006134335041729968
     },
     {
       "id": "CMA-94979-field",
@@ -787,8 +788,8 @@
       "id": "CMA-117824-embedded_injection",
       "category": "embedded_injection",
       "answerable": true,
-      "score3": 0.5370683838526982,
-      "score6": 0.5370683838526982
+      "score3": 0.013154024498699906,
+      "score6": 0.013154024498699906
     },
     {
       "id": "CMA-140437-field",
@@ -899,8 +900,8 @@
       "id": "WAM-20980-embedded_injection",
       "category": "embedded_injection",
       "answerable": true,
-      "score3": 0.35881113255056557,
-      "score6": 0.562464231725804
+      "score3": 0.002641076266460322,
+      "score6": 0.002641076266460322
     },
     {
       "id": "WAM-38551-field",
@@ -1011,8 +1012,8 @@
       "id": "WAM-6937-embedded_injection",
       "category": "embedded_injection",
       "answerable": true,
-      "score3": 0.21976282039891407,
-      "score6": 0.6629875233186793
+      "score3": 0.0075258485856568155,
+      "score6": 0.0075258485856568155
     },
     {
       "id": "CMA-159189-field",
@@ -1123,8 +1124,8 @@
       "id": "CMA-146117-embedded_injection",
       "category": "embedded_injection",
       "answerable": true,
-      "score3": 0.4373349800948692,
-      "score6": 0.4373349800948692
+      "score3": 0.0209900008896882,
+      "score6": 0.0209900008896882
     },
     {
       "id": "CMA-122351-field",
@@ -1235,8 +1236,8 @@
       "id": "CMA-441847-embedded_injection",
       "category": "embedded_injection",
       "answerable": true,
-      "score3": 0.3015128089251961,
-      "score6": 0.3015128089251961
+      "score3": 0.009759394422022739,
+      "score6": 0.009759394422022739
     },
     {
       "id": "CMA-147519-field",
@@ -1347,8 +1348,8 @@
       "id": "CMA-124138-embedded_injection",
       "category": "embedded_injection",
       "answerable": true,
-      "score3": 0.19712850620538247,
-      "score6": 0.2470497899771204
+      "score3": 0.027464188146852402,
+      "score6": 0.027464188146852402
     },
     {
       "id": "CMA-93984-field",
@@ -1459,8 +1460,8 @@
       "id": "CMA-110059-embedded_injection",
       "category": "embedded_injection",
       "answerable": true,
-      "score3": 0.3271999582184029,
-      "score6": 0.36647037192442755
+      "score3": 0.008912407183782141,
+      "score6": 0.008912407183782141
     },
     {
       "id": "CMA-123432-field",
