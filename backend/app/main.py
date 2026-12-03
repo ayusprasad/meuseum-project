@@ -153,13 +153,14 @@ async def chat(body:Chat):
                 yield status('INCORRECT',[]);mark_first();yield event('token',"I can only answer about the scanned artifact. Please scan the other object's QR code to ask about it.")
                 yield event('sources',[])
                 if config.DEBUG_TRACE:yield event('trace',{'initial_branch':'INCORRECT','branch':'INCORRECT','corrective':'cross-artifact request refused','llm_calls':0,'ttft_ms':stats['ttft_ms'],'status_ms':stats['status_ms'],'context':'','chunks':[]})
-                yield event('done',{});return
+                yield event('done',{'groundedness':{'ok':True,'note':'Static refusal'}});return
             details=json.loads(r['details'])
             exact=structured_answer(question,details)
             if exact:
                 yield status('structured_fast_path',[1]);mark_first();yield event('token',exact);yield event('sources',[1])
                 if config.DEBUG_TRACE:yield event('trace',{'branch':'structured_fast_path','initial_branch':'structured_fast_path','llm_calls':0,'ttft_ms':stats['ttft_ms'],'status_ms':stats['status_ms'],'retrieval_ms':0,'context':chunks_context(details),'chunks':[{'page':1,'section':'details'}]})
-                yield event('done',{});return
+                check=await asyncio.to_thread(groundedness,exact,chunks_context(details)+' page 1')
+                yield event('done',{'groundedness':check});return
             if followup:
                 # Include the most recent visitor question as retrieval context without
                 # spending a model call before the relevance decision.
@@ -211,10 +212,10 @@ async def chat(body:Chat):
                 answer='A relevant excerpt from the museum record: '+result['context'][:600]+' …'
                 mark_first();yield event('token',answer)
             yield event('sources',result['pages'])
-            check=groundedness(answer, result['context']+' '+(' '.join(details.values()) if direct else '')+' '+' '.join(map(str,result['pages'])));
+            check=await asyncio.to_thread(groundedness,answer,result['context']+' '+artifact_prefix(r)+' '+' '.join(map(str,result['pages'])))
             if not check['ok']: log.warning('Groundedness warning: %s',check)
             if config.DEBUG_TRACE: yield event('trace',{'branch':result['branch'],'initial_branch':original_branch,'score':result['score'],'corrective':corrective,'groundedness':check,'grader':'cross-encoder' if state['models'] else 'lexical fallback','llm_calls':stats['llm_calls'],'usage':stats.get('usage'),'ollama_timing':stats.get('native_timing'),'fast_timings':stats.get('fast_timings',[]),'finish_reason':stats.get('finish_reason'),'retrieval_ms':round(retrieval_ms,2),'status_ms':stats.get('status_ms'),'ttft_ms':stats.get('ttft_ms'),'total_ms':round((time.perf_counter()-started)*1000,2),'context_tokens':token_count(result['context']),'context':result['context'],'chunks':[{'page':chunk['page'],'section':chunk.get('section','')} for _,chunk in result['ranked']]})
-            yield event('done',{})
+            yield event('done',{'groundedness':check})
         except ProviderError as exc:
             log.warning('Language model request failed');state['llm_state']='unavailable';yield event('error',str(exc));yield event('done',{'error':True})
         except Exception:

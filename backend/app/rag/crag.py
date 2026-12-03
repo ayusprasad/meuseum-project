@@ -14,6 +14,12 @@ def plan(question, chunks, models=None, ident=None):
     return {'branch':branch,'score':score,'context':context,'pages':pages,'ranked':ranked}
 
 def groundedness(answer, context):
+    """Conservative surface-form check; not a semantic entailment model."""
+    def norm(value):return ' '.join(re.findall(r'\w+',value.casefold()))
+    support=' '+norm(context)+' '
     numbers=re.findall(r'\b\d+(?:[.,:/-]\d+)*\b',answer)
-    missing=[n for n in numbers if n not in context]
-    return {'ok':not missing,'unsupported_numbers':missing,'note':'Number check only; not a complete factuality check'}
+    missing=[n for n in numbers if ' '+norm(n)+' ' not in support]
+    ignored={'the','this','that','these','those','it','its','i','a','an','according','museum','record','records','page','however','although','in','on','of','for','from','with','by','there','no','yes','not','because','based','unfortunately','please','try','what','when','where','who','materials','date','dimensions','artwork','object','work','sculpture','painting'}
+    names=re.findall(r'\b[A-Z][a-z]+(?:[’\'-][A-Z]?[a-z]+)*(?:\s+[A-Z][a-z]+(?:[’\'-][A-Z]?[a-z]+)*)*\b',answer)
+    unsupported=[n for n in names if n.casefold() not in ignored and ' '+norm(n)+' ' not in support]
+    return {'ok':not missing and not unsupported,'unsupported_numbers':list(dict.fromkeys(missing)), 'unsupported_names':list(dict.fromkeys(unsupported)), 'note':'Surface-form heuristic; not a factuality guarantee'}
