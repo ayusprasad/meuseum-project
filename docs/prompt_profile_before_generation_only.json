@@ -1,0 +1,211 @@
+{
+  "before_ps": {
+    "models": [
+      {
+        "name": "qwen2.5:1.5b-instruct-q4_K_M",
+        "model": "qwen2.5:1.5b-instruct-q4_K_M",
+        "size": 1112318934,
+        "digest": "65ec06548149b04c096a120e4a6da9d4017ea809c91734ea5631e89f96ddc57b",
+        "details": {
+          "parent_model": "",
+          "format": "gguf",
+          "family": "qwen2",
+          "families": [
+            "qwen2"
+          ],
+          "parameter_size": "1.5B",
+          "quantization_level": "Q4_K_M"
+        },
+        "expires_at": "2026-12-04T22:04:25.2355839+05:30",
+        "size_vram": 0,
+        "context_length": 2048,
+        "runner": "llamacpp"
+      }
+    ]
+  },
+  "after_ps": {
+    "models": [
+      {
+        "name": "qwen2.5:1.5b-instruct-q4_K_M",
+        "model": "qwen2.5:1.5b-instruct-q4_K_M",
+        "size": 1112318934,
+        "digest": "65ec06548149b04c096a120e4a6da9d4017ea809c91734ea5631e89f96ddc57b",
+        "details": {
+          "parent_model": "",
+          "format": "gguf",
+          "family": "qwen2",
+          "families": [
+            "qwen2"
+          ],
+          "parameter_size": "1.5B",
+          "quantization_level": "Q4_K_M"
+        },
+        "expires_at": "2026-12-04T22:05:35.9514831+05:30",
+        "size_vram": 0,
+        "context_length": 2048,
+        "runner": "llamacpp"
+      }
+    ]
+  },
+  "requests": [
+    {
+      "category": "factual",
+      "id": "CMA-159840",
+      "question": "What materials were used?",
+      "ttft_ms": 1138.5,
+      "total_ms": 1408.4,
+      "retrieval_ms": 114.96,
+      "llm_calls": 1,
+      "ollama_timing": {
+        "prompt_eval_count": 181,
+        "prompt_eval_duration": 741867000,
+        "load_duration": 3458400,
+        "eval_count": 9,
+        "eval_duration": 268885000,
+        "total_duration": 1017518300
+      },
+      "answer": "The sculpture was made from schist."
+    },
+    {
+      "category": "factual",
+      "id": "CMA-101358",
+      "question": "What materials were used?",
+      "ttft_ms": 1253.0,
+      "total_ms": 1807.2,
+      "retrieval_ms": 151.62,
+      "llm_calls": 1,
+      "ollama_timing": {
+        "prompt_eval_count": 212,
+        "prompt_eval_duration": 1079115000,
+        "load_duration": 7910900,
+        "eval_count": 17,
+        "eval_duration": 553252000,
+        "total_duration": 1649714200
+      },
+      "answer": "The painting was created using gum tempera, ink, and gold on paper."
+    },
+    {
+      "category": "factual",
+      "id": "CMA-102578",
+      "question": "What materials were used?",
+      "ttft_ms": 1639.5,
+      "total_ms": 2202.6,
+      "retrieval_ms": 126.37,
+      "llm_calls": 1,
+      "ollama_timing": {
+        "prompt_eval_count": 265,
+        "prompt_eval_duration": 1490341000,
+        "load_duration": 8467000,
+        "eval_count": 17,
+        "eval_duration": 562132000,
+        "total_duration": 2070109900
+      },
+      "answer": "The painting \"Portrait of Dora Wheeler\" was created using oil on canvas."
+    },
+    {
+      "category": "factual",
+      "id": "CMA-103669",
+      "question": "What materials were used?",
+      "ttft_ms": 1271.4,
+      "total_ms": 2161.7,
+      "retrieval_ms": 151.54,
+      "llm_calls": 1,
+      "ollama_timing": {
+        "prompt_eval_count": 207,
+        "prompt_eval_duration": 1097108000,
+        "load_duration": 6778100,
+        "eval_count": 27,
+        "eval_duration": 888756000,
+        "total_duration": 2003149500
+      },
+      "answer": "The materials used in the Long-necked Bottle with Incised Floral Design are celadon ware with incised and carved decoration."
+    },
+    {
+      "category": "factual",
+      "id": "CMA-105998",
+      "question": "What materials were used?",
+      "ttft_ms": 936.1,
+      "total_ms": 1284.0,
+      "retrieval_ms": 146.19,
+      "llm_calls": 1,
+      "ollama_timing": {
+        "prompt_eval_count": 159,
+        "prompt_eval_duration": 766906000,
+        "load_duration": 8432600,
+        "eval_count": 11,
+        "eval_duration": 345975000,
+        "total_duration": 1131007900
+      },
+      "answer": "The materials used in the sculpture are dolomite."
+    },
+    {
+      "category": "narrative",
+      "id": "CMA-159840",
+      "question": "What does the museum record say about this work?",
+      "ttft_ms": 243.4,
+      "total_ms": 4558.0,
+      "retrieval_ms": 155.84,
+      "llm_calls": 1,
+      "ollama_timing": {
+        "prompt_eval_count": 751,
+        "prompt_eval_duration": 51880000,
+        "load_duration": 8441000,
+        "eval_count": 112,
+        "eval_duration": 4313522000,
+        "total_duration": 4395623300
+      },
+      "answer": "The museum record describes the work as a sculpture from the 100s-200s CE, likely from Pakistan's Gandhara region. It depicts the Buddha reaching enlightenment under a tree, with local villagers worshipping a nature divinity. The altar is covered with kusha grass, and earth goddesses are shown kneeling before the Buddha. The demon Mara and his daughters are also present, symbolizing temptation. The work is part of the Leonard C. Hanna Jr. Fund collection and was acquired in 1997."
+    },
+    {
+      "category": "narrative",
+      "id": "CMA-101358",
+      "question": "What does the museum record say about this work?",
+      "ttft_ms": 7333.6,
+      "total_ms": 7334.6,
+      "retrieval_ms": 161.19,
+      "llm_calls": 2,
+      "ollama_timing": {},
+      "answer": "I don't know; the museum records available for this object don't cover that question. Try asking about its materials, date, or origin."
+    },
+    {
+      "category": "narrative",
+      "id": "CMA-102578",
+      "question": "What does the museum record say about this work?",
+      "ttft_ms": 6318.0,
+      "total_ms": 6318.7,
+      "retrieval_ms": 176.56,
+      "llm_calls": 2,
+      "ollama_timing": {},
+      "answer": "I don't know; the museum records available for this object don't cover that question. Try asking about its materials, date, or origin."
+    },
+    {
+      "category": "narrative",
+      "id": "CMA-103669",
+      "question": "What does the museum record say about this work?",
+      "ttft_ms": 4491.5,
+      "total_ms": 10995.2,
+      "retrieval_ms": 161.08,
+      "llm_calls": 1,
+      "ollama_timing": {
+        "prompt_eval_count": 624,
+        "prompt_eval_duration": 4293553000,
+        "load_duration": 7905300,
+        "eval_count": 171,
+        "eval_duration": 6501837000,
+        "total_duration": 10826706700
+      },
+      "answer": "The museum record states that this ceramic item is a long-necked bottle with incised floral design, accessioned as CMA-103669. It is from the Goryeo dynasty (918-1392) and is made of celadon ware with incised and carved decoration. The bottle is 32.2 cm in overall length and has an outer diameter of 18.4 cm. It is a ceremonial vessel used to serve wine in Goryeo period events. The original title in Korean is \"청자 음각 초화무늬 장경병\" (Chongjae yanggeum jukwon jangjeongbang). The bottle was acquired by the Cleveland Museum of Art in 1921 and is part of the Korean Art Collection."
+    },
+    {
+      "category": "narrative",
+      "id": "CMA-105998",
+      "question": "What does the museum record say about this work?",
+      "ttft_ms": 6038.8,
+      "total_ms": 6039.8,
+      "retrieval_ms": 157.43,
+      "llm_calls": 2,
+      "ollama_timing": {},
+      "answer": "I don't know; the museum records available for this object don't cover that question. Try asking about its materials, date, or origin."
+    }
+  ]
+}

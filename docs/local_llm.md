@@ -1,0 +1,32 @@
+# Local LLM hardware and setup
+
+Hardware observed on 3 December 2026, before downloading a model:
+
+| Item | Observed |
+| --- | --- |
+| CPU | Intel Core i5-12500H; 12 cores, 16 logical processors |
+| RAM | 16,463,196 KiB total (15.70 GiB); approximately 4,108,956 KiB free (3.92 GiB) at measurement time |
+| Graphics | Intel Iris Xe integrated graphics; Windows reports `AdapterRAM` 2,147,479,552 bytes (about 2 GiB). This is not proof of dedicated VRAM; no separate NVIDIA or AMD adapter was reported. |
+| C: drive | 60,953,088,000 bytes free (56.77 GiB), before the pull |
+| Windows | Windows 11 Home Single Language, version 10.0.26300 |
+| Ollama | 0.40.19 installed; local `/api/tags` responded with no models |
+
+The model directory is the default Ollama directory on the user's C: drive. The integrated GPU means the brief's no-dedicated-GPU tier applies. Because free RAM is limited, the initial selection is one model shared between generation and grading, `qwen2.5:1.5b-instruct-q4_K_M`. The [Ollama model tag](https://ollama.com/library/qwen2.5:1.5b-instruct-q4_K_M) is listed as a 986 MB download. Generation speed and model quality are not assumed; they must be measured below.
+
+The download completed successfully. A short streaming sanity prompt measured a cold-or-resident 3.30 s to first token and 30.89 output tokens/s; an immediately repeated warm prompt measured 0.06 s to first token and 31.05 output tokens/s. Neither response contained `<think>` tags. These measurements are for a short direct Ollama request, not the complete museum chat path.
+
+Ollama's [OpenAI compatibility documentation](https://docs.ollama.com/api/openai-compatibility) says context size cannot be set through the OpenAI API. The local `data/Modelfile` therefore creates an alias with a 2,048-token context and temperature 0.1 without changing the provider-agnostic backend API. This is one set of weights, not a second model to keep resident.
+
+The alias `museum-guide:1.5b` is configured in `.env` for both roles. Its own sanity check measured warm time to first token 0.07 s and 28.15 tokens/s. The full local `/api/chat` SSE path was tested with materials questions for five different records; all five generated answers matched the relevant material fields, sent token, sources and done events, and used one model call. Across those five CORRECT requests, first-token latency was 1.36–2.36 s and total latency was 1.99–3.17 s. Detailed individual observations are in `live_chat_measurements.json`.
+
+One AMBIGUOUS query was rewritten into CORRECT and answered in 3.18 s to first token, 3.65 s total, using two LLM calls; its answer matched the record's Italy/Roman culture field. One INCORRECT off-topic query was refused in 1.35 s total after one rewrite call; it produced a static refusal, so generation tokens/s does not apply. These are individual checks, not a representative latency distribution.
+
+`OLLAMA_KEEP_ALIVE=24h` was set for the current Windows user. The current model was explicitly loaded with a 24-hour keep-alive, and `/api/ps` confirmed its expiry approximately 24 hours later. A future Ollama app restart is needed for the persistent Windows user setting to affect the server process. `OLLAMA_FLASH_ATTENTION` was not enabled because support on the observed integrated graphics has not been verified.
+
+The initial thresholds were recalibrated using the 208-question calibration split in `data/eval_dataset.jsonl`: `T_LOW=0.000024650301083548128` and `T_HIGH=0.0013155080333820098`. Labels are template-generated, and the artifacts used for held-out evaluation are separate. On calibration data at the *previous* high threshold, three rerank candidates achieved 140 true positives, 8 false positives and 29 false negatives; six candidates achieved 141, 8 and 28 respectively. This small apparent trade-off must not be interpreted as a human-reviewed accuracy result. See `docs/eval_calibration.json`.
+
+## Stop condition reached
+
+In the subsequent held-out pilot, the warm end-to-end chat request “What does the museum record say about this work?” for CMA-159840 took **6.123 s to first token**, including retrieval and provider prefill. This exceeds the task's 5-second example stop threshold. The pilot was stopped after seven of nine planned cases. Its 20.12-second recorded total also includes a separate LLM judge call and is not the chat response time alone. The initial five short factual questions were faster, at 1.36–2.36 s to first token, and the separate direct model sanity check produced about 28 tokens/s. One slow warm end-to-end example does not establish a distribution, but it satisfies the specified stop condition.
+
+The local judge marked a plainly supported answer about schist as unsupported and as not answering the question; therefore its pilot accuracy and hallucination labels cannot be treated as reliable. No complete held-out answer accuracy, hallucination rate, leakage rate, or injection-resistance rate was measured. `docs/eval_pilot.jsonl` contains the seven completed rows. The evaluation set was regenerated after one injection question was revised, so the earlier calibration file and configured thresholds must be recalculated before being treated as calibration for the final dataset.

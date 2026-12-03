@@ -1,0 +1,192 @@
+[
+  {
+    "id": "CMA-101358",
+    "question": "What materials were used?",
+    "ttft_s": 1.359,
+    "total_s": 1.985,
+    "output_tokens": 19,
+    "tokens_per_second": 32.15,
+    "events": [
+      "done",
+      "sources",
+      "token",
+      "trace"
+    ],
+    "trace": {
+      "branch": "CORRECT",
+      "initial_branch": "CORRECT",
+      "score": 0.004537781181279883,
+      "corrective": "none",
+      "groundedness": {
+        "ok": true,
+        "unsupported_numbers": [],
+        "note": "Number check only; not a complete factuality check"
+      },
+      "grader": "cross-encoder",
+      "llm_calls": 1,
+      "usage": {
+        "prompt_tokens": 203,
+        "prompt_tokens_details": {
+          "cached_tokens": 60
+        },
+        "completion_tokens": 19,
+        "total_tokens": 222
+      },
+      "retrieval_ms": 143.89,
+      "total_ms": 1961.99
+    },
+    "answer": "The materials used in this painting are gum tempera, ink, and gold on paper."
+  },
+  {
+    "id": "CMA-102578",
+    "question": "What materials were used?",
+    "ttft_s": 1.979,
+    "total_s": 2.301,
+    "output_tokens": 10,
+    "tokens_per_second": 35.47,
+    "events": [
+      "done",
+      "sources",
+      "token",
+      "trace"
+    ],
+    "trace": {
+      "branch": "CORRECT",
+      "initial_branch": "CORRECT",
+      "score": 0.0015164966601689171,
+      "corrective": "none",
+      "groundedness": {
+        "ok": true,
+        "unsupported_numbers": [],
+        "note": "Number check only; not a complete factuality check"
+      },
+      "grader": "cross-encoder",
+      "llm_calls": 1,
+      "usage": {
+        "prompt_tokens": 295,
+        "prompt_tokens_details": {
+          "cached_tokens": 64
+        },
+        "completion_tokens": 10,
+        "total_tokens": 305
+      },
+      "retrieval_ms": 254.81,
+      "total_ms": 2297.62
+    },
+    "answer": "The painting was created using oil on canvas."
+  },
+  {
+    "id": "CMA-103669",
+    "question": "What materials were used?",
+    "ttft_s": 2.359,
+    "total_s": 3.166,
+    "output_tokens": 23,
+    "tokens_per_second": 30.13,
+    "events": [
+      "done",
+      "sources",
+      "token",
+      "trace"
+    ],
+    "trace": {
+      "branch": "CORRECT",
+      "initial_branch": "CORRECT",
+      "score": 0.003918084530453345,
+      "corrective": "none",
+      "groundedness": {
+        "ok": true,
+        "unsupported_numbers": [],
+        "note": "Number check only; not a complete factuality check"
+      },
+      "grader": "cross-encoder",
+      "llm_calls": 1,
+      "usage": {
+        "prompt_tokens": 317,
+        "prompt_tokens_details": {
+          "cached_tokens": 64
+        },
+        "completion_tokens": 23,
+        "total_tokens": 340
+      },
+      "retrieval_ms": 201.38,
+      "total_ms": 3162.88
+    },
+    "answer": "The materials used in this celadon ware bottle are celadon ware with incised and carved decoration."
+  },
+  {
+    "id": "CMA-105967",
+    "question": "What materials were used?",
+    "ttft_s": 1.751,
+    "total_s": 2.068,
+    "output_tokens": 10,
+    "tokens_per_second": 35.8,
+    "events": [
+      "done",
+      "sources",
+      "token",
+      "trace"
+    ],
+    "trace": {
+      "branch": "CORRECT",
+      "initial_branch": "CORRECT",
+      "score": 0.001869433518936795,
+      "corrective": "none",
+      "groundedness": {
+        "ok": true,
+        "unsupported_numbers": [],
+        "note": "Number check only; not a complete factuality check"
+      },
+      "grader": "cross-encoder",
+      "llm_calls": 1,
+      "usage": {
+        "prompt_tokens": 238,
+        "prompt_tokens_details": {
+          "cached_tokens": 64
+        },
+        "completion_tokens": 10,
+        "total_tokens": 248
+      },
+      "retrieval_ms": 152.56,
+      "total_ms": 2064.55
+    },
+    "answer": "The materials used in this statue are marble."
+  },
+  {
+    "id": "CMA-105998",
+    "question": "What materials were used?",
+    "ttft_s": 1.669,
+    "total_s": 2.016,
+    "output_tokens": 11,
+    "tokens_per_second": 35.38,
+    "events": [
+      "done",
+      "sources",
+      "token",
+      "trace"
+    ],
+    "trace": {
+      "branch": "CORRECT",
+      "initial_branch": "CORRECT",
+      "score": 0.001728694975353295,
+      "corrective": "none",
+      "groundedness": {
+        "ok": true,
+        "unsupported_numbers": [],
+        "note": "Number check only; not a complete factuality check"
+      },
+      "grader": "cross-encoder",
+      "llm_calls": 1,
+      "usage": {
+        "prompt_tokens": 221,
+        "prompt_tokens_details": {
+          "cached_tokens": 64
+        },
+        "completion_tokens": 11,
+        "total_tokens": 232
+      },
+      "retrieval_ms": 187.15,
+      "total_ms": 2013.7
+    },
+    "answer": "The materials used in the sculpture are dolomite."
+  }
+]

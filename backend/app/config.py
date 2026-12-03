@@ -1,0 +1,22 @@
+import os
+from pathlib import Path
+ROOT=Path(__file__).resolve().parents[2]
+DATA=ROOT/'data'
+env_file=ROOT/'.env'
+if env_file.exists():
+    for line in env_file.read_text(encoding='utf8').splitlines():
+        if '=' in line and not line.lstrip().startswith('#'):
+            key,value=line.split('=',1)
+            os.environ.setdefault(key.strip(),value.strip().strip('"').strip("'"))
+LLM_BASE_URL=os.getenv('LLM_BASE_URL','').rstrip('/')
+LLM_API_KEY=os.getenv('LLM_API_KEY','')
+LLM_MODEL=os.getenv('LLM_MODEL','')
+LLM_FAST_MODEL=os.getenv('LLM_FAST_MODEL') or LLM_MODEL
+T_HIGH=float(os.getenv('T_HIGH','0.65'))
+T_LOW=float(os.getenv('T_LOW','0.25'))
+DEBUG_TRACE=os.getenv('DEBUG_TRACE','false').lower()=='true'
+ENABLE_LOCAL_MODELS=os.getenv('ENABLE_LOCAL_MODELS','false').lower()=='true'
+CONTEXT_BUDGET=int(os.getenv('CONTEXT_BUDGET','350'))
+BROAD_CONTEXT_BUDGET=int(os.getenv('BROAD_CONTEXT_BUDGET','500'))
+ENABLE_ANSWER_CACHE=os.getenv('ENABLE_ANSWER_CACHE','true').lower()=='true'
+CORS_ORIGINS=os.getenv('CORS_ORIGINS','http://localhost:5173,http://127.0.0.1:5173').split(',')

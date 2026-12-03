@@ -1,0 +1,12 @@
+.env
+.venv/
+vendor/
+node_modules/
+frontend/dist/
+__pycache__/
+.pytest_cache/
+data/*.db*
+data/images/
+data/qrs/
+data/vectors/
+data/models/

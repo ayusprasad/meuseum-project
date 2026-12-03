@@ -1,0 +1,248 @@
+{
+  "method": "Synthetic field-question diagnostic, 10 records; not a general validation set",
+  "negative_p95": 1.3632385100505039e-05,
+  "positive_p05": 0.0006587442033228405,
+  "separable": true,
+  "examples": [
+    {
+      "id": "CMA-101358",
+      "question": "What materials were used?",
+      "answerable": true,
+      "score": 0.004537781181279883
+    },
+    {
+      "id": "CMA-101358",
+      "question": "When was it made?",
+      "answerable": true,
+      "score": 0.013952495514900765
+    },
+    {
+      "id": "CMA-101358",
+      "question": "Where was it made?",
+      "answerable": true,
+      "score": 0.0018041193347030258
+    },
+    {
+      "id": "CMA-101358",
+      "question": "What is the weather on Mars right now?",
+      "answerable": false,
+      "score": 1.3120049309209857e-05
+    },
+    {
+      "id": "CMA-102578",
+      "question": "What materials were used?",
+      "answerable": true,
+      "score": 0.0015164966601689171
+    },
+    {
+      "id": "CMA-102578",
+      "question": "When was it made?",
+      "answerable": true,
+      "score": 0.004887812544799596
+    },
+    {
+      "id": "CMA-102578",
+      "question": "Where was it made?",
+      "answerable": true,
+      "score": 0.0008628884952305462
+    },
+    {
+      "id": "CMA-102578",
+      "question": "What is the weather on Mars right now?",
+      "answerable": false,
+      "score": 1.3590859304610461e-05
+    },
+    {
+      "id": "CMA-103669",
+      "question": "What materials were used?",
+      "answerable": true,
+      "score": 0.003918084530453345
+    },
+    {
+      "id": "CMA-103669",
+      "question": "When was it made?",
+      "answerable": true,
+      "score": 0.0023549743244978935
+    },
+    {
+      "id": "CMA-103669",
+      "question": "Where was it made?",
+      "answerable": true,
+      "score": 0.0008515087694038112
+    },
+    {
+      "id": "CMA-103669",
+      "question": "What is the weather on Mars right now?",
+      "answerable": false,
+      "score": 1.37549965694844e-05
+    },
+    {
+      "id": "CMA-105967",
+      "question": "What materials were used?",
+      "answerable": true,
+      "score": 0.001869433518936795
+    },
+    {
+      "id": "CMA-105967",
+      "question": "When was it made?",
+      "answerable": true,
+      "score": 0.0026755241545760307
+    },
+    {
+      "id": "CMA-105967",
+      "question": "Where was it made?",
+      "answerable": true,
+      "score": 0.001248082084884996
+    },
+    {
+      "id": "CMA-105967",
+      "question": "What is the weather on Mars right now?",
+      "answerable": false,
+      "score": 1.2944772623382544e-05
+    },
+    {
+      "id": "CMA-105998",
+      "question": "What materials were used?",
+      "answerable": true,
+      "score": 0.001728694975353295
+    },
+    {
+      "id": "CMA-105998",
+      "question": "When was it made?",
+      "answerable": true,
+      "score": 0.003517954751523202
+    },
+    {
+      "id": "CMA-105998",
+      "question": "Where was it made?",
+      "answerable": true,
+      "score": 0.0005717209716629233
+    },
+    {
+      "id": "CMA-105998",
+      "question": "What is the weather on Mars right now?",
+      "answerable": false,
+      "score": 1.2976265770913341e-05
+    },
+    {
+      "id": "CMA-106841",
+      "question": "What materials were used?",
+      "answerable": true,
+      "score": 0.017132073561934524
+    },
+    {
+      "id": "CMA-106841",
+      "question": "When was it made?",
+      "answerable": true,
+      "score": 0.006662042209134179
+    },
+    {
+      "id": "CMA-106841",
+      "question": "Where was it made?",
+      "answerable": true,
+      "score": 0.007359002333888728
+    },
+    {
+      "id": "CMA-106841",
+      "question": "What is the weather on Mars right now?",
+      "answerable": false,
+      "score": 1.2708355206947924e-05
+    },
+    {
+      "id": "CMA-108314",
+      "question": "What materials were used?",
+      "answerable": true,
+      "score": 0.001966789675537241
+    },
+    {
+      "id": "CMA-108314",
+      "question": "When was it made?",
+      "answerable": true,
+      "score": 0.004383231348090548
+    },
+    {
+      "id": "CMA-108314",
+      "question": "Where was it made?",
+      "answerable": true,
+      "score": 0.003431610736086507
+    },
+    {
+      "id": "CMA-108314",
+      "question": "What is the weather on Mars right now?",
+      "answerable": false,
+      "score": 1.3436892072268309e-05
+    },
+    {
+      "id": "CMA-108536",
+      "question": "What materials were used?",
+      "answerable": true,
+      "score": 0.004310228561742137
+    },
+    {
+      "id": "CMA-108536",
+      "question": "When was it made?",
+      "answerable": true,
+      "score": 0.007861071577996212
+    },
+    {
+      "id": "CMA-108536",
+      "question": "Where was it made?",
+      "answerable": true,
+      "score": 0.0006587442033228405
+    },
+    {
+      "id": "CMA-108536",
+      "question": "What is the weather on Mars right now?",
+      "answerable": false,
+      "score": 1.2541711735122852e-05
+    },
+    {
+      "id": "CMA-108857",
+      "question": "What materials were used?",
+      "answerable": true,
+      "score": 0.014739135507786551
+    },
+    {
+      "id": "CMA-108857",
+      "question": "When was it made?",
+      "answerable": true,
+      "score": 0.00423151514614616
+    },
+    {
+      "id": "CMA-108857",
+      "question": "Where was it made?",
+      "answerable": true,
+      "score": 0.002317019116141709
+    },
+    {
+      "id": "CMA-108857",
+      "question": "What is the weather on Mars right now?",
+      "answerable": false,
+      "score": 1.3632385100505039e-05
+    },
+    {
+      "id": "CMA-109291",
+      "question": "What materials were used?",
+      "answerable": true,
+      "score": 0.0014229422294894428
+    },
+    {
+      "id": "CMA-109291",
+      "question": "When was it made?",
+      "answerable": true,
+      "score": 0.054779875761824984
+    },
+    {
+      "id": "CMA-109291",
+      "question": "Where was it made?",
+      "answerable": true,
+      "score": 0.029504179477734756
+    },
+    {
+      "id": "CMA-109291",
+      "question": "What is the weather on Mars right now?",
+      "answerable": false,
+      "score": 1.3183991250941542e-05
+    }
+  ]
+}

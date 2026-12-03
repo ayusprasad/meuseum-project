@@ -1,0 +1,96 @@
+# Museum Artifact Guide
+
+**Current local-model status:** Ollama is configured for this workspace. Validation was stopped when a warm end-to-end narrative request took 6.123 seconds to first token, above the requested stop threshold. See [local model measurements](docs/local_llm.md) and the [partial evaluation report](docs/eval_report.md). The older baseline measurements below do not represent completed validation of the new configuration.
+
+Local QR scanner and collection guide for the PDFs in this workspace. The ingestion pass produced 200 artifact records, 200 QR crops, 200 artwork thumbnails and a reviewable [ingest report](data/ingest_report.html). The association flag in that report checks the QR/ID/image mapping; it is not a guarantee that every extracted catalogue field or summary is correct. See [dataset findings](docs/dataset_findings.md) and the full [inspection inventory](docs/dataset_inspection.json).
+
+## Current status and important limits
+
+The app runs without a hosted LLM. In fallback mode it answers common field questions from the catalogue and otherwise returns a relevant excerpt or a refusal. Its two-sentence summaries and suggested questions are deterministic fallbacks. The workspace now uses the local Ollama model for streamed generation, follow-up condensation, corrective rewriting and ambiguous-case grading. Five factual answers and one example each of the ambiguous and incorrect branches were tested live; broad answer accuracy and hallucination rates remain unverified.
+
+The local model path uses BGE-small embeddings, a separate FAISS index per artifact, BM25 and reciprocal rank fusion, and a MiniLM cross-encoder. The two thresholds are provisional values from a **small synthetic diagnostic set**, not a validated general-purpose calibration. Retrieval still exceeds the requested 150 ms CPU target on this machine. The reranker is PyTorch rather than quantized ONNX. Sentence refinement currently uses lexical overlap. Groundedness checks numbers only; proper-noun checking, external web fallback, and a human-reviewed hallucination evaluation are not implemented. Since every observed PDF has exactly one artifact, the second tier is the remaining pages of the same record; cross-artifact comparison retrieval is not implemented. Do not treat the system as a fully validated production CRAG service.
+
+The browser artifact page and an example chat question were checked. Permission for the browser file chooser was declined, so the browser upload and real-camera flows were not verified end to end. Server-side image decoding and matching were tested separately for all three sample PDFs, and all 200 stored payloads were tested against their records.
+
+## Windows PowerShell setup
+
+The workspace already has the database, generated media, local model cache, frontend dependencies, and a local `.env` configured for this dataset. On this computer the following commands use the bundled Python and the workspace's `vendor` directory if `.venv` is absent. Run each in its own PowerShell window from the project directory:
+
+```powershell
+./scripts/run.ps1 ingest
+./scripts/run.ps1 backend
+./scripts/run.ps1 frontend
+```
+
+Open [http://localhost:5173](http://localhost:5173). A sample directly shareable page is [Shah Jahan](http://localhost:5173/artifact/CMA-101358). Leave the backend and frontend windows running. The app does not visit the URLs embedded in QR codes; it compares their normalized text to the local index.
+
+For a fresh installation, install Python 3.11 and Node.js, then:
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+Copy-Item .env.example .env
+# Edit DATASET_DIR in .env to the folder containing the PDFs.
+Set-Location frontend
+npm install
+Set-Location ..
+python -m ingest
+python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
+# In a second terminal: cd frontend; npm run dev
+```
+
+The first model-enabled ingest downloads BGE-small and MiniLM to `data/models`; later API starts load these cached models without downloading. `ENABLE_LOCAL_MODELS=false` uses a faster lexical fallback instead. When changing that setting, choose thresholds appropriate to the selected grader; the values in `.env.example` are for the local cross-encoder, not the lexical proxy. The provided `scripts/run.ps1` bundled-runtime fallback is tied to the current Codex runtime version; use a normal virtual environment for a portable setup.
+
+## Configuration
+
+The project reads `.env` and ordinary environment variables; existing environment variables take precedence. `DATASET_DIR` is required for ingestion and can contain spaces. `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`, and optionally `LLM_FAST_MODEL` configure an OpenAI-compatible `/chat/completions` endpoint; local providers can leave the key blank. Provider requests transmit relevant record text and visitor questions to the configured endpoint. Enrichment runs when a provider is configured during ingestion; set `ENRICH_WITH_LLM=false` to skip it. Provider output must pass a strict schema and detail values must occur in source text, but summaries still require human review. Failed enrichment keeps the extractive fallback.
+
+`T_LOW` and `T_HIGH` set relevance bands, `MODEL_CPU_THREADS` overrides PyTorch's default when greater than zero, `DEBUG_TRACE=true` exposes diagnostic SSE events, and `CORS_ORIGINS` limits browser origins. `ENABLE_WEB_FALLBACK` is reserved and currently has no effect. A local in-memory rate limit allows 120 API requests per client per minute; a production deployment needs a shared rate limiter and reverse proxy.
+
+The loader hashes input PDFs and skips unchanged records, and the vector builder skips unchanged indexes. For a reviewed QR correction, edit `data/qr_overrides.json` as an object mapping artifact IDs to raw payload strings, for example `{"CMA-101358": "reviewed payload"}`, then rerun ingestion. The report flags manual overrides and duplicate QR values. Removing PDFs from the source folder does not automatically delete existing records; recreate the generated database deliberately if the dataset is replaced. Keep the source PDFs unchanged.
+
+## Phone and HTTPS
+
+Camera access needs `localhost` or HTTPS and permission from the visitor. For a phone, create a locally trusted certificate covering the computer's LAN hostname/IP (for example with mkcert), install its local CA certificate on the phone, and then set `VITE_HTTPS_KEY` and `VITE_HTTPS_CERT` to the key and certificate paths before starting the frontend. Open `https://<computer-LAN-address>:5173` on the same network. The Vite server proxies `/api` and `/media` to the local backend. Only use a network you trust. Upload and paste are available when camera access is unavailable.
+
+## Retrieval profile (local Qwen model resident)
+
+Two hundred warm CORRECT queries, primarily the same materials question across the 200 records, were profiled on this PC. Values are milliseconds; each stage is measured separately, and total is the sum of those measured stages. This is a narrow diagnostic, not an answer-accuracy evaluation.
+
+| Stage | Six candidates p50 / p95 | Three candidates p50 / p95 |
+| --- | ---: | ---: |
+| Normalize | 0.00 / 0.00 | 0.00 / 0.00 |
+| Query embedding | 16.08 / 21.17 | 16.30 / 18.48 |
+| BM25 | 0.63 / 1.32 | 0.58 / 1.05 |
+| Dense search | 0.05 / 0.06 | 0.05 / 0.06 |
+| Rank fusion | 0.02 / 0.03 | 0.02 / 0.03 |
+| Cross-encoder rerank | 150.42 / 258.21 | 105.50 / 121.21 |
+| Refinement | 0.45 / 1.02 | 0.45 / 0.94 |
+| Total | 168.40 / 278.53 | 122.99 / 138.25 |
+
+With three candidates, all 200 retained the original CORRECT label. Two candidates measured 96.28 / 116.31 ms, meeting both latency targets, but one of the same 200 changed from CORRECT to AMBIGUOUS. Three is the provisional default: it meets the p95 target and preserves those labels, while missing the 100 ms p50 target. These comparisons do not establish that answers or recall are preserved on narrative, multilingual, or adversarial questions. The raw results are in `docs/retrieval_profile_before.json`, `docs/retrieval_profile_top3.json`, and `docs/retrieval_profile_top2.json`.
+
+## Verification and measured latency
+
+```powershell
+python -m pytest tests -q
+python scripts/verify_images.py
+python scripts/evaluate.py
+python scripts/benchmark.py
+python scripts/calibrate.py
+```
+
+With the bundled Python use `$env:PYTHONPATH="$(Get-Location)\vendor;$(Get-Location)"` before those commands. The latest suite passed 8 tests, including clean, rotated, low-resolution and screenshot-like QR images, all 200 payload-to-artifact lookups, the three sample QR uploads at the API, and mocked corrective branches. The source-image comparison passed 200/200. The small automatic field evaluation returned 30/30 exact field values and 10/10 refusals for one repeated off-topic question; this is not a human-graded accuracy or hallucination rate. Calibration data and its limitations are in [calibration.json](docs/calibration.json).
+
+In-process timings, on this machine with local models enabled, 20 records and 60 retrieval questions:
+
+| Operation | p50 | p95 |
+| --- | ---: | ---: |
+| QR match | 3.81 ms | 4.08 ms |
+| Artifact API | 2.91 ms | 3.51 ms |
+| Correct retrieval + grading | 164.18 ms | 222.18 ms |
+| Ambiguous retrieval + grading | 168.44 ms | 232.10 ms |
+| Incorrect retrieval + grading | 158.06 ms | 214.16 ms |
+
+These are local in-process measurements, not network or hosted-model timings. Provider generation, LLM grading/rewrite calls, and time to first token were not measured. The benchmark prints the samples available for each branch and does not simulate external LLM latency.

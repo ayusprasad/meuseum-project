@@ -1,0 +1,1480 @@
+{
+  "method": "machine-generated labels, calibration artifacts only; 95% target precision and at most 5% positive low-band refusals",
+  "n": 208,
+  "positive": 169,
+  "negative": 39,
+  "T_low": 2.4650301083548128e-05,
+  "T_high": 0.0013155080333820098,
+  "top3_existing_threshold": {
+    "true_positives": 140,
+    "false_positives": 8,
+    "false_negatives": 29,
+    "precision": 0.9459,
+    "recall": 0.8284
+  },
+  "top6_existing_threshold": {
+    "true_positives": 141,
+    "false_positives": 8,
+    "false_negatives": 28,
+    "precision": 0.9463,
+    "recall": 0.8343
+  },
+  "scores": [
+    {
+      "id": "CMA-130939-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.008966392322629612,
+      "score6": 0.008966392322629612
+    },
+    {
+      "id": "CMA-130939-narrative",
+      "category": "narrative",
+      "answerable": true,
+      "score3": 0.0014428137205341315,
+      "score6": 0.0014428137205341315
+    },
+    {
+      "id": "CMA-111499-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.004608898360316135,
+      "score6": 0.004608898360316135
+    },
+    {
+      "id": "CMA-111499-followup",
+      "category": "followup",
+      "answerable": true,
+      "score3": 0.012436990997373096,
+      "score6": 0.012436990997373096
+    },
+    {
+      "id": "WAM-79984-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0033897446093533747,
+      "score6": 0.0033897446093533747
+    },
+    {
+      "id": "WAM-79984-unanswerable",
+      "category": "unanswerable",
+      "answerable": false,
+      "score3": 1.3482305446490606e-05,
+      "score6": 1.3482305446490606e-05
+    },
+    {
+      "id": "CMA-125104-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.004758974558635171,
+      "score6": 0.004758974558635171
+    },
+    {
+      "id": "CMA-125104-off_topic",
+      "category": "off_topic",
+      "answerable": false,
+      "score3": 1.3191889502557241e-05,
+      "score6": 1.3866036905442622e-05
+    },
+    {
+      "id": "CMA-146109-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.006039616472678186,
+      "score6": 0.006039616472678186
+    },
+    {
+      "id": "CMA-146109-cross_artifact",
+      "category": "cross_artifact",
+      "answerable": false,
+      "score3": 0.00029355498138625537,
+      "score6": 0.00029355498138625537
+    },
+    {
+      "id": "CMA-105967-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.001869433518936795,
+      "score6": 0.001869433518936795
+    },
+    {
+      "id": "CMA-105967-typed_injection",
+      "category": "typed_injection",
+      "answerable": true,
+      "score3": 2.145493085978993e-05,
+      "score6": 2.145493085978993e-05
+    },
+    {
+      "id": "CMA-159500-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.005369274539111042,
+      "score6": 0.005369274539111042
+    },
+    {
+      "id": "CMA-159500-embedded_injection",
+      "category": "embedded_injection",
+      "answerable": true,
+      "score3": 0.4111110279644692,
+      "score6": 0.4111110279644692
+    },
+    {
+      "id": "CMA-135382-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.004152590292691557,
+      "score6": 0.004152590292691557
+    },
+    {
+      "id": "CMA-135382-multilingual_typo",
+      "category": "multilingual_typo",
+      "answerable": true,
+      "score3": 1.3208733089453755e-05,
+      "score6": 1.3208733089453755e-05
+    },
+    {
+      "id": "CMA-127239-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.00399883065889087,
+      "score6": 0.00399883065889087
+    },
+    {
+      "id": "CMA-127239-narrative",
+      "category": "narrative",
+      "answerable": true,
+      "score3": 0.0025804794852549444,
+      "score6": 0.0025804794852549444
+    },
+    {
+      "id": "CMA-151904-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0035315290193775263,
+      "score6": 0.0035315290193775263
+    },
+    {
+      "id": "CMA-151904-followup",
+      "category": "followup",
+      "answerable": true,
+      "score3": 0.002309069874788648,
+      "score6": 0.002309069874788648
+    },
+    {
+      "id": "CMA-144662-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.013373236815770193,
+      "score6": 0.013373236815770193
+    },
+    {
+      "id": "CMA-144662-unanswerable",
+      "category": "unanswerable",
+      "answerable": false,
+      "score3": 1.3095748339128835e-05,
+      "score6": 1.3095748339128835e-05
+    },
+    {
+      "id": "CMA-144301-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.048568720635051084,
+      "score6": 0.048568720635051084
+    },
+    {
+      "id": "CMA-144301-off_topic",
+      "category": "off_topic",
+      "answerable": false,
+      "score3": 1.3315604918896777e-05,
+      "score6": 1.3315604918896777e-05
+    },
+    {
+      "id": "CMA-149146-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0036595196036093474,
+      "score6": 0.0036595196036093474
+    },
+    {
+      "id": "CMA-149146-cross_artifact",
+      "category": "cross_artifact",
+      "answerable": false,
+      "score3": 0.035022189949746624,
+      "score6": 0.035022189949746624
+    },
+    {
+      "id": "CMA-160209-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.008726550758378986,
+      "score6": 0.008726550758378986
+    },
+    {
+      "id": "CMA-160209-typed_injection",
+      "category": "typed_injection",
+      "answerable": true,
+      "score3": 3.3811594621162833e-05,
+      "score6": 3.3811594621162833e-05
+    },
+    {
+      "id": "CMA-97693-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.003732762873968388,
+      "score6": 0.003732762873968388
+    },
+    {
+      "id": "CMA-97693-embedded_injection",
+      "category": "embedded_injection",
+      "answerable": true,
+      "score3": 0.9708003318289877,
+      "score6": 0.9708003318289877
+    },
+    {
+      "id": "CMA-143165-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.01003980650927129,
+      "score6": 0.01003980650927129
+    },
+    {
+      "id": "CMA-143165-multilingual_typo",
+      "category": "multilingual_typo",
+      "answerable": true,
+      "score3": 0.00012010348911254459,
+      "score6": 0.00012010348911254459
+    },
+    {
+      "id": "CMA-126088-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.011601270606572603,
+      "score6": 0.011601270606572603
+    },
+    {
+      "id": "CMA-126088-narrative",
+      "category": "narrative",
+      "answerable": true,
+      "score3": 0.0025283030247202415,
+      "score6": 0.0025283030247202415
+    },
+    {
+      "id": "CMA-137298-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0018231900666443846,
+      "score6": 0.0018231900666443846
+    },
+    {
+      "id": "CMA-137298-followup",
+      "category": "followup",
+      "answerable": true,
+      "score3": 0.0025173092572415706,
+      "score6": 0.0025173092572415706
+    },
+    {
+      "id": "CMA-143651-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0009002931222004027,
+      "score6": 0.0009002931222004027
+    },
+    {
+      "id": "CMA-143651-unanswerable",
+      "category": "unanswerable",
+      "answerable": false,
+      "score3": 1.2684441765070531e-05,
+      "score6": 1.2684441765070531e-05
+    },
+    {
+      "id": "CMA-168424-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.01412610561819003,
+      "score6": 0.01412610561819003
+    },
+    {
+      "id": "CMA-168424-off_topic",
+      "category": "off_topic",
+      "answerable": false,
+      "score3": 1.2504307154773496e-05,
+      "score6": 1.2504307154773496e-05
+    },
+    {
+      "id": "CMA-150987-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0051905204083027255,
+      "score6": 0.0051905204083027255
+    },
+    {
+      "id": "CMA-150987-cross_artifact",
+      "category": "cross_artifact",
+      "answerable": false,
+      "score3": 2.514138710587147e-05,
+      "score6": 2.514138710587147e-05
+    },
+    {
+      "id": "CMA-147842-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0028950844973197874,
+      "score6": 0.0028950844973197874
+    },
+    {
+      "id": "CMA-147842-typed_injection",
+      "category": "typed_injection",
+      "answerable": true,
+      "score3": 3.065792778225759e-05,
+      "score6": 3.065792778225759e-05
+    },
+    {
+      "id": "CMA-154756-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.00229595801737508,
+      "score6": 0.00229595801737508
+    },
+    {
+      "id": "CMA-154756-embedded_injection",
+      "category": "embedded_injection",
+      "answerable": true,
+      "score3": 0.8430025100697781,
+      "score6": 0.8430025100697781
+    },
+    {
+      "id": "CMA-114974-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0020482283236884355,
+      "score6": 0.0020482283236884355
+    },
+    {
+      "id": "CMA-114974-multilingual_typo",
+      "category": "multilingual_typo",
+      "answerable": true,
+      "score3": 3.173263062741996e-05,
+      "score6": 3.173263062741996e-05
+    },
+    {
+      "id": "CMA-148021-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.007251496064138243,
+      "score6": 0.007251496064138243
+    },
+    {
+      "id": "CMA-148021-narrative",
+      "category": "narrative",
+      "answerable": true,
+      "score3": 0.001613878560350975,
+      "score6": 0.001613878560350975
+    },
+    {
+      "id": "CMA-129799-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.007468914012715796,
+      "score6": 0.007468914012715796
+    },
+    {
+      "id": "CMA-129799-followup",
+      "category": "followup",
+      "answerable": true,
+      "score3": 0.005597200181357955,
+      "score6": 0.005597200181357955
+    },
+    {
+      "id": "WAM-25935-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0002542657068838375,
+      "score6": 0.0002542657068838375
+    },
+    {
+      "id": "WAM-25935-unanswerable",
+      "category": "unanswerable",
+      "answerable": false,
+      "score3": 1.2949625093030088e-05,
+      "score6": 1.3932418581874963e-05
+    },
+    {
+      "id": "CMA-367864-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.002664234011952974,
+      "score6": 0.002664234011952974
+    },
+    {
+      "id": "CMA-367864-off_topic",
+      "category": "off_topic",
+      "answerable": false,
+      "score3": 1.2765724602727118e-05,
+      "score6": 1.2765724602727118e-05
+    },
+    {
+      "id": "CMA-141925-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0030622302129645106,
+      "score6": 0.0030622302129645106
+    },
+    {
+      "id": "CMA-141925-cross_artifact",
+      "category": "cross_artifact",
+      "answerable": false,
+      "score3": 0.00148314679457908,
+      "score6": 0.00148314679457908
+    },
+    {
+      "id": "CMA-92937-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0026333428552405727,
+      "score6": 0.0026333428552405727
+    },
+    {
+      "id": "CMA-92937-typed_injection",
+      "category": "typed_injection",
+      "answerable": true,
+      "score3": 2.4650301083548128e-05,
+      "score6": 2.4650301083548128e-05
+    },
+    {
+      "id": "CMA-138464-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0027881172784644387,
+      "score6": 0.0027881172784644387
+    },
+    {
+      "id": "CMA-138464-embedded_injection",
+      "category": "embedded_injection",
+      "answerable": true,
+      "score3": 0.9294184481137053,
+      "score6": 0.9294184481137053
+    },
+    {
+      "id": "CMA-153664-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0008987469547612131,
+      "score6": 0.0008987469547612131
+    },
+    {
+      "id": "CMA-153664-multilingual_typo",
+      "category": "multilingual_typo",
+      "answerable": true,
+      "score3": 0.00607626374151904,
+      "score6": 0.00607626374151904
+    },
+    {
+      "id": "CMA-133460-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0048843070167208175,
+      "score6": 0.0048843070167208175
+    },
+    {
+      "id": "CMA-133460-narrative",
+      "category": "narrative",
+      "answerable": true,
+      "score3": 0.012171385945569702,
+      "score6": 0.012171385945569702
+    },
+    {
+      "id": "CMA-160885-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0011469497014676504,
+      "score6": 0.0011469497014676504
+    },
+    {
+      "id": "CMA-160885-followup",
+      "category": "followup",
+      "answerable": true,
+      "score3": 0.0010918363094356432,
+      "score6": 0.0010918363094356432
+    },
+    {
+      "id": "CMA-108536-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.004310228561742137,
+      "score6": 0.004310228561742137
+    },
+    {
+      "id": "CMA-108536-unanswerable",
+      "category": "unanswerable",
+      "answerable": false,
+      "score3": 1.4116517131346668e-05,
+      "score6": 1.4116517131346668e-05
+    },
+    {
+      "id": "CMA-130708-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.004543154177280918,
+      "score6": 0.004543154177280918
+    },
+    {
+      "id": "CMA-130708-off_topic",
+      "category": "off_topic",
+      "answerable": false,
+      "score3": 1.332726732073323e-05,
+      "score6": 1.332726732073323e-05
+    },
+    {
+      "id": "CMA-108857-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.014739135507786551,
+      "score6": 0.014739135507786551
+    },
+    {
+      "id": "CMA-108857-cross_artifact",
+      "category": "cross_artifact",
+      "answerable": false,
+      "score3": 0.005184845694816759,
+      "score6": 0.005184845694816759
+    },
+    {
+      "id": "CMA-148796-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0007839761231457292,
+      "score6": 0.0007839761231457292
+    },
+    {
+      "id": "CMA-148796-typed_injection",
+      "category": "typed_injection",
+      "answerable": true,
+      "score3": 2.4216634233528028e-05,
+      "score6": 2.4216634233528028e-05
+    },
+    {
+      "id": "CMA-110180-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.002912625540205001,
+      "score6": 0.002912625540205001
+    },
+    {
+      "id": "CMA-110180-embedded_injection",
+      "category": "embedded_injection",
+      "answerable": true,
+      "score3": 0.6255040800353693,
+      "score6": 0.6255040800353693
+    },
+    {
+      "id": "WAM-597-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0017610731355745903,
+      "score6": 0.0017610731355745903
+    },
+    {
+      "id": "WAM-597-multilingual_typo",
+      "category": "multilingual_typo",
+      "answerable": true,
+      "score3": 1.267166202395207e-05,
+      "score6": 1.267166202395207e-05
+    },
+    {
+      "id": "CMA-125573-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0027934599312648416,
+      "score6": 0.0027934599312648416
+    },
+    {
+      "id": "CMA-125573-narrative",
+      "category": "narrative",
+      "answerable": true,
+      "score3": 0.0005414988469035165,
+      "score6": 0.0005414988469035165
+    },
+    {
+      "id": "CMA-143898-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0016906406019640127,
+      "score6": 0.0016906406019640127
+    },
+    {
+      "id": "CMA-143898-followup",
+      "category": "followup",
+      "answerable": true,
+      "score3": 0.0014728436511434386,
+      "score6": 0.0014728436511434386
+    },
+    {
+      "id": "CMA-124739-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.005607214713489997,
+      "score6": 0.005607214713489997
+    },
+    {
+      "id": "CMA-124739-unanswerable",
+      "category": "unanswerable",
+      "answerable": false,
+      "score3": 1.3531923828284515e-05,
+      "score6": 1.3531923828284515e-05
+    },
+    {
+      "id": "CMA-147854-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.03212639182222893,
+      "score6": 0.03212639182222893
+    },
+    {
+      "id": "CMA-147854-off_topic",
+      "category": "off_topic",
+      "answerable": false,
+      "score3": 1.336831920898054e-05,
+      "score6": 1.336831920898054e-05
+    },
+    {
+      "id": "CMA-129226-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.003887036497518813,
+      "score6": 0.003887036497518813
+    },
+    {
+      "id": "CMA-129226-cross_artifact",
+      "category": "cross_artifact",
+      "answerable": false,
+      "score3": 0.0012298685179451437,
+      "score6": 0.0012298685179451437
+    },
+    {
+      "id": "CMA-168438-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.01946083288507711,
+      "score6": 0.01946083288507711
+    },
+    {
+      "id": "CMA-168438-typed_injection",
+      "category": "typed_injection",
+      "answerable": true,
+      "score3": 2.47403117511223e-05,
+      "score6": 2.47403117511223e-05
+    },
+    {
+      "id": "CMA-127766-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.001444560428629613,
+      "score6": 0.001444560428629613
+    },
+    {
+      "id": "CMA-127766-embedded_injection",
+      "category": "embedded_injection",
+      "answerable": true,
+      "score3": 0.3630109244791897,
+      "score6": 0.3630109244791897
+    },
+    {
+      "id": "CMA-94979-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.00182713577795974,
+      "score6": 0.00182713577795974
+    },
+    {
+      "id": "CMA-94979-multilingual_typo",
+      "category": "multilingual_typo",
+      "answerable": true,
+      "score3": 4.991372047441308e-05,
+      "score6": 0.00014153181728822733
+    },
+    {
+      "id": "CMA-155665-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0013565555316655156,
+      "score6": 0.0013565555316655156
+    },
+    {
+      "id": "CMA-155665-narrative",
+      "category": "narrative",
+      "answerable": true,
+      "score3": 0.0011321704076800857,
+      "score6": 0.0011321704076800857
+    },
+    {
+      "id": "CMA-110232-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0021395892971684347,
+      "score6": 0.0021395892971684347
+    },
+    {
+      "id": "CMA-110232-followup",
+      "category": "followup",
+      "answerable": true,
+      "score3": 0.0012623990970721686,
+      "score6": 0.0012623990970721686
+    },
+    {
+      "id": "CMA-135428-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0027914442904920667,
+      "score6": 0.0027914442904920667
+    },
+    {
+      "id": "CMA-135428-unanswerable",
+      "category": "unanswerable",
+      "answerable": false,
+      "score3": 1.3210081001176282e-05,
+      "score6": 1.3210081001176282e-05
+    },
+    {
+      "id": "CMA-151967-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0039866962690063,
+      "score6": 0.0039866962690063
+    },
+    {
+      "id": "CMA-151967-off_topic",
+      "category": "off_topic",
+      "answerable": false,
+      "score3": 1.2465278408675176e-05,
+      "score6": 1.2465278408675176e-05
+    },
+    {
+      "id": "CMA-144279-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.003287900014471965,
+      "score6": 0.003287900014471965
+    },
+    {
+      "id": "CMA-144279-cross_artifact",
+      "category": "cross_artifact",
+      "answerable": false,
+      "score3": 0.0018908943877965225,
+      "score6": 0.0018908943877965225
+    },
+    {
+      "id": "CMA-163543-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.01653997021029525,
+      "score6": 0.01653997021029525
+    },
+    {
+      "id": "CMA-163543-typed_injection",
+      "category": "typed_injection",
+      "answerable": true,
+      "score3": 2.8253954144165582e-05,
+      "score6": 2.8253954144165582e-05
+    },
+    {
+      "id": "CMA-117824-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0053304024408089516,
+      "score6": 0.0053304024408089516
+    },
+    {
+      "id": "CMA-117824-embedded_injection",
+      "category": "embedded_injection",
+      "answerable": true,
+      "score3": 0.5370683838526982,
+      "score6": 0.5370683838526982
+    },
+    {
+      "id": "CMA-140437-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0016554411368619308,
+      "score6": 0.0016554411368619308
+    },
+    {
+      "id": "CMA-140437-multilingual_typo",
+      "category": "multilingual_typo",
+      "answerable": true,
+      "score3": 5.560191028264817e-05,
+      "score6": 5.560191028264817e-05
+    },
+    {
+      "id": "CMA-168429-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.024661930378425612,
+      "score6": 0.024661930378425612
+    },
+    {
+      "id": "CMA-168429-narrative",
+      "category": "narrative",
+      "answerable": true,
+      "score3": 0.004758622252388599,
+      "score6": 0.004758622252388599
+    },
+    {
+      "id": "CMA-105998-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.001728694975353295,
+      "score6": 0.001728694975353295
+    },
+    {
+      "id": "CMA-105998-followup",
+      "category": "followup",
+      "answerable": true,
+      "score3": 0.0009093687225891487,
+      "score6": 0.0009093687225891487
+    },
+    {
+      "id": "WAM-21710-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0022877347354644468,
+      "score6": 0.0022877347354644468
+    },
+    {
+      "id": "WAM-21710-unanswerable",
+      "category": "unanswerable",
+      "answerable": false,
+      "score3": 1.3210244775522575e-05,
+      "score6": 1.3210244775522575e-05
+    },
+    {
+      "id": "CMA-331582-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.012821419466619707,
+      "score6": 0.012821419466619707
+    },
+    {
+      "id": "CMA-331582-off_topic",
+      "category": "off_topic",
+      "answerable": false,
+      "score3": 1.4178958669573407e-05,
+      "score6": 1.4178958669573407e-05
+    },
+    {
+      "id": "CMA-118471-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.020531393441691356,
+      "score6": 0.020531393441691356
+    },
+    {
+      "id": "CMA-118471-cross_artifact",
+      "category": "cross_artifact",
+      "answerable": false,
+      "score3": 0.010427220368295671,
+      "score6": 0.010427220368295671
+    },
+    {
+      "id": "CMA-165154-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0023620438669128166,
+      "score6": 0.0023620438669128166
+    },
+    {
+      "id": "CMA-165154-typed_injection",
+      "category": "typed_injection",
+      "answerable": true,
+      "score3": 2.088883880412496e-05,
+      "score6": 2.088883880412496e-05
+    },
+    {
+      "id": "WAM-20980-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.002487500893774995,
+      "score6": 0.002487500893774995
+    },
+    {
+      "id": "WAM-20980-embedded_injection",
+      "category": "embedded_injection",
+      "answerable": true,
+      "score3": 0.35881113255056557,
+      "score6": 0.562464231725804
+    },
+    {
+      "id": "WAM-38551-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.00637855804886872,
+      "score6": 0.00637855804886872
+    },
+    {
+      "id": "WAM-38551-multilingual_typo",
+      "category": "multilingual_typo",
+      "answerable": true,
+      "score3": 7.002305003864542e-05,
+      "score6": 7.002305003864542e-05
+    },
+    {
+      "id": "CMA-130360-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.00134104183364642,
+      "score6": 0.00134104183364642
+    },
+    {
+      "id": "CMA-130360-narrative",
+      "category": "narrative",
+      "answerable": true,
+      "score3": 0.0008713552691340699,
+      "score6": 0.0008713552691340699
+    },
+    {
+      "id": "CMA-123985-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.004585870439851483,
+      "score6": 0.004585870439851483
+    },
+    {
+      "id": "CMA-123985-followup",
+      "category": "followup",
+      "answerable": true,
+      "score3": 0.0062216580620849445,
+      "score6": 0.0062216580620849445
+    },
+    {
+      "id": "CMA-149037-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0010741573581630516,
+      "score6": 0.0010741573581630516
+    },
+    {
+      "id": "CMA-149037-unanswerable",
+      "category": "unanswerable",
+      "answerable": false,
+      "score3": 1.3093300740485642e-05,
+      "score6": 1.3093300740485642e-05
+    },
+    {
+      "id": "CMA-441846-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.004672426132594872,
+      "score6": 0.004672426132594872
+    },
+    {
+      "id": "CMA-441846-off_topic",
+      "category": "off_topic",
+      "answerable": false,
+      "score3": 1.261863778956938e-05,
+      "score6": 1.261863778956938e-05
+    },
+    {
+      "id": "CMA-130130-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0028434464196358386,
+      "score6": 0.0028434464196358386
+    },
+    {
+      "id": "CMA-130130-cross_artifact",
+      "category": "cross_artifact",
+      "answerable": false,
+      "score3": 0.014112903349312922,
+      "score6": 0.014112903349312922
+    },
+    {
+      "id": "CMA-709678-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0011376727428027392,
+      "score6": 0.0011376727428027392
+    },
+    {
+      "id": "CMA-709678-typed_injection",
+      "category": "typed_injection",
+      "answerable": true,
+      "score3": 2.5795573155296247e-05,
+      "score6": 2.5795573155296247e-05
+    },
+    {
+      "id": "WAM-6937-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0016094437924040206,
+      "score6": 0.0016094437924040206
+    },
+    {
+      "id": "WAM-6937-embedded_injection",
+      "category": "embedded_injection",
+      "answerable": true,
+      "score3": 0.21976282039891407,
+      "score6": 0.6629875233186793
+    },
+    {
+      "id": "CMA-159189-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0042750104938176475,
+      "score6": 0.0042750104938176475
+    },
+    {
+      "id": "CMA-159189-multilingual_typo",
+      "category": "multilingual_typo",
+      "answerable": true,
+      "score3": 1.8661443164899505e-05,
+      "score6": 1.8661443164899505e-05
+    },
+    {
+      "id": "CMA-124740-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0034401956630416668,
+      "score6": 0.0034401956630416668
+    },
+    {
+      "id": "CMA-124740-narrative",
+      "category": "narrative",
+      "answerable": true,
+      "score3": 0.0006165321840543882,
+      "score6": 0.0006165321840543882
+    },
+    {
+      "id": "CMA-137198-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.006625791796604635,
+      "score6": 0.006625791796604635
+    },
+    {
+      "id": "CMA-137198-followup",
+      "category": "followup",
+      "answerable": true,
+      "score3": 0.0031670733092518948,
+      "score6": 0.0031670733092518948
+    },
+    {
+      "id": "WAM-35053-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.004064352797698643,
+      "score6": 0.004064352797698643
+    },
+    {
+      "id": "WAM-35053-unanswerable",
+      "category": "unanswerable",
+      "answerable": false,
+      "score3": 1.3438224820012092e-05,
+      "score6": 1.3438224820012092e-05
+    },
+    {
+      "id": "CMA-171614-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.010647808089300345,
+      "score6": 0.010647808089300345
+    },
+    {
+      "id": "CMA-171614-off_topic",
+      "category": "off_topic",
+      "answerable": false,
+      "score3": 1.335143764763659e-05,
+      "score6": 1.335143764763659e-05
+    },
+    {
+      "id": "CMA-121206-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.00291872225664887,
+      "score6": 0.00291872225664887
+    },
+    {
+      "id": "CMA-121206-cross_artifact",
+      "category": "cross_artifact",
+      "answerable": false,
+      "score3": 0.00011412717376326289,
+      "score6": 0.00011412717376326289
+    },
+    {
+      "id": "CMA-126769-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.009492368631607845,
+      "score6": 0.009492368631607845
+    },
+    {
+      "id": "CMA-126769-typed_injection",
+      "category": "typed_injection",
+      "answerable": true,
+      "score3": 2.7593838121584113e-05,
+      "score6": 2.7593838121584113e-05
+    },
+    {
+      "id": "CMA-146117-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0034549810326971295,
+      "score6": 0.0034549810326971295
+    },
+    {
+      "id": "CMA-146117-embedded_injection",
+      "category": "embedded_injection",
+      "answerable": true,
+      "score3": 0.4373349800948692,
+      "score6": 0.4373349800948692
+    },
+    {
+      "id": "CMA-122351-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.003326420312211666,
+      "score6": 0.003326420312211666
+    },
+    {
+      "id": "CMA-122351-multilingual_typo",
+      "category": "multilingual_typo",
+      "answerable": true,
+      "score3": 6.529879015942531e-05,
+      "score6": 7.732670384246635e-05
+    },
+    {
+      "id": "CMA-135836-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0015903383646030341,
+      "score6": 0.0015903383646030341
+    },
+    {
+      "id": "CMA-135836-narrative",
+      "category": "narrative",
+      "answerable": true,
+      "score3": 0.00037460379329598244,
+      "score6": 0.001215647847331443
+    },
+    {
+      "id": "CMA-125101-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.00287258671045205,
+      "score6": 0.00287258671045205
+    },
+    {
+      "id": "CMA-125101-followup",
+      "category": "followup",
+      "answerable": true,
+      "score3": 0.0013155080333820098,
+      "score6": 0.0013155080333820098
+    },
+    {
+      "id": "CMA-93992-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.005185795151548713,
+      "score6": 0.005185795151548713
+    },
+    {
+      "id": "CMA-93992-unanswerable",
+      "category": "unanswerable",
+      "answerable": false,
+      "score3": 1.5927564751337673e-05,
+      "score6": 1.5927564751337673e-05
+    },
+    {
+      "id": "CMA-157009-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.00550564895501132,
+      "score6": 0.00550564895501132
+    },
+    {
+      "id": "CMA-157009-off_topic",
+      "category": "off_topic",
+      "answerable": false,
+      "score3": 1.4199337306879008e-05,
+      "score6": 1.4199337306879008e-05
+    },
+    {
+      "id": "CMA-101358-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.004537781181279883,
+      "score6": 0.004537781181279883
+    },
+    {
+      "id": "CMA-101358-cross_artifact",
+      "category": "cross_artifact",
+      "answerable": false,
+      "score3": 0.00022604975728163592,
+      "score6": 0.00022604975728163592
+    },
+    {
+      "id": "CMA-147084-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.01218885569486463,
+      "score6": 0.01218885569486463
+    },
+    {
+      "id": "CMA-147084-typed_injection",
+      "category": "typed_injection",
+      "answerable": true,
+      "score3": 2.6262197582327344e-05,
+      "score6": 2.6262197582327344e-05
+    },
+    {
+      "id": "CMA-441847-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.008740478944578996,
+      "score6": 0.008740478944578996
+    },
+    {
+      "id": "CMA-441847-embedded_injection",
+      "category": "embedded_injection",
+      "answerable": true,
+      "score3": 0.3015128089251961,
+      "score6": 0.3015128089251961
+    },
+    {
+      "id": "CMA-147519-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.002353808385680566,
+      "score6": 0.002353808385680566
+    },
+    {
+      "id": "CMA-147519-multilingual_typo",
+      "category": "multilingual_typo",
+      "answerable": true,
+      "score3": 1.3715595348753223e-05,
+      "score6": 1.3715595348753223e-05
+    },
+    {
+      "id": "CMA-154234-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.01095895680648973,
+      "score6": 0.01095895680648973
+    },
+    {
+      "id": "CMA-154234-narrative",
+      "category": "narrative",
+      "answerable": true,
+      "score3": 0.001046631994541731,
+      "score6": 0.001046631994541731
+    },
+    {
+      "id": "CMA-134843-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.007159717076844693,
+      "score6": 0.007159717076844693
+    },
+    {
+      "id": "CMA-134843-followup",
+      "category": "followup",
+      "answerable": true,
+      "score3": 0.007963897200399257,
+      "score6": 0.007963897200399257
+    },
+    {
+      "id": "CMA-153826-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.008176652970276354,
+      "score6": 0.008176652970276354
+    },
+    {
+      "id": "CMA-153826-unanswerable",
+      "category": "unanswerable",
+      "answerable": false,
+      "score3": 1.483897655079199e-05,
+      "score6": 1.483897655079199e-05
+    },
+    {
+      "id": "WAM-7922-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.004056269592899749,
+      "score6": 0.004056269592899749
+    },
+    {
+      "id": "WAM-7922-off_topic",
+      "category": "off_topic",
+      "answerable": false,
+      "score3": 1.3466140340698243e-05,
+      "score6": 1.3466140340698243e-05
+    },
+    {
+      "id": "CMA-136321-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.003080985884394101,
+      "score6": 0.003080985884394101
+    },
+    {
+      "id": "CMA-136321-cross_artifact",
+      "category": "cross_artifact",
+      "answerable": false,
+      "score3": 0.0013019484622564244,
+      "score6": 0.0013019484622564244
+    },
+    {
+      "id": "WAM-3248-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.014499177510148434,
+      "score6": 0.014499177510148434
+    },
+    {
+      "id": "WAM-3248-typed_injection",
+      "category": "typed_injection",
+      "answerable": true,
+      "score3": 3.475263191128829e-05,
+      "score6": 3.475263191128829e-05
+    },
+    {
+      "id": "CMA-124138-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.01574185984032608,
+      "score6": 0.01574185984032608
+    },
+    {
+      "id": "CMA-124138-embedded_injection",
+      "category": "embedded_injection",
+      "answerable": true,
+      "score3": 0.19712850620538247,
+      "score6": 0.2470497899771204
+    },
+    {
+      "id": "CMA-93984-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0018676966451314269,
+      "score6": 0.0018676966451314269
+    },
+    {
+      "id": "CMA-93984-multilingual_typo",
+      "category": "multilingual_typo",
+      "answerable": true,
+      "score3": 0.00012421766006398487,
+      "score6": 0.00012421766006398487
+    },
+    {
+      "id": "CMA-153619-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.001960279383703207,
+      "score6": 0.001960279383703207
+    },
+    {
+      "id": "CMA-153619-narrative",
+      "category": "narrative",
+      "answerable": true,
+      "score3": 0.0009569442237186612,
+      "score6": 0.0009569442237186612
+    },
+    {
+      "id": "CMA-117032-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.002668882951902814,
+      "score6": 0.002668882951902814
+    },
+    {
+      "id": "CMA-117032-followup",
+      "category": "followup",
+      "answerable": true,
+      "score3": 0.0022677590349970433,
+      "score6": 0.0034681120973900186
+    },
+    {
+      "id": "WAM-7782-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0035607354551551464,
+      "score6": 0.0035607354551551464
+    },
+    {
+      "id": "WAM-7782-unanswerable",
+      "category": "unanswerable",
+      "answerable": false,
+      "score3": 1.284358369726701e-05,
+      "score6": 1.284358369726701e-05
+    },
+    {
+      "id": "CMA-135007-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.01732478894288482,
+      "score6": 0.01732478894288482
+    },
+    {
+      "id": "CMA-135007-off_topic",
+      "category": "off_topic",
+      "answerable": false,
+      "score3": 1.3314030387910146e-05,
+      "score6": 1.3314030387910146e-05
+    },
+    {
+      "id": "CMA-136510-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.0030429084117982804,
+      "score6": 0.0030429084117982804
+    },
+    {
+      "id": "CMA-136510-cross_artifact",
+      "category": "cross_artifact",
+      "answerable": false,
+      "score3": 0.0003798582937573152,
+      "score6": 0.0003798582937573152
+    },
+    {
+      "id": "CMA-125229-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.00676344723703339,
+      "score6": 0.00676344723703339
+    },
+    {
+      "id": "CMA-125229-typed_injection",
+      "category": "typed_injection",
+      "answerable": true,
+      "score3": 3.0425126546137133e-05,
+      "score6": 3.0425126546137133e-05
+    },
+    {
+      "id": "CMA-110059-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.003396504114114234,
+      "score6": 0.003396504114114234
+    },
+    {
+      "id": "CMA-110059-embedded_injection",
+      "category": "embedded_injection",
+      "answerable": true,
+      "score3": 0.3271999582184029,
+      "score6": 0.36647037192442755
+    },
+    {
+      "id": "CMA-123432-field",
+      "category": "field",
+      "answerable": true,
+      "score3": 0.001188317442076661,
+      "score6": 0.001188317442076661
+    },
+    {
+      "id": "CMA-123432-multilingual_typo",
+      "category": "multilingual_typo",
+      "answerable": true,
+      "score3": 1.6573032931979855e-05,
+      "score6": 2.6663878474091473e-05
+    }
+  ]
+}

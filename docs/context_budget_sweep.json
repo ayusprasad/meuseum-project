@@ -1,0 +1,586 @@
+[
+  {
+    "id": "CMA-159840",
+    "question": "What was covering the altar?",
+    "budget": 250,
+    "context_tokens": 245,
+    "ttft_ms": 3374.6,
+    "retrieval_ms": 117.4,
+    "total_ms": 4124.7,
+    "required_facts": [
+      "kusha",
+      "grass"
+    ],
+    "facts_in_context": [
+      "kusha",
+      "grass"
+    ],
+    "facts_in_answer": [
+      "kusha",
+      "grass"
+    ],
+    "finish_reason": "stop",
+    "timing": {
+      "prompt_eval_count": 464,
+      "prompt_eval_duration": 2954264000,
+      "load_duration": 4086300,
+      "eval_count": 22,
+      "eval_duration": 748545000,
+      "total_duration": 3712063900
+    },
+    "answer": "The altar was covered with kusha grass, which was used in the context of sacrificial offerings."
+  },
+  {
+    "id": "CMA-159840",
+    "question": "What was covering the altar?",
+    "budget": 350,
+    "context_tokens": 286,
+    "ttft_ms": 718.2,
+    "retrieval_ms": 117.4,
+    "total_ms": 1476.2,
+    "required_facts": [
+      "kusha",
+      "grass"
+    ],
+    "facts_in_context": [
+      "kusha",
+      "grass"
+    ],
+    "facts_in_answer": [
+      "kusha",
+      "grass"
+    ],
+    "finish_reason": "stop",
+    "timing": {
+      "prompt_eval_count": 505,
+      "prompt_eval_duration": 583687000,
+      "load_duration": 9008600,
+      "eval_count": 22,
+      "eval_duration": 756307000,
+      "total_duration": 1354044400
+    },
+    "answer": "The altar was covered with kusha grass, which was used in the context of sacrificial offerings."
+  },
+  {
+    "id": "CMA-159840",
+    "question": "What was covering the altar?",
+    "budget": 500,
+    "context_tokens": 286,
+    "ttft_ms": 172.2,
+    "retrieval_ms": 117.4,
+    "total_ms": 950.7,
+    "required_facts": [
+      "kusha",
+      "grass"
+    ],
+    "facts_in_context": [
+      "kusha",
+      "grass"
+    ],
+    "facts_in_answer": [
+      "kusha",
+      "grass"
+    ],
+    "finish_reason": "stop",
+    "timing": {
+      "prompt_eval_count": 505,
+      "prompt_eval_duration": 37662000,
+      "load_duration": 7772900,
+      "eval_count": 22,
+      "eval_duration": 777517000,
+      "total_duration": 828730900
+    },
+    "answer": "The altar was covered with kusha grass, which was used in the context of sacrificial offerings."
+  },
+  {
+    "id": "CMA-159840",
+    "question": "What was covering the altar?",
+    "budget": 800,
+    "context_tokens": 286,
+    "ttft_ms": 172.6,
+    "retrieval_ms": 117.4,
+    "total_ms": 945.9,
+    "required_facts": [
+      "kusha",
+      "grass"
+    ],
+    "facts_in_context": [
+      "kusha",
+      "grass"
+    ],
+    "facts_in_answer": [
+      "kusha",
+      "grass"
+    ],
+    "finish_reason": "stop",
+    "timing": {
+      "prompt_eval_count": 505,
+      "prompt_eval_duration": 37700000,
+      "load_duration": 7372300,
+      "eval_count": 22,
+      "eval_duration": 771385000,
+      "total_duration": 822934100
+    },
+    "answer": "The altar was covered with kusha grass, which was used in the context of sacrificial offerings."
+  },
+  {
+    "id": "CMA-101358",
+    "question": "What appears behind Shah Jahan’s nape?",
+    "budget": 350,
+    "context_tokens": 322,
+    "ttft_ms": 3854.1,
+    "retrieval_ms": 171.4,
+    "total_ms": 4481.8,
+    "required_facts": [
+      "signature"
+    ],
+    "facts_in_context": [
+      "signature"
+    ],
+    "facts_in_answer": [
+      "signature"
+    ],
+    "finish_reason": "stop",
+    "timing": {
+      "prompt_eval_count": 567,
+      "prompt_eval_duration": 3655893000,
+      "load_duration": 9558800,
+      "eval_count": 18,
+      "eval_duration": 626234000,
+      "total_duration": 4304351800
+    },
+    "answer": "According to the museum record, a signature appears behind Shah Jahan's nape."
+  },
+  {
+    "id": "CMA-101358",
+    "question": "What appears behind Shah Jahan’s nape?",
+    "budget": 500,
+    "context_tokens": 322,
+    "ttft_ms": 229.2,
+    "retrieval_ms": 171.4,
+    "total_ms": 870.1,
+    "required_facts": [
+      "signature"
+    ],
+    "facts_in_context": [
+      "signature"
+    ],
+    "facts_in_answer": [
+      "signature"
+    ],
+    "finish_reason": "stop",
+    "timing": {
+      "prompt_eval_count": 567,
+      "prompt_eval_duration": 38415000,
+      "load_duration": 8254200,
+      "eval_count": 18,
+      "eval_duration": 638974000,
+      "total_duration": 692751700
+    },
+    "answer": "According to the museum record, a signature appears behind Shah Jahan's nape."
+  },
+  {
+    "id": "CMA-101358",
+    "question": "What appears behind Shah Jahan’s nape?",
+    "budget": 800,
+    "context_tokens": 322,
+    "ttft_ms": 227.1,
+    "retrieval_ms": 171.4,
+    "total_ms": 864.7,
+    "required_facts": [
+      "signature"
+    ],
+    "facts_in_context": [
+      "signature"
+    ],
+    "facts_in_answer": [
+      "signature"
+    ],
+    "finish_reason": "stop",
+    "timing": {
+      "prompt_eval_count": 567,
+      "prompt_eval_duration": 38462000,
+      "load_duration": 7384000,
+      "eval_count": 18,
+      "eval_duration": 635447000,
+      "total_duration": 688509900
+    },
+    "answer": "According to the museum record, a signature appears behind Shah Jahan's nape."
+  },
+  {
+    "id": "CMA-101358",
+    "question": "What appears behind Shah Jahan’s nape?",
+    "budget": 250,
+    "context_tokens": 231,
+    "ttft_ms": 786.0,
+    "retrieval_ms": 171.4,
+    "total_ms": 1404.6,
+    "required_facts": [
+      "signature"
+    ],
+    "facts_in_context": [
+      "signature"
+    ],
+    "facts_in_answer": [
+      "signature"
+    ],
+    "finish_reason": "stop",
+    "timing": {
+      "prompt_eval_count": 476,
+      "prompt_eval_duration": 597371000,
+      "load_duration": 7914000,
+      "eval_count": 18,
+      "eval_duration": 616428000,
+      "total_duration": 1227913100
+    },
+    "answer": "According to the museum record, a signature appears behind Shah Jahan's nape."
+  },
+  {
+    "id": "CMA-102578",
+    "question": "What did Wheeler design for the decorating firm?",
+    "budget": 500,
+    "context_tokens": 366,
+    "ttft_ms": 4648.8,
+    "retrieval_ms": 172.1,
+    "total_ms": 6637.1,
+    "required_facts": [
+      "textile"
+    ],
+    "facts_in_context": [
+      "textile"
+    ],
+    "facts_in_answer": [
+      "textile"
+    ],
+    "finish_reason": "stop",
+    "timing": {
+      "prompt_eval_count": 651,
+      "prompt_eval_duration": 4448256000,
+      "load_duration": 7823000,
+      "eval_count": 54,
+      "eval_duration": 1986833000,
+      "total_duration": 6458278400
+    },
+    "answer": "According to the museum record, Dora Wheeler designed luxurious textiles for the decorating firm she launched with her mother. The record mentions that she \"designed luxurious textiles\" for the firm, indicating that she was responsible for creating the textiles used in the firm's operations."
+  },
+  {
+    "id": "CMA-102578",
+    "question": "What did Wheeler design for the decorating firm?",
+    "budget": 800,
+    "context_tokens": 366,
+    "ttft_ms": 235.2,
+    "retrieval_ms": 172.1,
+    "total_ms": 2001.5,
+    "required_facts": [
+      "textile"
+    ],
+    "facts_in_context": [
+      "textile"
+    ],
+    "facts_in_answer": [
+      "textile"
+    ],
+    "finish_reason": "stop",
+    "timing": {
+      "prompt_eval_count": 651,
+      "prompt_eval_duration": 39271000,
+      "load_duration": 8547700,
+      "eval_count": 48,
+      "eval_duration": 1764118000,
+      "total_duration": 1822878500
+    },
+    "answer": "According to the museum record, Dora Wheeler designed luxurious textiles for the decorating firm she launched with her mother. The record mentions that she \"designed luxurious textiles\" for the firm, indicating her involvement in the firm's textile design."
+  },
+  {
+    "id": "CMA-102578",
+    "question": "What did Wheeler design for the decorating firm?",
+    "budget": 250,
+    "context_tokens": 167,
+    "ttft_ms": 760.2,
+    "retrieval_ms": 172.1,
+    "total_ms": 2104.6,
+    "required_facts": [
+      "textile"
+    ],
+    "facts_in_context": [
+      "textile"
+    ],
+    "facts_in_answer": [
+      "textile"
+    ],
+    "finish_reason": "stop",
+    "timing": {
+      "prompt_eval_count": 452,
+      "prompt_eval_duration": 569665000,
+      "load_duration": 7765400,
+      "eval_count": 38,
+      "eval_duration": 1342445000,
+      "total_duration": 1926464100
+    },
+    "answer": "Wheeler designed luxurious textiles for the decorating firm she launched with her mother. The painting depicts her working on this project, as evidenced by the embroidered silk tapestry in the background."
+  },
+  {
+    "id": "CMA-102578",
+    "question": "What did Wheeler design for the decorating firm?",
+    "budget": 350,
+    "context_tokens": 342,
+    "ttft_ms": 2078.5,
+    "retrieval_ms": 172.1,
+    "total_ms": 3705.2,
+    "required_facts": [
+      "textile"
+    ],
+    "facts_in_context": [
+      "textile"
+    ],
+    "facts_in_answer": [
+      "textile"
+    ],
+    "finish_reason": "stop",
+    "timing": {
+      "prompt_eval_count": 627,
+      "prompt_eval_duration": 1888339000,
+      "load_duration": 7877800,
+      "eval_count": 44,
+      "eval_duration": 1624542000,
+      "total_duration": 3527832200
+    },
+    "answer": "Wheeler designed luxurious textiles for the decorating firm she launched with her mother. The painting depicts her working on the firm's textiles, and the embroidered silk tapestry in the background references her occupational interest in textiles."
+  },
+  {
+    "id": "CMA-103669",
+    "question": "What shape does the bottle have?",
+    "budget": 800,
+    "context_tokens": 376,
+    "ttft_ms": 4657.2,
+    "retrieval_ms": 207.2,
+    "total_ms": 5268.3,
+    "required_facts": [
+      "neck",
+      "spherical"
+    ],
+    "facts_in_context": [
+      "neck",
+      "spherical"
+    ],
+    "facts_in_answer": [
+      "neck",
+      "spherical"
+    ],
+    "finish_reason": "stop",
+    "timing": {
+      "prompt_eval_count": 627,
+      "prompt_eval_duration": 4419229000,
+      "load_duration": 5409800,
+      "eval_count": 17,
+      "eval_duration": 608494000,
+      "total_duration": 5054328800
+    },
+    "answer": "The bottle has a shape with a narrow, long neck and a spherical body."
+  },
+  {
+    "id": "CMA-103669",
+    "question": "What shape does the bottle have?",
+    "budget": 250,
+    "context_tokens": 249,
+    "ttft_ms": 728.4,
+    "retrieval_ms": 207.2,
+    "total_ms": 1208.1,
+    "required_facts": [
+      "neck",
+      "spherical"
+    ],
+    "facts_in_context": [
+      "neck",
+      "spherical"
+    ],
+    "facts_in_answer": [
+      "neck",
+      "spherical"
+    ],
+    "finish_reason": "stop",
+    "timing": {
+      "prompt_eval_count": 500,
+      "prompt_eval_duration": 503783000,
+      "load_duration": 9106300,
+      "eval_count": 14,
+      "eval_duration": 478053000,
+      "total_duration": 997015700
+    },
+    "answer": "The bottle has a narrow, long neck and a spherical body."
+  },
+  {
+    "id": "CMA-103669",
+    "question": "What shape does the bottle have?",
+    "budget": 350,
+    "context_tokens": 347,
+    "ttft_ms": 1473.7,
+    "retrieval_ms": 207.2,
+    "total_ms": 1959.6,
+    "required_facts": [
+      "neck",
+      "spherical"
+    ],
+    "facts_in_context": [
+      "neck",
+      "spherical"
+    ],
+    "facts_in_answer": [
+      "neck",
+      "spherical"
+    ],
+    "finish_reason": "stop",
+    "timing": {
+      "prompt_eval_count": 598,
+      "prompt_eval_duration": 1247274000,
+      "load_duration": 7960700,
+      "eval_count": 14,
+      "eval_duration": 483193000,
+      "total_duration": 1745798200
+    },
+    "answer": "The bottle has a long, narrow neck and a spherical body."
+  },
+  {
+    "id": "CMA-103669",
+    "question": "What shape does the bottle have?",
+    "budget": 500,
+    "context_tokens": 376,
+    "ttft_ms": 979.1,
+    "retrieval_ms": 207.2,
+    "total_ms": 1586.0,
+    "required_facts": [
+      "neck",
+      "spherical"
+    ],
+    "facts_in_context": [
+      "neck",
+      "spherical"
+    ],
+    "facts_in_answer": [
+      "neck",
+      "spherical"
+    ],
+    "finish_reason": "stop",
+    "timing": {
+      "prompt_eval_count": 627,
+      "prompt_eval_duration": 751554000,
+      "load_duration": 8490900,
+      "eval_count": 17,
+      "eval_duration": 604643000,
+      "total_duration": 1373429600
+    },
+    "answer": "The bottle has a shape with a narrow, long neck and a spherical body."
+  },
+  {
+    "id": "CMA-105998",
+    "question": "Which Greek sculptural style influenced this head?",
+    "budget": 250,
+    "context_tokens": 248,
+    "ttft_ms": 3073.4,
+    "retrieval_ms": 189.0,
+    "total_ms": 6073.5,
+    "required_facts": [
+      "classical"
+    ],
+    "facts_in_context": [
+      "classical"
+    ],
+    "facts_in_answer": [
+      "classical"
+    ],
+    "finish_reason": "stop",
+    "timing": {
+      "prompt_eval_count": 441,
+      "prompt_eval_duration": 2857874000,
+      "load_duration": 8013300,
+      "eval_count": 82,
+      "eval_duration": 2997763000,
+      "total_duration": 5878074000
+    },
+    "answer": "The Idealized Head, dating from 50 BCE-100 CE, reflects an idealizing style that was characteristic of early Classical sculpture in Greece. This style emphasizes the beauty and harmony of the human form, often resulting in serene and idealized expressions. The head combines this idealizing style with the serene expression that was typical of early Classical sculpture, suggesting it was influenced by the Greek tradition."
+  },
+  {
+    "id": "CMA-105998",
+    "question": "Which Greek sculptural style influenced this head?",
+    "budget": 350,
+    "context_tokens": 262,
+    "ttft_ms": 615.4,
+    "retrieval_ms": 189.0,
+    "total_ms": 3326.5,
+    "required_facts": [
+      "classical"
+    ],
+    "facts_in_context": [
+      "classical"
+    ],
+    "facts_in_answer": [
+      "classical"
+    ],
+    "finish_reason": "stop",
+    "timing": {
+      "prompt_eval_count": 455,
+      "prompt_eval_duration": 409884000,
+      "load_duration": 8047500,
+      "eval_count": 74,
+      "eval_duration": 2708905000,
+      "total_duration": 3132723400
+    },
+    "answer": "The Idealized Head, dating from 50 BCE-100 CE, draws inspiration from the Classical Greek style, as evidenced by its idealizing features and serene expression characteristic of early Classical sculpture. This head likely borrows stylistically from various Greek examples, reflecting the influence of the Classical tradition that was popular in Rome during the late Republic and early empire."
+  },
+  {
+    "id": "CMA-105998",
+    "question": "Which Greek sculptural style influenced this head?",
+    "budget": 500,
+    "context_tokens": 262,
+    "ttft_ms": 244.4,
+    "retrieval_ms": 189.0,
+    "total_ms": 2789.7,
+    "required_facts": [
+      "classical"
+    ],
+    "facts_in_context": [
+      "classical"
+    ],
+    "facts_in_answer": [
+      "classical"
+    ],
+    "finish_reason": "stop",
+    "timing": {
+      "prompt_eval_count": 455,
+      "prompt_eval_duration": 38781000,
+      "load_duration": 7684600,
+      "eval_count": 70,
+      "eval_duration": 2543270000,
+      "total_duration": 2596186400
+    },
+    "answer": "The Idealized Head, dating from 50 BCE-100 CE, exhibits influences from the Classical Greek style. This can be seen in its idealizing style and serene expression, which were characteristic of early Classical sculpture in Greece. The head combines elements of this style with the serene expression that was typical of early Classical sculpture in Greece."
+  },
+  {
+    "id": "CMA-105998",
+    "question": "Which Greek sculptural style influenced this head?",
+    "budget": 800,
+    "context_tokens": 262,
+    "ttft_ms": 245.8,
+    "retrieval_ms": 189.0,
+    "total_ms": 3663.0,
+    "required_facts": [
+      "classical"
+    ],
+    "facts_in_context": [
+      "classical"
+    ],
+    "facts_in_answer": [
+      "classical"
+    ],
+    "finish_reason": "stop",
+    "timing": {
+      "prompt_eval_count": 455,
+      "prompt_eval_duration": 38301000,
+      "load_duration": 8579600,
+      "eval_count": 93,
+      "eval_duration": 3415053000,
+      "total_duration": 3468089600
+    },
+    "answer": "The Idealized Head, dating from 50 BCE-100 CE, draws inspiration from the Classical style prevalent in Greece during the early Classical period. This style is characterized by an idealizing approach and a serene expression, which are evident in the head's composition and features. The head combines these stylistic elements, suggesting that it was likely influenced by Greek sculptures of the fifth century BCE, which were known for their idealized forms and serene expressions."
+  }
+]
