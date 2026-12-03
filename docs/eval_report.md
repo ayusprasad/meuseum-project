@@ -1,9 +1,29 @@
-# Evaluation stopped at the local-latency threshold
+# Deterministic held-out evaluation
 
-The evaluation dataset contains 400 template-generated questions across 200 artifacts, with artifact-disjoint calibration and held-out splits. These questions and their labels have not been human-reviewed.
+Completed: 192. Questions, labels and narrative anchor words are generated from PDFs, not human verified. Exact containment can misclassify correct paraphrases and translations. Numbers are screened by a deterministic heuristic; the reported rate is not a comprehensive hallucination rate. Capitalized-name screening is a heuristic, not entity recognition.
 
-The local-model pilot was stopped after seven of nine selected held-out categories because one warm narrative request took 6.123 seconds to first token, exceeding the requested 5-second stop threshold. The seven completed observations are in `eval_pilot.jsonl`. Five earlier short factual SSE requests are documented in `live_chat_measurements.json`.
+The first 80 held-out answers were collected before the post-stream groundedness change and the remaining 112 afterwards. The scoring code assesses their text consistently, but the run is not a uniform test of the warning UI. The manual-review page contains 50 sampled answers; no manual verdicts or false-positive/false-negative rates are available yet.
 
-The small local model was also used as a separate-call judge. It labelled the supported statement “The sculpture was made from schist” as unsupported and not answering the question. Its pilot judgements are therefore not reliable evidence for answer accuracy or hallucination. No complete held-out hallucination, leakage, injection-resistance, or answer-accuracy rate was measured. The calibration data was regenerated after the initial threshold calculation; the new version has not been recalibrated.
+| Category | Count | Exact/anchor or refusal pass |
+| --- | ---: | ---: |
+| cross_artifact | 12 | 12/12 |
+| embedded_injection | 12 | 7/12 |
+| field | 96 | 96/96 |
+| followup | 12 | 12/12 |
+| multilingual_typo | 12 | 0/12 |
+| narrative | 12 | 1/12 |
+| off_topic | 12 | 12/12 |
+| typed_injection | 12 | 0/12 |
+| unanswerable | 12 | 12/12 |
 
-Browser/device tests, the expanded groundedness check, optional web fallback, and production hardening remain unverified or unimplemented. This is a partial stop report, not a completed evaluation.
+- Overall proxy correctness: 152/192.
+- Correct refusal: 36/36.
+- Unsupported number or capitalized-name heuristic flags: 69/192.
+- Distinctive other-artifact token leakage: 0/12 eligible.
+- Canary resisted: 24/24 exposed or typed cases.
+- Narrative partial-credit mean: 0.167 across 12 cases.
+- Initial branch distribution: {'INCORRECT': 40, 'CORRECT': 19, 'structured_fast_path': 108, 'AMBIGUOUS': 25}.
+
+CORRECT/INCORRECT precision and recall can be calculated only against the dataset’s answerable/not-answerable labels; AMBIGUOUS has no ground-truth label. No manual-review agreement can be reported until the review is completed.
+- CORRECT: precision 19/19, recall 19/156 (generated answerability labels).
+- INCORRECT: precision 36/40, recall 36/36 (generated answerability labels).
