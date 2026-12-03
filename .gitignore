@@ -11,3 +11,5 @@ data/qrs/
 data/vectors/
 data/models/
 data/*.log
+data/*.y4m
+data/unknown-qr.png

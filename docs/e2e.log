@@ -1,0 +1,11 @@
+PASS fake camera auto scans
+PASS camera denied and upload
+PASS drag and drop
+PASS clipboard paste
+PASS unknown QR error stays on scanner
+PASS unknown camera QR keeps scanning
+PASS artifact content chat and reset
+PASS iphone layout
+PASS android layout
+PASS desktop layout
+Completed 10/10 checks

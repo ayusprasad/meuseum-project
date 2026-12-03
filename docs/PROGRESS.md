@@ -10,6 +10,7 @@
 - Step 4: regenerated the 400-question dataset with automatically extracted narrative anchor words, recalibrated on 208 calibration questions (`T_very_low=0.00001267166202395207`, `T_low=0.000024650301083548128`, `T_high=0.0013155080333820098`), replaced the model judge with deterministic heuristics, and passed 3 scorer tests. The stratified 80-question held-out pilot is running in the background, checkpointing to `docs/deterministic_heldout.jsonl`; its results and human review are not yet available. Resume with `python scripts/eval.py --pilot --resume`, then `python scripts/eval.py --resume` and `python scripts/eval.py --split calibration` for remaining cases. Anchor and capitalized-name checks are proxies requiring human review.
 - Step 5: added an after-stream number and capitalized-name surface check in a worker thread, a groundedness object in `done` and the debug trace, and a conditional frontend warning. Five focused tests and the frontend build pass. False-positive and false-negative rates are unmeasured and require labelled reviews; surface matching cannot establish semantic grounding. The currently running pilot started before this change and cannot validate it.
 - Step 6: `./scripts/dev.ps1` checked local Ollama, started both services, waited for model warm-up, and served the guide and proxied API successfully. Production Vite preview served an artifact route and proxied its API. HTTPS configuration and documentation exist but a physical phone test has not been run.
+- Step 7: 10/10 headless Chromium checks passed, including fake camera scan, denied camera/upload, drag/drop, clipboard paste, unknown QR with active camera, artifact details, field and narrative chat, scan reset and desktop/iPhone/Android viewports. Screenshots inspected; the mobile detail table spacing was fixed. This is simulated hardware, not a physical phone test. The scripted narrative check verifies the answer appears, not per-token paint timing.
 
 ## PARTIAL
 
@@ -20,4 +21,4 @@
 ## TODO
 
 - Step 4: complete and inspect pilot, run remaining chunks, and review the generated manual-review page.
-- Steps 5–8: measure groundedness errors, browser verification and hardening; the OpenVINO gate is triggered by the measured latency miss, but the spike has not been run.
+- Steps 5–8: measure groundedness errors and complete hardening; the OpenVINO gate is triggered by the measured latency miss, but the spike has not been run.
