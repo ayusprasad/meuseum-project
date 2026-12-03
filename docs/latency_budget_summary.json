@@ -1,0 +1,23 @@
+{
+  "n": 36,
+  "summary": {
+    "CORRECT": {
+      "n": 22,
+      "ttft_p50_ms": 2263.82,
+      "ttft_p95_ms": 3538.28,
+      "total_p50_ms": 8501.4,
+      "llm_calls": [
+        1
+      ]
+    },
+    "INCORRECT": {
+      "n": 14,
+      "ttft_p50_ms": 664.62,
+      "ttft_p95_ms": 2284.78,
+      "total_p50_ms": 680.01,
+      "llm_calls": [
+        1
+      ]
+    }
+  }
+}

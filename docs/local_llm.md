@@ -1,5 +1,20 @@
 # Local LLM hardware and setup
 
+## Follow-up latency benchmark (108 requests)
+
+Measured in-process with 12 held-out artifacts, three question types and three repeats; warm and cold prefix conditions were alternated. Numbers are request-to-first-token except total, and include responses that were refusals. They are not browser or network latency.
+
+| Branch | Sample | Prompt tokens, median | TTFT p50 / p95 | Total p50 / p95 | LLM calls |
+| --- | ---: | ---: | ---: | ---: | --- |
+| structured fast path | 36 | 0 | 0.8 / 1.15 ms | 15.4 / 19.2 ms | 0 |
+| CORRECT | 22 | See raw JSONL | 2753 / 4312 ms | 9338 ms p50 | 1 |
+| INCORRECT | 50 | Not meaningful for static refusals | 307 / 2883 ms | 322 ms p50 | 0 or 1 |
+| AMBIGUOUS (final) | 0 | Not measured | Not measured | Not measured | Not measured |
+
+The fast-path field values matched exactly in 36/36 cases. The narrative sample (which includes both generated answers and refusals) had 2551 / 4312 ms TTFT p50 / p95 and status-event p95 394 ms. Pre-warmed narrative requests (18) measured 2712 / 4528 ms; cold-prefix requests (18) measured 2126 / 4312 ms. The warm condition was slower in this small alternating sample; artifact and branch effects are confounders, so it does not demonstrate a cache benefit. The first-token targets and 300 ms feedback target were missed in these measurements. Earlier baseline comparisons used different questions and configuration; the five factual baseline calls had 0.20–1.17 s TTFT and the five narrative baseline calls 0.24–1.32 s (three were refusals), so a matched before/after branch comparison is unavailable.
+
+The original 108-request benchmark unintentionally assigned one budget to each question type. A separate corrected 36-request narrative sweep balanced warm and cold across 250/350/500 budgets: median TTFT 1802/1787/1377 ms, with 8/8/6 generated CORRECT answers out of 12 respectively, and 1/3/1 length-limit stops. Refusals and different artifacts confound the timing; no answer-accuracy equivalence was established. The 350/500 defaults remain provisional. Two and three reranker candidates agreed on 21/24 matched non-field labels (87.5%); three remains the default. The benchmark is not a quality evaluation. Raw data: `latency_results.jsonl` and `latency_budget_results.jsonl`; summary: `latency_analysis.json`.
+
 Hardware observed on 3 December 2026, before downloading a model:
 
 | Item | Observed |
