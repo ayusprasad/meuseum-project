@@ -15,7 +15,9 @@ rows=[]
 for idx,item in enumerate(cases):
     ident=item['artifact_id'];record=db.execute('select title,details,summary from artifacts where id=?',(ident,)).fetchone()
     text=' '.join(x[0] for x in db.execute('select text from chunks where artifact_id=? order by page',(ident,)))[:1800]
-    prompt=f"Answer only from the museum record. Be concise.\nRecord: {record['title']}. {record['details']} {text}\nQuestion: {item['question']}\nAnswer:"
+    # A different early marker prevents cached shared prefixes from inflating
+    # Ollama's prompt-token throughput on repeated artifacts.
+    prompt=f"Case {idx:04d} {ident}. Answer only from the museum record. Be concise.\nRecord: {record['title']}. {record['details']} {text}\nQuestion: {item['question']}\nAnswer:"
     # Format one identical prompt for both runtimes; raw prevents Ollama from wrapping it again.
     prompt=pipe.get_tokenizer().apply_chat_template([{'role':'user','content':prompt}],True)
     req=urllib.request.Request('http://127.0.0.1:11434/api/generate',data=json.dumps({'model':'museum-guide:1.5b','prompt':prompt,'raw':True,'stream':False,'keep_alive':'24h','options':{'num_ctx':2048,'num_predict':100,'temperature':0}}).encode(),headers={'Content-Type':'application/json'})

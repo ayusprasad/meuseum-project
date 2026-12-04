@@ -13,6 +13,7 @@
 - Step 6: `./scripts/dev.ps1` checked local Ollama, started both services, waited for model warm-up, and served the guide and proxied API successfully. Production Vite preview served an artifact route and proxied its API. HTTPS configuration and documentation exist but a physical phone test has not been run.
 - Step 7: 10/10 headless Chromium checks passed, including fake camera scan, denied camera/upload, drag/drop, clipboard paste, unknown QR with active camera, artifact details, field and narrative chat, scan reset and desktop/iPhone/Android viewports. Screenshots inspected; the mobile detail table spacing was fixed. This is simulated hardware, not a physical phone test. The scripted narrative check verifies the answer appears, not per-token paint timing.
 - Step 8 partial: added optional HTTPS search adapter, disabled by default, with on-topic classification and a retry gate. Focused fallback, provider-error, groundedness and warm-up tests passed with mocks; no live search provider was configured. QR matches use the local index without following payload URLs. Upload size/type checks, in-memory rate limiting, restricted configured CORS, aggregate cache metrics and debug traces exist, but production-scale resilience has not been established. The final full suite passed 31 tests before the metrics addition; the affected warm/metrics tests passed again afterward.
+- Step 8 OpenVINO spike: 30 matched-prompt CPU examples measured approximate median prefill 182.08 versus 153.08 tokens/s (1.19×), below the 2× gate. Mean automated fact-containment proxies were 0.621 versus 0.609 on 29 scorable cases; these are not human quality assessments. Different quantizations and timing definitions limit the comparison. No integration was made; see `docs/openvino_spike.md`.
 
 ## PARTIAL
 
@@ -23,4 +24,4 @@
 ## TODO
 
 - Step 4: obtain the user's manual reviews and measure agreement; interpret deterministic rates only as proxies.
-- Steps 5–8: measure groundedness errors, validate any real search provider and complete the OpenVINO spike. The latency miss triggered a standalone OpenVINO CPU comparison (see `scripts/openvino_spike.py`); integration requires a measured 2x prefill improvement and equal quality on 30 questions, plus telling the user before integration.
+- Steps 5–8: measure groundedness errors and validate any real search provider. The OpenVINO spike did not satisfy the 2× gate and should not be integrated on the evidence collected.
