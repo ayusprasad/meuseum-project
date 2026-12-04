@@ -16,7 +16,9 @@ for idx,item in enumerate(cases):
     ident=item['artifact_id'];record=db.execute('select title,details,summary from artifacts where id=?',(ident,)).fetchone()
     text=' '.join(x[0] for x in db.execute('select text from chunks where artifact_id=? order by page',(ident,)))[:1800]
     prompt=f"Answer only from the museum record. Be concise.\nRecord: {record['title']}. {record['details']} {text}\nQuestion: {item['question']}\nAnswer:"
-    req=urllib.request.Request('http://127.0.0.1:11434/api/generate',data=json.dumps({'model':'museum-guide:1.5b','prompt':prompt,'stream':False,'keep_alive':'24h','options':{'num_ctx':2048,'num_predict':100,'temperature':0}}).encode(),headers={'Content-Type':'application/json'})
+    # Format one identical prompt for both runtimes; raw prevents Ollama from wrapping it again.
+    prompt=pipe.get_tokenizer().apply_chat_template([{'role':'user','content':prompt}],True)
+    req=urllib.request.Request('http://127.0.0.1:11434/api/generate',data=json.dumps({'model':'museum-guide:1.5b','prompt':prompt,'raw':True,'stream':False,'keep_alive':'24h','options':{'num_ctx':2048,'num_predict':100,'temperature':0}}).encode(),headers={'Content-Type':'application/json'})
     with urllib.request.urlopen(req,timeout=180) as response:ollama=json.load(response)
     result=pipe.generate([prompt],max_new_tokens=100,do_sample=False)
     metrics=result.perf_metrics;out=result.texts[0]

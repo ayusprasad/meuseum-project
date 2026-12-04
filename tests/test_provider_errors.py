@@ -3,11 +3,23 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 import backend.app.main as main
-from backend.app.rag.generate import ThinkFilter
+from backend.app.rag.generate import ThinkFilter,fast_json,request_stats
 
 def test_thinking_filter_handles_split_tags():
     f=ThinkFilter()
     assert ''.join(f.feed(x) for x in ['Hello <th','ink>secret','</thi','nk> world'])+f.feed('',final=True)=='Hello  world'
+
+def test_malformed_fast_json_makes_only_one_call(monkeypatch):
+    from backend.app import config
+    calls=[]
+    async def handler(request):
+        calls.append(1);return httpx.Response(200,json={'choices':[{'message':{'content':'not json'}}]})
+    monkeypatch.setattr(config,'LLM_BASE_URL','https://mock.invalid/v1')
+    monkeypatch.setattr(config,'LLM_FAST_MODEL','mock')
+    async def check():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            assert await fast_json(client,'Return {"supported": boolean}.',{}) is None
+    asyncio.run(check());assert len(calls)==1
 
 @pytest.fixture(scope='module')
 def client():

@@ -117,7 +117,7 @@ def parse_object(content):
     return None
 
 async def fast_json(client, instruction, data):
-    """Use a schema, retry malformed JSON once, then return None for caller fallback."""
+    """Use a schema and return None on malformed JSON, without a second model call."""
     if not config.LLM_BASE_URL or not config.LLM_FAST_MODEL: return None
     headers={'Authorization':f'Bearer {config.LLM_API_KEY}'} if config.LLM_API_KEY else {}
     key='supported' if 'supported' in instruction.lower() else 'question'
@@ -128,7 +128,7 @@ async def fast_json(client, instruction, data):
     parsed=urlsplit(config.LLM_BASE_URL)
     native=parsed.hostname in {'127.0.0.1','localhost','::1'} and parsed.port==11434 and parsed.path.rstrip('/')=='/v1'
     endpoint=f'{parsed.scheme}://{parsed.netloc}/api/chat' if native else config.LLM_BASE_URL+'/chat/completions'
-    for attempt in range(2):
+    for attempt in range(1):
         _count()
         try:
             request_body={'model':config.LLM_FAST_MODEL,'stream':False,'messages':body['messages'],'format':schema,'keep_alive':'24h','options':{'temperature':0.1,'num_predict':160,'num_ctx':2048}} if native else body
