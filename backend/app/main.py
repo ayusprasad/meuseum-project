@@ -42,7 +42,7 @@ async def lifespan(app):
             raise RuntimeError('Vector indexes are stale. Run ingestion with ENABLE_LOCAL_MODELS=true.')
     from urllib.parse import urlsplit
     local_provider=urlsplit(config.LLM_BASE_URL).hostname in {'localhost','127.0.0.1','::1'}
-    state.update(records=records,chunks=chunks,index=index,models=models,client=httpx.AsyncClient(limits=httpx.Limits(max_keepalive_connections=20),trust_env=not local_provider),cache={},llm_state='not configured',chat_active=0,warm_task=None,last_warmed=None)
+    state.update(records=records,chunks=chunks,index=index,models=models,client=httpx.AsyncClient(limits=httpx.Limits(max_keepalive_connections=20),trust_env=not local_provider),cache={},metrics={'chat_requests':0,'cache_eligible':0,'cache_hits':0},llm_state='not configured',chat_active=0,warm_task=None,last_warmed=None)
     if config.LLM_BASE_URL and config.LLM_MODEL:
         state['llm_state']='warming'
         try:
@@ -90,6 +90,12 @@ async def health():
     if config.DEBUG_TRACE:result.update(warm_in_flight=bool(state.get('warm_task') and not state['warm_task'].done()),last_warmed_id=state['last_warmed'][0] if state.get('last_warmed') else None)
     return result
 
+@app.get('/api/metrics')
+async def metrics():
+    data=state.get('metrics',{}).copy();eligible=data.get('cache_eligible',0)
+    data['cache_hit_rate']=data.get('cache_hits',0)/eligible if eligible else None
+    return data
+
 @app.post('/api/match')
 async def match_qr(body:Match):
     ident=match(body.payload,state['index'])
@@ -136,6 +142,7 @@ async def chat(body:Chat):
     state['chat_active']+=1
     async def generate():
         answer='';stats={'llm_calls':0}; context_token=request_stats.set(stats);started=time.perf_counter()
+        state['metrics']['chat_requests']+=1
         def mark_first():
             if 'ttft_ms' not in stats:stats['ttft_ms']=round((time.perf_counter()-started)*1000,2)
         def status(branch,pages,**extra):
@@ -196,6 +203,9 @@ async def chat(body:Chat):
             cache_key=(body.artifact_id,question.casefold())
             direct=offline_answer(question,details) if not configured else None
             cached=state['cache'].get(cache_key) if configured and not followup and config.ENABLE_ANSWER_CACHE else None
+            if configured and not followup and config.ENABLE_ANSWER_CACHE:
+                state['metrics']['cache_eligible']+=1
+                if cached:state['metrics']['cache_hits']+=1
             if cached:
                 answer=cached['answer'];result['pages']=cached['pages'];mark_first();yield event('token',answer)
             elif direct:

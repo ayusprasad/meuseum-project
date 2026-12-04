@@ -10,6 +10,10 @@ data/images/
 data/qrs/
 data/vectors/
 data/models/
+data/ov_deps/
+data/ov_cache/
+data/ov_model/
 data/*.log
 data/*.y4m
 data/unknown-qr.png
+docs/*.log

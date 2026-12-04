@@ -38,6 +38,8 @@ def test_status_arrives_before_token_and_field_has_no_model(monkeypatch):
         trace=next(json.loads(line[6:]) for block in response.text.split('\n\n') if block.startswith('event: trace') for line in block.splitlines() if line.startswith('data: '))
         assert trace['branch']=='structured_fast_path' and trace['llm_calls']==0
         assert trace['status_ms']<300
+        metrics=client.get('/api/metrics').json()
+        assert metrics['chat_requests']>=1 and metrics['cache_hit_rate'] is None
 
 def test_failed_warm_is_silent(monkeypatch):
     async def startup(client,question,context):yield 'ready'

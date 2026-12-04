@@ -1,6 +1,6 @@
 # Museum Artifact Guide
 
-**Current local-model status:** Ollama is configured for this workspace. Validation was stopped when a warm end-to-end narrative request took 6.123 seconds to first token, above the requested stop threshold. See [local model measurements](docs/local_llm.md) and the [partial evaluation report](docs/eval_report.md). The older baseline measurements below do not represent completed validation of the new configuration.
+**Current local-model status:** Ollama is configured for this workspace. The later 108-request benchmark measured pre-warmed narrative TTFT at 2.71 s p50 / 4.53 s p95, missing the requested 2.5 / 4 s targets. See [local model measurements](docs/local_llm.md) and the [deterministic evaluation report](docs/eval_report.md). The evaluation uses generated labels and heuristics, not human-reviewed accuracy.
 
 Local QR scanner and collection guide for the PDFs in this workspace. The ingestion pass produced 200 artifact records, 200 QR crops, 200 artwork thumbnails and a reviewable [ingest report](data/ingest_report.html). The association flag in that report checks the QR/ID/image mapping; it is not a guarantee that every extracted catalogue field or summary is correct. See [dataset findings](docs/dataset_findings.md) and the full [inspection inventory](docs/dataset_inspection.json).
 
