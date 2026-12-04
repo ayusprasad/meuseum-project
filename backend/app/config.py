@@ -20,4 +20,7 @@ ENABLE_LOCAL_MODELS=os.getenv('ENABLE_LOCAL_MODELS','false').lower()=='true'
 CONTEXT_BUDGET=int(os.getenv('CONTEXT_BUDGET','350'))
 BROAD_CONTEXT_BUDGET=int(os.getenv('BROAD_CONTEXT_BUDGET','500'))
 ENABLE_ANSWER_CACHE=os.getenv('ENABLE_ANSWER_CACHE','true').lower()=='true'
+ENABLE_WEB_FALLBACK=os.getenv('ENABLE_WEB_FALLBACK','false').lower()=='true'
+WEB_SEARCH_URL=os.getenv('WEB_SEARCH_URL','').strip()
+WEB_SEARCH_API_KEY=os.getenv('WEB_SEARCH_API_KEY','')
 CORS_ORIGINS=os.getenv('CORS_ORIGINS','http://localhost:5173,http://127.0.0.1:5173').split(',')

@@ -12,6 +12,7 @@
 - Step 5: added an after-stream number and capitalized-name surface check in a worker thread, a groundedness object in `done` and the debug trace, and a conditional frontend warning. Five focused tests and the frontend build pass. False-positive and false-negative rates are unmeasured and require labelled reviews; surface matching cannot establish semantic grounding. The currently running pilot started before this change and cannot validate it.
 - Step 6: `./scripts/dev.ps1` checked local Ollama, started both services, waited for model warm-up, and served the guide and proxied API successfully. Production Vite preview served an artifact route and proxied its API. HTTPS configuration and documentation exist but a physical phone test has not been run.
 - Step 7: 10/10 headless Chromium checks passed, including fake camera scan, denied camera/upload, drag/drop, clipboard paste, unknown QR with active camera, artifact details, field and narrative chat, scan reset and desktop/iPhone/Android viewports. Screenshots inspected; the mobile detail table spacing was fixed. This is simulated hardware, not a physical phone test. The scripted narrative check verifies the answer appears, not per-token paint timing.
+- Step 8 partial: added optional HTTPS search adapter, disabled by default, with on-topic classification and a retry gate. Thirteen focused fallback, provider-error and groundedness tests passed with mocks; no live search provider was configured. QR matches use the local index without following payload URLs. Upload size/type checks, in-memory rate limiting, restricted configured CORS and debug traces exist, but production-scale resilience has not been established.
 
 ## PARTIAL
 
@@ -22,4 +23,4 @@
 ## TODO
 
 - Step 4: obtain the user's manual reviews and measure agreement; interpret deterministic rates only as proxies.
-- Steps 5–8: measure groundedness errors and complete hardening; the OpenVINO gate is triggered by the measured latency miss, but the spike has not been run.
+- Steps 5–8: measure groundedness errors, validate any real search provider and complete the OpenVINO spike. The latency miss triggered the spike; integration requires a measured 2x prefill improvement and equal quality on 30 questions, plus telling the user before integration.

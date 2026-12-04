@@ -15,6 +15,7 @@ from .rag.crag import plan, groundedness
 from .rag.generate import stream_answer, fast_json, warm_prefix, ProviderError, request_stats
 from .rag.context import artifact_prefix,select_context,is_broad,token_count
 from .rag.structured import structured_answer
+from .rag.web_fallback import search as search_web
 
 log=logging.getLogger('museum')
 state={}; limits=defaultdict(deque)
@@ -170,7 +171,7 @@ async def chat(body:Chat):
             retrieval_started=time.perf_counter()
             result=await asyncio.to_thread(plan,question,chunks,state['models'],body.artifact_id)
             retrieval_ms=(time.perf_counter()-retrieval_started)*1000
-            original_branch=result['branch'];corrective='none'
+            original_branch=result['branch'];corrective='none';web_source=None
             budget=config.BROAD_CONTEXT_BUDGET if is_broad(question) else config.CONTEXT_BUDGET
             result['context'],result['pages']=select_context(question,result['ranked'],budget)
             yield status(original_branch,result['pages'] if original_branch!='INCORRECT' else [],tentative=original_branch!='CORRECT')
@@ -184,10 +185,14 @@ async def chat(body:Chat):
                 result['branch']='CORRECT' if grade and grade.get('supported') is True else 'INCORRECT'
                 corrective='LLM graded' if grade else 'grader invalid; ambiguous reranker verdict retained for refusal'
             elif configured and result['branch']=='INCORRECT':
-                rewrite=await fast_json(state['client'],'Rewrite this question once for searching the museum record. Preserve its intent. Return {"question": string}.',{'question':question,'artifact':r['title']})
+                instruction=('Classify whether the question concerns this artifact or its historical or cultural context, and rewrite it for searching. Return {"supported": boolean, "question": string}.' if config.ENABLE_WEB_FALLBACK else 'Rewrite this question once for searching the museum record. Preserve its intent. Return {"question": string}.')
+                rewrite=await fast_json(state['client'],instruction,{'question':question,'artifact':r['title']})
                 if rewrite and isinstance(rewrite.get('question'),str) and rewrite['question'].strip():
                     retried=await asyncio.to_thread(plan,rewrite['question'][:2000],chunks,state['models'],body.artifact_id)
                     corrective='rewritten search; conservative refusal' if retried['branch']!='CORRECT' else 'rewritten search found evidence; conservative refusal'
+                    if config.ENABLE_WEB_FALLBACK and rewrite.get('supported') is True and retried['branch']=='INCORRECT':
+                        web_source=await search_web(state['client'],rewrite['question'][:500])
+                        if web_source:corrective='outside museum records';result['pages']=[]
             cache_key=(body.artifact_id,question.casefold())
             direct=offline_answer(question,details) if not configured else None
             cached=state['cache'].get(cache_key) if configured and not followup and config.ENABLE_ANSWER_CACHE else None
@@ -197,6 +202,11 @@ async def chat(body:Chat):
                 answer=direct
                 result['pages']=[1]
                 mark_first();yield event('token',answer)
+            elif web_source:
+                answer='Outside museum records — '+web_source['url']+'\n'
+                mark_first();yield event('token',answer)
+                async for token in stream_answer(state['client'],visitor_question,'[outside museum records] '+web_source['snippet']):
+                    answer+=token;yield event('token',token)
             elif result['branch']!='CORRECT' or not result['context']:
                 suggestions=json.loads(r['questions'])[:3]
                 answer="I don't know; the museum records available for this object don't cover that question. Try asking: "+' '.join(suggestions)
@@ -212,14 +222,14 @@ async def chat(body:Chat):
                 answer='A relevant excerpt from the museum record: '+result['context'][:600]+' …'
                 mark_first();yield event('token',answer)
             yield event('sources',result['pages'])
-            check=await asyncio.to_thread(groundedness,answer,result['context']+' '+artifact_prefix(r)+' '+' '.join(map(str,result['pages'])))
+            check=await asyncio.to_thread(groundedness,answer,result['context']+' '+artifact_prefix(r)+' '+' '.join(map(str,result['pages']))+(' '+web_source['url']+' '+web_source['snippet'] if web_source else ''))
             if not check['ok']: log.warning('Groundedness warning: %s',check)
             if config.DEBUG_TRACE: yield event('trace',{'branch':result['branch'],'initial_branch':original_branch,'score':result['score'],'corrective':corrective,'groundedness':check,'grader':'cross-encoder' if state['models'] else 'lexical fallback','llm_calls':stats['llm_calls'],'usage':stats.get('usage'),'ollama_timing':stats.get('native_timing'),'fast_timings':stats.get('fast_timings',[]),'finish_reason':stats.get('finish_reason'),'retrieval_ms':round(retrieval_ms,2),'status_ms':stats.get('status_ms'),'ttft_ms':stats.get('ttft_ms'),'total_ms':round((time.perf_counter()-started)*1000,2),'context_tokens':token_count(result['context']),'context':result['context'],'chunks':[{'page':chunk['page'],'section':chunk.get('section','')} for _,chunk in result['ranked']]})
             yield event('done',{'groundedness':check})
         except ProviderError as exc:
             log.warning('Language model request failed');state['llm_state']='unavailable';yield event('error',str(exc));yield event('done',{'error':True})
         except Exception:
-            log.exception('Chat stream failed');yield event('error','The answer could not be generated. Please retry.');yield event('done',{'error':True})
+            log.error('Chat stream failed; details omitted to protect provider credentials');yield event('error','The answer could not be generated. Please retry.');yield event('done',{'error':True})
         finally: request_stats.reset(context_token);state['chat_active']-=1
     return StreamingResponse(generate(),media_type='text/event-stream',headers={'Cache-Control':'no-cache','X-Accel-Buffering':'no'})
 
