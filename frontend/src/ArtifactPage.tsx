@@ -1,0 +1,805 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { SafeText } from './safeText';
+import { useSpeaker, useVoiceCapture } from './voice';
+
+export type Artifact = {
+  id: string;
+  name: string;
+  details: Record<string, string>;
+  summary: string;
+  suggested_questions: string[];
+  image_url: string;
+  qr_url: string;
+};
+
+export type Pipeline = {
+  path:
+    | 'structured_fast_path'
+    | 'corrective_rag_local'
+    | 'corrective_rag_web'
+    | 'refusal_no_llm'
+    | 'refusal_with_llm'
+    | 'cache_hit';
+  source?: string | null;
+  vector_db: { queried: boolean; chunk_ids: string[]; pages: number[] };
+  llm: { used: boolean; model: string | null; prompt_tokens: number | null; output_tokens: number | null };
+  web: { used: boolean; urls: string[] };
+  integrity: { passed: boolean | null; checks: { name: string; ok: boolean }[] };
+};
+
+export type SentenceSupport = {
+  sentence: string;
+  supported: boolean;
+  lexical_overlap: number;
+  missing_entities: string[];
+};
+
+export type Scores = {
+  status: 'ready' | 'unavailable';
+  reason?: string;
+  method?: string;
+  calibrated?: boolean;
+  faithfulness?: number;
+  estimated_accuracy?: number | null;
+  refusal?: { refused: boolean; reason_code: string | null };
+  unsupported_claims?: string[];
+  sentence_support?: SentenceSupport[];
+  sources?: { museum: number[]; web: string[]; structured: boolean };
+};
+
+export type Message = {
+  id?: string;
+  role: 'user' | 'assistant';
+  text: string;
+  pages?: number[];
+  error?: boolean;
+  verify?: boolean;
+  pipeline?: Pipeline;
+  scores?: Scores;
+  checking?: boolean;
+  statusText?: string;
+  voice?: boolean;
+  complete?: boolean;
+  stopped?: boolean;
+  questionText?: string;
+};
+
+function MicIcon() {
+  return (
+    <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+      <rect x="9" y="3" width="6" height="12" rx="3" />
+      <path d="M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8" />
+    </svg>
+  );
+}
+
+function SpeakerIcon() {
+  return (
+    <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4 9v6h4l5 4V5L8 9H4z" />
+      <path d="M16 9a5 5 0 0 1 0 6m2-9a9 9 0 0 1 0 12" />
+    </svg>
+  );
+}
+
+function sourceDomain(raw: string) {
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.hostname : '';
+  } catch {
+    return '';
+  }
+}
+
+function ScorePanel({ message }: { message: Message }) {
+  const scores = message.scores;
+  if (message.error || message.stopped) return null;
+  if (!scores) return message.checking && message.text ? <div className="score-pending" role="status">Checking answer…</div> : null;
+  if (scores.status === 'unavailable') return <div className="score-unavailable" role="status">Score unavailable</div>;
+  const declined = scores.refusal?.refused;
+  const reason: Record<string, string> = {
+    not_in_records: 'not found in museum records',
+    off_topic: 'outside the scope of this guide',
+    no_web_results: 'no web results found',
+    web_unreachable: 'web search unavailable',
+    low_confidence: 'evidence could not be verified',
+  };
+  return (
+    <div className="answer-check">
+      <div className="score-row" aria-label="Answer checks">
+        {declined ? (
+          <span className="declined">Declined: {reason[scores.refusal?.reason_code || ''] || 'not found in museum records'}</span>
+        ) : (
+          <>
+            <span>
+              Faithfulness (automatic check) <strong>{scores.faithfulness}%</strong>
+            </span>
+            <span title="An estimate, not a guarantee">
+              Est. accuracy <strong>{scores.estimated_accuracy}%</strong> <span aria-label="An estimate, not a guarantee">ⓘ</span>
+            </span>
+          </>
+        )}
+        {Boolean(scores.sources?.web.length) && (
+          <span className="source-badge internet-badge">
+            Internet · {scores.sources?.web.length} {scores.sources?.web.length === 1 ? 'source' : 'sources'}
+          </span>
+        )}
+        {scores.sources?.structured && <span className="source-badge">Structured record</span>}
+        {scores.sources?.museum.map((p) => (
+          <span className="source-badge" key={p}>
+            Museum records p.{p}
+          </span>
+        ))}
+      </div>
+      {!declined && scores.faithfulness !== undefined && scores.faithfulness < 72 && (
+        <div className="verify-note">Verify with museum staff</div>
+      )}
+      <details className="check-details">
+        <summary>How was this checked?</summary>
+        <div className="check-body">
+          <p>
+            Method:{' '}
+            {scores.method === 'lexical_entity_v1' ? 'lexical and entity check (not semantic entailment)' : scores.method}.{' '}
+            {scores.calibrated ? 'Estimated accuracy is calibrated on the held-out/calibration split.' : 'Estimated accuracy is uncalibrated.'}
+          </p>
+          {message.pipeline && <p>Path: {message.pipeline.path.replace(/_/g, ' ')}</p>}
+          {(scores.sentence_support || []).map((s, i) => (
+            <div className="sentence-check" key={i}>
+              <b>{s.supported ? '✓ Supported' : '✕ Not supported'}</b>
+              <span>{s.sentence}</span>
+            </div>
+          ))}
+          {scores.sources?.web.map((url, i) =>
+            sourceDomain(url) ? (
+              <p key={i}>
+                <a className="web-source-link" href={url} target="_blank" rel="noopener noreferrer">
+                  {sourceDomain(url)} ↗
+                </a>
+              </p>
+            ) : null
+          )}
+          {(message.pipeline?.integrity.checks || []).map((c, i) => (
+            <div className="pipeline-check" key={i}>
+              {c.ok ? '✓ Passed' : '✕ Failed'}: {c.name.replace(/_/g, ' ')}
+            </div>
+          ))}
+        </div>
+      </details>
+    </div>
+  );
+}
+
+export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok: boolean) => void }) {
+  const { id } = useParams();
+  const [item, setItem] = useState<Artifact | null>(null);
+  const [error, setError] = useState('');
+  const [imgBroken, setImgBroken] = useState(false);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [question, setQuestion] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [last, setLast] = useState('');
+  const [autoVoice, setAutoVoice] = useState(localStorage.getItem('museum-auto-voice') !== 'false');
+  const [readVoice, setReadVoice] = useState(localStorage.getItem('museum-read-voice') !== 'false');
+  const [voiceDraft, setVoiceDraft] = useState(false);
+  const [language, setLanguage] = useState(() => (navigator.language.toLowerCase() === 'en-us' ? 'en-US' : 'en-IN'));
+  const [allowWeb, setAllowWeb] = useState(localStorage.getItem('museum-allow-web') !== 'false');
+
+  const end = useRef<HTMLDivElement>(null);
+  const activeAnswer = useRef<string | null>(null);
+  const chatAbort = useRef<AbortController | null>(null);
+  const userStopped = useRef(false);
+  const artifactSeq = useRef(0);
+  const askingLock = useRef(false);
+  const session = useRef(
+    sessionStorage.getItem('museum-session') || `visitor-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  );
+  sessionStorage.setItem('museum-session', session.current);
+
+  const voiceSettings = useRef({ autoVoice, readVoice });
+  voiceSettings.current = { autoVoice, readVoice };
+  const latestAnswer = useRef<string | null>(null);
+
+  const speaker = useSpeaker(language);
+  const voice = useVoiceCapture({
+    language,
+    stopSpeech: speaker.stop,
+    onText: (text) => {
+      setQuestion(text);
+      setVoiceDraft(true);
+    },
+    onFinal: (text, confident) => {
+      if (confident && voiceSettings.current.autoVoice) void ask(text, true);
+    },
+  });
+
+  useEffect(() => {
+    return () => {
+      chatAbort.current?.abort();
+      chatAbort.current = null;
+      askingLock.current = false;
+      activeAnswer.current = null;
+      voice.cleanup();
+      speaker.stop();
+    };
+  }, [id]);
+
+  useEffect(() => {
+    const seq = ++artifactSeq.current;
+    chatAbort.current?.abort();
+    chatAbort.current = null;
+    askingLock.current = false;
+    activeAnswer.current = null;
+    setLoading(false);
+    setItem(null);
+    setError('');
+    setImgBroken(false);
+    setMessages([]);
+
+    const ctrl = new AbortController();
+    const tid = window.setTimeout(() => ctrl.abort(), 10000);
+    fetch('/api/artifacts/' + encodeURIComponent(id || ''), { signal: ctrl.signal })
+      .then(async (r) => {
+        if (r.status === 404) throw new Error('This artifact could not be found.');
+        if (!r.ok) {
+          if (r.status >= 500) onBackendState?.(false);
+          let msg = 'Could not load this artifact right now.';
+          try {
+            const payload = await r.json();
+            if (payload?.message) msg = payload.message;
+          } catch {}
+          throw new Error(msg);
+        }
+        onBackendState?.(true);
+        return r.json();
+      })
+      .then((data) => {
+        if (seq === artifactSeq.current) setItem(data);
+      })
+      .catch((e) => {
+        if (seq !== artifactSeq.current) return;
+        if (e instanceof Error && e.name === 'AbortError') {
+          onBackendState?.(false);
+          setError('Loading timed out. Check your connection and try again.');
+        } else {
+          if (!(e instanceof Error && e.message.includes('not be found'))) onBackendState?.(false);
+          setError(e instanceof Error ? e.message : 'This artifact could not be found.');
+        }
+      })
+      .finally(() => window.clearTimeout(tid));
+
+    return () => {
+      ctrl.abort();
+      window.clearTimeout(tid);
+    };
+  }, [id]);
+
+  useEffect(() => {
+    end.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, [messages]);
+
+  useEffect(() => {
+    if (!item) return;
+    const ctrl = new AbortController();
+    const tid = window.setTimeout(() => ctrl.abort(), 5000);
+    void fetch('/api/artifacts/' + encodeURIComponent(item.id) + '/warm', {
+      method: 'POST',
+      signal: ctrl.signal,
+    })
+      .catch(() => {})
+      .finally(() => window.clearTimeout(tid));
+    return () => {
+      ctrl.abort();
+      window.clearTimeout(tid);
+    };
+  }, [item?.id]);
+
+  function speakerControls(key: string, text: string, ready: boolean) {
+    const active = speaker.active === key;
+    return (
+      <div className="speaker-controls">
+        <button
+          type="button"
+          className="speaker-button"
+          aria-label="Read answer aloud"
+          disabled={!ready}
+          onClick={() => speaker.speak(key, text)}
+        >
+          <SpeakerIcon />
+        </button>
+        {active && (
+          <>
+            <button
+              type="button"
+              className="speaker-button"
+              aria-label={speaker.state === 'paused' ? 'Resume reading' : 'Pause reading'}
+              onClick={speaker.pause}
+            >
+              {speaker.state === 'paused' ? '▶' : 'Ⅱ'}
+            </button>
+            <button type="button" className="speaker-button" aria-label="Stop reading" onClick={speaker.stop}>
+              ■
+            </button>
+          </>
+        )}
+      </div>
+    );
+  }
+
+  function stopGeneration() {
+    userStopped.current = true;
+    chatAbort.current?.abort();
+  }
+
+  async function ask(q: string, fromVoice = false, replaceAnswerId?: string) {
+    q = q.trim();
+    if (!q || askingLock.current || loading || !item) return;
+    askingLock.current = true;
+    userStopped.current = false;
+    voice.cancel();
+    speaker.stop();
+    setLast(q);
+    if (!replaceAnswerId) {
+      setQuestion('');
+      setVoiceDraft(false);
+    }
+
+    const history = messages
+      .filter((m) => m.id !== replaceAnswerId && !m.error && m.text.trim())
+      .slice(-8)
+      .map(({ role, text }) => ({ role, text }));
+
+    const answerId = replaceAnswerId || `answer-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    activeAnswer.current = answerId;
+    latestAnswer.current = answerId;
+    let answerText = '';
+    let answerDone = false;
+
+    if (replaceAnswerId) {
+      setMessages((m) =>
+        m.map((v) =>
+          v.id === replaceAnswerId
+            ? { id: replaceAnswerId, role: 'assistant', text: '', checking: true, error: false, stopped: false, questionText: q }
+            : v
+        )
+      );
+    } else {
+      setMessages((m) => [
+        ...m,
+        { role: 'user', text: q, voice: fromVoice },
+        { id: answerId, role: 'assistant', text: '', checking: true, questionText: q },
+      ]);
+    }
+    setLoading(true);
+
+    const ctrl = new AbortController();
+    chatAbort.current = ctrl;
+    let streamTimer = window.setTimeout(() => ctrl.abort(), 45000);
+    const resetStreamTimer = () => {
+      window.clearTimeout(streamTimer);
+      streamTimer = window.setTimeout(() => ctrl.abort(), 45000);
+    };
+
+    try {
+      const res = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          artifact_id: item.id,
+          question: q,
+          history,
+          session_id: session.current,
+          allow_web: allowWeb,
+        }),
+        signal: ctrl.signal,
+      });
+      if (!res.ok || !res.body) {
+        if (res.status >= 500 || res.status === 503 || res.status === 504) onBackendState?.(false);
+        let msg = 'Could not start an answer.';
+        try {
+          const payload = await res.json();
+          if (payload?.message) msg = payload.message;
+        } catch {}
+        throw new Error(msg);
+      }
+      onBackendState?.(true);
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let done = false;
+
+      while (!done) {
+        const part = await reader.read();
+        resetStreamTimer();
+        done = part.done;
+        buffer += decoder.decode(part.value || new Uint8Array(), { stream: !done });
+        let ix;
+        while ((ix = buffer.indexOf('\n\n')) >= 0) {
+          const block = buffer.slice(0, ix);
+          buffer = buffer.slice(ix + 2);
+          const kind = block.match(/^event: (.+)$/m)?.[1];
+          const raw = block.match(/^data: (.+)$/m)?.[1];
+          if (!raw) continue;
+          const value = JSON.parse(raw);
+
+          if (kind === 'token') {
+            answerText += value;
+            setMessages((m) =>
+              m.map((v) => (v.id === answerId ? { ...v, text: v.text + value, statusText: undefined } : v))
+            );
+          } else if (kind === 'sources' || kind === 'status') {
+            setMessages((m) =>
+              m.map((v) =>
+                v.id === answerId
+                  ? {
+                      ...v,
+                      pages: kind === 'status' ? value.pages : value,
+                      statusText:
+                        kind === 'status' && value.branch === 'searching_web'
+                          ? 'Searching the web...'
+                          : kind === 'status' && value.branch === 'queued'
+                            ? value.position
+                              ? `Waiting in queue (#${value.position})...`
+                              : 'Waiting in queue...'
+                            : v.statusText,
+                    }
+                  : v
+              )
+            );
+          } else if (kind === 'done') {
+            answerDone = true;
+            setMessages((m) =>
+              m.map((v) =>
+                v.id === answerId
+                  ? { ...v, pipeline: value.pipeline, verify: value.groundedness?.ok === false, complete: true }
+                  : v
+              )
+            );
+            if (activeAnswer.current === answerId) {
+              activeAnswer.current = null;
+              askingLock.current = false;
+              setLoading(false);
+            }
+          } else if (kind === 'scores') {
+            setMessages((m) => m.map((v) => (v.id === answerId ? { ...v, scores: value, checking: false } : v)));
+            if (
+              fromVoice &&
+              voiceSettings.current.readVoice &&
+              latestAnswer.current === answerId &&
+              answerDone &&
+              value.status === 'ready' &&
+              typeof value.faithfulness === 'number' &&
+              value.faithfulness >= 72
+            ) {
+              speaker.speak(answerId, answerText);
+            }
+          } else if (kind === 'error') {
+            throw new Error(typeof value === 'string' ? value : value?.message || 'Could not complete the answer.');
+          }
+        }
+      }
+
+      if (!answerDone) {
+        throw new Error('The answer stream was interrupted before completion.');
+      }
+    } catch (e) {
+      if (userStopped.current) {
+        setMessages((m) =>
+          m.map((v) =>
+            v.id === answerId
+              ? {
+                  ...v,
+                  text: v.text.trim() ? v.text + ' (stopped)' : 'Stopped.',
+                  checking: false,
+                  stopped: true,
+                  complete: false,
+                }
+              : v
+          )
+        );
+      } else {
+        if (e instanceof TypeError) onBackendState?.(false);
+        const errText =
+          e instanceof Error && e.name === 'AbortError'
+            ? 'The answer timed out. Please try again.'
+            : e instanceof Error
+              ? e.message
+              : 'Something went wrong.';
+        setMessages((m) =>
+          m.map((v) => (v.id === answerId ? { ...v, text: errText, error: true, checking: false } : v))
+        );
+      }
+    } finally {
+      window.clearTimeout(streamTimer);
+      if (chatAbort.current === ctrl) chatAbort.current = null;
+      if (activeAnswer.current === answerId) {
+        activeAnswer.current = null;
+        askingLock.current = false;
+        setLoading(false);
+      }
+    }
+  }
+
+  if (error) {
+    return (
+      <div className="empty" role="alert">
+        <p>{error}</p>
+        <Link to="/">← Scan another artifact</Link>
+      </div>
+    );
+  }
+
+  if (!item) return <div className="skeleton" aria-label="Loading artifact" role="status" />;
+
+  return (
+    <div className="artifact-page">
+      <Link
+        className="back"
+        to="/"
+        onClick={() => {
+          voice.cleanup();
+          speaker.stop();
+        }}
+      >
+        ← &nbsp; SCAN ANOTHER ARTIFACT
+      </Link>
+      <div className="artifact-header">
+        <div>
+          <div className="eyebrow">
+            <span /> FROM THE COLLECTION
+          </div>
+          <h1>{item.name}</h1>
+          <p className="record-id">OBJECT RECORD &nbsp; / &nbsp; {item.id}</p>
+        </div>
+        <div className="header-mark" aria-hidden="true">
+          ✳
+        </div>
+      </div>
+
+      <section className="object-card">
+        <div className="art-image">
+          {imgBroken ? (
+            <div className="img-fallback" role="img" aria-label={item.name}>
+              Image temporarily unavailable
+            </div>
+          ) : (
+            <img
+              src={item.image_url}
+              alt={item.name}
+              width={460}
+              height={460}
+              decoding="async"
+              onError={() => setImgBroken(true)}
+            />
+          )}
+          <span>THE COLLECTION &nbsp; / &nbsp; {item.id}</span>
+        </div>
+        <div className="object-info">
+          <div className="eyebrow small">THE DETAILS</div>
+          <h2>A closer look.</h2>
+          <dl>
+            {Object.entries(item.details)
+              .slice(0, 8)
+              .map(([k, v]) => (
+                <div key={k}>
+                  <dt>{k}</dt>
+                  <dd>{v}</dd>
+                </div>
+              ))}
+          </dl>
+          <div className="qr-meta">
+            <img src={item.qr_url} alt="Artifact QR code" width={68} height={68} loading="lazy" decoding="async" />
+            <div>
+              <b>Keep exploring</b>
+              <p>Scan this code to return to the object.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="story">
+        <div className="eyebrow small">THE STORY IN BRIEF</div>
+        <p>{item.summary}</p>
+      </section>
+
+      <section className="chat">
+        <div className="chat-intro">
+          <div className="eyebrow small">CURIOUS ABOUT THIS OBJECT?</div>
+          <h2>
+            Let’s talk <em>about it.</em>
+          </h2>
+          <p>Ask a question and explore the museum’s record together.</p>
+          <span className="asterisk" aria-hidden="true">
+            ✳
+          </span>
+        </div>
+        <div className="conversation">
+          <div className="chat-heading">
+            <div>
+              <span className="avatar" aria-hidden="true">
+                ✳
+              </span>
+              <span>
+                <b>Museum guide</b>
+                <small>Here to help you explore</small>
+              </span>
+            </div>
+            <span className="online">● ONLINE</span>
+          </div>
+
+          <div className="messages" aria-live="polite">
+            <div className="bubble assistant">
+              Hello! What would you like to know about {item.name}?
+              {speakerControls('greeting', `Hello! What would you like to know about ${item.name}?`, true)}
+            </div>
+            {messages.map((m, i) => (
+              <div
+                className={'bubble ' + m.role + (m.pipeline?.path === 'corrective_rag_web' ? ' internet-answer' : '')}
+                key={m.id || i}
+              >
+                {m.voice && (
+                  <span className="voice-mark" aria-label="Voice question">
+                    🎙{' '}
+                  </span>
+                )}
+                {m.text ? (
+                  <span className="bubble-text">
+                    <SafeText text={m.text} />
+                  </span>
+                ) : (
+                  <span className="typing">{m.statusText || <>Thinking<span>...</span></>}</span>
+                )}
+                {m.pages?.length && !m.scores ? (
+                  <div className="sources">
+                    {m.pages.map((p) => (
+                      <span key={p}>Found it on p.{p}</span>
+                    ))}
+                  </div>
+                ) : null}
+                {m.role === 'assistant' && <ScorePanel message={m} />}
+                {m.role === 'assistant' &&
+                  !m.error &&
+                  !m.stopped &&
+                  speakerControls(m.id || String(i), m.text, Boolean(m.complete && m.scores))}
+                {m.verify && !m.scores && <div className="verify-note">Please verify with museum staff.</div>}
+                {m.error && (
+                  <button
+                    type="button"
+                    className="retry"
+                    onClick={() => void ask(m.questionText || last, false, m.id)}
+                  >
+                    Retry
+                  </button>
+                )}
+              </div>
+            ))}
+            <div ref={end} />
+          </div>
+
+          {messages.length === 0 && (
+            <div className="suggestions">
+              {item.suggested_questions.map((q) => (
+                <button type="button" key={q} onClick={() => void ask(q)}>
+                  {q} ↗
+                </button>
+              ))}
+            </div>
+          )}
+
+          {speaker.hint && (
+            <p className="voice-hint" role="status">
+              {speaker.hint}
+            </p>
+          )}
+
+          <details className="voice-settings">
+            <summary>Voice settings</summary>
+            <label>
+              <input
+                type="checkbox"
+                checked={autoVoice}
+                onChange={(e) => {
+                  setAutoVoice(e.target.checked);
+                  localStorage.setItem('museum-auto-voice', String(e.target.checked));
+                }}
+              />{' '}
+              Auto-send voice questions
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={readVoice}
+                onChange={(e) => {
+                  setReadVoice(e.target.checked);
+                  localStorage.setItem('museum-read-voice', String(e.target.checked));
+                }}
+              />{' '}
+              Read answers aloud
+            </label>
+            <label>
+              Speech language{' '}
+              <select value={language} onChange={(e) => setLanguage(e.target.value)}>
+                <option value="en-IN">English (India)</option>
+                <option value="en-US">English (United States)</option>
+                <option value="hi-IN" disabled>
+                  Hindi — not verified
+                </option>
+                <option value="bn-IN" disabled>
+                  Bengali — not verified
+                </option>
+              </select>
+            </label>
+            <p className="voice-privacy">
+              {voice.usingBrowser
+                ? 'Browser speech recognition may send audio to its provider.'
+                : 'Server speech recognition stays on this computer.'}
+            </p>
+          </details>
+
+          <label className="web-consent">
+            <input
+              type="checkbox"
+              checked={allowWeb}
+              onChange={(e) => {
+                setAllowWeb(e.target.checked);
+                localStorage.setItem('museum-allow-web', String(e.target.checked));
+              }}
+            />{' '}
+            Allow internet search
+          </label>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void ask(question, voiceDraft);
+            }}
+            className="chat-form"
+          >
+            <label className="sr-only" htmlFor="question">
+              Your question
+            </label>
+            <input
+              id="question"
+              maxLength={2000}
+              placeholder="Ask anything about this object…"
+              value={question}
+              onChange={(e) => setQuestion(e.target.value)}
+            />
+            <button
+              type="button"
+              className={'mic-button ' + (voice.listening ? 'listening' : '')}
+              aria-label="Speak your question"
+              aria-pressed={voice.listening}
+              title={voice.reason || 'Speak your question'}
+              disabled={!voice.canListen || voice.starting || loading}
+              onClick={() => (voice.listening ? voice.stop() : void voice.start(question))}
+            >
+              {voice.listening ? '■' : <MicIcon />}
+            </button>
+            {loading ? (
+              <button
+                type="button"
+                className="stop-button"
+                aria-label="Stop generating"
+                title="Stop generating"
+                onClick={stopGeneration}
+              >
+                ■
+              </button>
+            ) : (
+              <button type="submit" className="send-button" disabled={!question.trim()} aria-label="Send question">
+                ↑
+              </button>
+            )}
+          </form>
+
+          <div className="voice-status" role="status" aria-live="polite">
+            {voice.status}
+          </div>
+          <p className="chat-foot">Answers are based on the museum’s available records.</p>
+        </div>
+      </section>
+    </div>
+  );
+}

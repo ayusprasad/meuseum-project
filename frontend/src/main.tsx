@@ -1,54 +1,130 @@
-import React, {useEffect,useRef,useState} from 'react';
-import {createRoot} from 'react-dom/client';
-import {BrowserRouter,Link,useNavigate,useParams,Routes,Route} from 'react-router-dom';
-import jsQR from 'jsqr';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { BrowserRouter, Link, Route, Routes } from 'react-router-dom';
+import { ErrorBoundary } from './ErrorBoundary';
 import './style.css';
-import {useSpeaker,useVoiceCapture} from './voice';
 
-type Artifact={id:string,name:string,details:Record<string,string>,summary:string,suggested_questions:string[],image_url:string,qr_url:string};
-type Pipeline={path:'structured_fast_path'|'corrective_rag_local'|'corrective_rag_web'|'refusal_no_llm'|'refusal_with_llm'|'cache_hit',source?:string|null,vector_db:{queried:boolean,chunk_ids:string[],pages:number[]},llm:{used:boolean,model:string|null,prompt_tokens:number|null,output_tokens:number|null},web:{used:boolean,urls:string[]},integrity:{passed:boolean|null,checks:{name:string,ok:boolean}[]}};
-type SentenceSupport={sentence:string,supported:boolean,lexical_overlap:number,missing_entities:string[]};
-type Scores={status:'ready'|'unavailable',reason?:string,method?:string,calibrated?:boolean,faithfulness?:number,estimated_accuracy?:number|null,refusal?:{refused:boolean,reason_code:string|null},unsupported_claims?:string[],sentence_support?:SentenceSupport[],sources?:{museum:number[],web:string[],structured:boolean}};
-type Message={id?:string,role:'user'|'assistant',text:string,pages?:number[],error?:boolean,verify?:boolean,pipeline?:Pipeline,scores?:Scores,checking?:boolean,statusText?:string,voice?:boolean,complete?:boolean};
+import ScanPage from './ScanPage';
 
-function MicIcon(){return <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8"/></svg>}
-function SpeakerIcon(){return <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 9a5 5 0 0 1 0 6m2-9a9 9 0 0 1 0 12"/></svg>}
-function sourceDomain(raw:string){try{const u=new URL(raw);return u.protocol==='https:'||u.protocol==='http:'?u.hostname:''}catch{return ''}}
-function ScorePanel({message}:{message:Message}){
- const scores=message.scores;
- if(message.error)return null;
- if(!scores)return message.checking&&message.text?<div className="score-pending" role="status">Checking answer…</div>:null;
- if(scores.status==='unavailable')return <div className="score-unavailable" role="status">Score unavailable</div>;
- const declined=scores.refusal?.refused;
- const reason:Record<string,string>={not_in_records:'not found in museum records',off_topic:'outside the scope of this guide',no_web_results:'no web results found',web_unreachable:'web search unavailable',low_confidence:'evidence could not be verified'};
- return <div className="answer-check"><div className="score-row" aria-label="Answer checks">
-  {declined?<span className="declined">Declined: {reason[scores.refusal?.reason_code||'']||'not found in museum records'}</span>:<><span>Faithfulness (automatic check) <strong>{scores.faithfulness}%</strong></span><span title="An estimate, not a guarantee">Est. accuracy <strong>{scores.estimated_accuracy}%</strong> <span aria-label="An estimate, not a guarantee">ⓘ</span></span></>}
-  {Boolean(scores.sources?.web.length)&&<span className="source-badge internet-badge">Internet · {scores.sources?.web.length} {scores.sources?.web.length===1?'source':'sources'}</span>}{scores.sources?.structured&&<span className="source-badge">Structured record</span>}{scores.sources?.museum.map(p=><span className="source-badge" key={p}>Museum records p.{p}</span>)}
- </div>{!declined&&scores.faithfulness!==undefined&&scores.faithfulness<72&&<div className="verify-note">Verify with museum staff</div>}
- <details className="check-details"><summary>How was this checked?</summary><div className="check-body"><p>Method: {scores.method==='lexical_entity_v1'?'lexical and entity check (not semantic entailment)':scores.method}. {scores.calibrated?'Estimated accuracy is calibrated on the held-out/calibration split.':'Estimated accuracy is uncalibrated.'}</p>{message.pipeline&&<p>Path: {message.pipeline.path.replace(/_/g,' ')}</p>}
- {(scores.sentence_support||[]).map((s,i)=><div className="sentence-check" key={i}><b>{s.supported?'✓ Supported':'✕ Not supported'}</b><span>{s.sentence}</span></div>)}
- {scores.sources?.web.map((url,i)=>sourceDomain(url)?<p key={i}><a className="web-source-link" href={url} target="_blank" rel="noopener noreferrer">{sourceDomain(url)} ↗</a></p>:null)}{(message.pipeline?.integrity.checks||[]).map((c,i)=><div className="pipeline-check" key={i}>{c.ok?'✓ Passed':'✕ Failed'}: {c.name.replace(/_/g,' ')}</div>)}
- </div></details></div>
+const ArtifactPage = lazy(() => import('./ArtifactPage'));
+
+function NotFound() {
+  return (
+    <div className="empty">
+      <h1>Page not found</h1>
+      <p>This link does not match a page in the museum guide.</p>
+      <Link className="not-found-link" to="/">
+        ← Scan an artifact
+      </Link>
+    </div>
+  );
 }
 
-function App(){const [dark,setDark]=useState(localStorage.theme==='dark'); useEffect(()=>{document.documentElement.dataset.theme=dark?'dark':'light';localStorage.theme=dark?'dark':'light'},[dark]);return <><header className="topbar"><Link className="brand" to="/"><span className="brand-icon">✳</span><span>MUSEUM <strong>GUIDE</strong></span></Link><span className="top-note">A CLOSER LOOK AT THE COLLECTION</span><button className="theme" onClick={()=>setDark(!dark)} aria-label="Toggle color theme">{dark?'☀':'☾'}</button></header><main><RoutesView/></main><footer><span>THE MUSEUM GUIDE</span><span>Art, a little closer.</span></footer></>}
-function RoutesView(){return <Routes><Route path="/artifact/:id" element={<ArtifactPage/>}/><Route path="*" element={<Scan/>}/></Routes>}
+function App() {
+  const [dark, setDark] = useState(localStorage.theme === 'dark');
+  const [online, setOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
+  const [backendOk, setBackendOk] = useState(true);
+  const [checking, setChecking] = useState(false);
 
-function Scan(){const navigate=useNavigate(); const video=useRef<HTMLVideoElement>(null);const fileRef=useRef<HTMLInputElement>(null);const busy=useRef(false);const [status,setStatus]=useState('Starting your camera…');const [camera,setCamera]=useState(false);const [drag,setDrag]=useState(false);
-async function matched(payload:string){if(busy.current)return;busy.current=true;setStatus('Finding this object in the collection…');try{const r=await fetch('/api/match',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({payload})});if(!r.ok)throw Error('This QR code isn’t in the collection. Try another code.');const x=await r.json();sessionStorage.removeItem('museum-chat-'+x.artifact_id);navigate('/artifact/'+encodeURIComponent(x.artifact_id));}catch(e){setStatus(e instanceof Error?e.message:'Could not connect to the guide.');setTimeout(()=>{busy.current=false},1500)}}
-async function decodeFile(file:File){if(!file.type.startsWith('image/')){setStatus('Please choose an image file.');return}setStatus('Reading your image…');try{const bitmap=await createImageBitmap(file);const c=document.createElement('canvas');c.width=bitmap.width;c.height=bitmap.height;const ctx=c.getContext('2d')!;ctx.drawImage(bitmap,0,0);bitmap.close();const pixels=ctx.getImageData(0,0,c.width,c.height);const decoded=jsQR(pixels.data,c.width,c.height,{inversionAttempts:'attemptBoth'});if(decoded){await matched(decoded.data);return}const data=new FormData();data.append('file',file);const r=await fetch('/api/decode-qr',{method:'POST',body:data});if(!r.ok)throw Error('We couldn’t find a QR code in that image. Try a clearer picture.');await matched((await r.json()).payload)}catch(e){setStatus(e instanceof Error?e.message:'Could not read that image.')}}
-useEffect(()=>{let stream:MediaStream|undefined;let frame=0;let active=true;const tick=()=>{if(!active)return;const v=video.current;if(v&&v.readyState>=2&&!busy.current){const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;const ctx=c.getContext('2d');if(ctx&&c.width&&c.height){ctx.drawImage(v,0,0);const image=ctx.getImageData(0,0,c.width,c.height);const qr=jsQR(image.data,c.width,c.height,{inversionAttempts:'dontInvert'});if(qr)void matched(qr.data)}}frame=requestAnimationFrame(tick)};navigator.mediaDevices?.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false}).then(s=>{if(!active){s.getTracks().forEach(t=>t.stop());return}stream=s;if(video.current){video.current.srcObject=s;void video.current.play()}setCamera(true);setStatus('Point your camera at an artifact’s QR code.');frame=requestAnimationFrame(tick)}).catch(()=>setStatus('Camera unavailable. Upload or paste a QR image instead.'));if(!navigator.mediaDevices?.getUserMedia)setStatus('Camera unavailable. Upload or paste a QR image instead.');const paste=(e:ClipboardEvent)=>{const image=Array.from(e.clipboardData?.files||[]).find(f=>f.type.startsWith('image/'));if(image)void decodeFile(image)};window.addEventListener('paste',paste);return()=>{active=false;cancelAnimationFrame(frame);stream?.getTracks().forEach(t=>t.stop());window.removeEventListener('paste',paste)}},[]);
-return <div className="scan-layout"><section className="intro"><div className="eyebrow"><span></span> YOUR PERSONAL MUSEUM COMPANION</div><h1>Every object<br/><em>has a story.</em></h1><p>Look closer, discover more. Scan the QR code beside an artifact to uncover its story and ask your own questions.</p><div className="steps"><div><b>01</b><span>Find a QR code</span></div><div><b>02</b><span>Scan to explore</span></div><div><b>03</b><span>Follow your curiosity</span></div></div></section><section className="scan-card" onDragOver={e=>{e.preventDefault();setDrag(true)}} onDragLeave={()=>setDrag(false)} onDrop={e=>{e.preventDefault();setDrag(false);if(e.dataTransfer.files[0])void decodeFile(e.dataTransfer.files[0])}}><div className="card-heading"><div><span className="eyebrow small">START EXPLORING</span><h2>Scan an artifact</h2></div><span className="scan-symbol">⌗</span></div><div className={'viewfinder '+(drag?'drag':'')}><video ref={video} muted playsInline aria-label="Camera preview"/><div className="corners"><i/><i/><i/><i/></div>{!camera&&<div className="camera-placeholder"><span>▧</span><p>Camera preview</p></div>}<div className="scan-line"/></div><p className="scan-status" role="status"><span className={'status-dot '+(camera?'on':'')}/>{status}</p><button className="button dark" onClick={()=>fileRef.current?.click()}><span>↥</span> Upload a QR image</button><input ref={fileRef} type="file" accept="image/*" hidden onChange={e=>{if(e.target.files?.[0])void decodeFile(e.target.files[0]);e.target.value=''}}/><p className="upload-hint">or drag and drop an image · paste with Ctrl+V</p></section><div className="scan-bottom"><span>AN OPEN INVITATION TO DISCOVER</span><span>TAKE YOUR TIME ↗</span></div></div>}
+  useEffect(() => {
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    localStorage.theme = dark ? 'dark' : 'light';
+  }, [dark]);
 
-function ArtifactPage(){const {id}=useParams();const [item,setItem]=useState<Artifact|null>(null);const [error,setError]=useState('');const [messages,setMessages]=useState<Message[]>([]);const [question,setQuestion]=useState('');const [loading,setLoading]=useState(false);const [last,setLast]=useState('');const [autoVoice,setAutoVoice]=useState(localStorage.getItem('museum-auto-voice')!=='false');const [readVoice,setReadVoice]=useState(localStorage.getItem('museum-read-voice')!=='false');const [voiceDraft,setVoiceDraft]=useState(false);const [language,setLanguage]=useState(()=>navigator.language.toLowerCase()==='en-us'?'en-US':'en-IN');const [allowWeb,setAllowWeb]=useState(localStorage.getItem('museum-allow-web')!=='false');const end=useRef<HTMLDivElement>(null);const activeAnswer=useRef<string|null>(null);const session=useRef(sessionStorage.getItem('museum-session')||`visitor-${Date.now()}-${Math.random().toString(36).slice(2)}`);sessionStorage.setItem('museum-session',session.current);
-const voiceSettings=useRef({autoVoice,readVoice});voiceSettings.current={autoVoice,readVoice};const latestAnswer=useRef<string|null>(null);
-const speaker=useSpeaker(language);
-const voice=useVoiceCapture({language,stopSpeech:speaker.stop,onText:text=>{setQuestion(text);setVoiceDraft(true)},onFinal:(text,confident)=>{if(confident&&voiceSettings.current.autoVoice)void ask(text,true)}});
-useEffect(()=>()=>{voice.cleanup();speaker.stop()},[id]);
-function speakerControls(key:string,text:string,ready:boolean){const active=speaker.active===key;return <div className="speaker-controls"><button type="button" className="speaker-button" aria-label="Read answer aloud" disabled={!ready} onClick={()=>speaker.speak(key,text)}><SpeakerIcon/></button>{active&&<><button type="button" className="speaker-button" aria-label={speaker.state==='paused'?'Resume reading':'Pause reading'} onClick={speaker.pause}>{speaker.state==='paused'?'▶':'Ⅱ'}</button><button type="button" className="speaker-button" aria-label="Stop reading" onClick={speaker.stop}>■</button></>}</div>}
-useEffect(()=>{setItem(null);setMessages([]);fetch('/api/artifacts/'+encodeURIComponent(id||'')).then(r=>{if(!r.ok)throw Error('This artifact could not be found.');return r.json()}).then(setItem).catch(e=>setError(e.message))},[id]);useEffect(()=>{end.current?.scrollIntoView({behavior:'smooth',block:'nearest'})},[messages]); useEffect(()=>{if(item)void fetch('/api/artifacts/'+encodeURIComponent(item.id)+'/warm',{method:'POST'}).catch(()=>{});},[item]);
-async function ask(q:string,fromVoice=false){q=q.trim();if(!q||loading||!item)return;voice.cancel();speaker.stop();setLast(q);setQuestion('');setVoiceDraft(false);const history=messages.slice(-8).map(({role,text})=>({role,text}));const answerId=`answer-${Date.now()}-${Math.random().toString(36).slice(2)}`;activeAnswer.current=answerId;latestAnswer.current=answerId;let answerText='',answerDone=false;setMessages(m=>[...m,{role:'user',text:q,voice:fromVoice},{id:answerId,role:'assistant',text:'',checking:true}]);setLoading(true);try{const res=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({artifact_id:item.id,question:q,history,session_id:session.current,allow_web:allowWeb})});if(!res.ok||!res.body)throw Error('Could not start an answer.');const reader=res.body.getReader(),decoder=new TextDecoder();let buffer='',done=false;while(!done){const part=await reader.read();done=part.done;buffer+=decoder.decode(part.value||new Uint8Array(),{stream:!done});let ix;while((ix=buffer.indexOf('\n\n'))>=0){const block=buffer.slice(0,ix);buffer=buffer.slice(ix+2);const kind=block.match(/^event: (.+)$/m)?.[1],raw=block.match(/^data: (.+)$/m)?.[1];if(!raw)continue;const value=JSON.parse(raw);if(kind==='token'){answerText+=value;setMessages(m=>m.map((v,i)=>v.id===answerId?{...v,text:v.text+value,statusText:undefined}:v))};if(kind==='sources'||kind==='status')setMessages(m=>m.map((v,i)=>v.id===answerId?{...v,pages:kind==='status'?value.pages:value,statusText:kind==='status'&&value.branch==='searching_web'?'Searching the web...':v.statusText}:v));if(kind==='done'){answerDone=true;setMessages(m=>m.map(v=>v.id===answerId?{...v,pipeline:value.pipeline,verify:value.groundedness?.ok===false,complete:true}:v));if(activeAnswer.current===answerId){activeAnswer.current=null;setLoading(false)}};if(kind==='scores'){setMessages(m=>m.map((v,i)=>v.id===answerId?{...v,scores:value,checking:false}:v));if(fromVoice&&voiceSettings.current.readVoice&&latestAnswer.current===answerId&&answerDone&&value.status==='ready'&&typeof value.faithfulness==='number'&&value.faithfulness>=72)speaker.speak(answerId,answerText)};if(kind==='error')throw Error(value)}}}catch(e){setMessages(m=>m.map((v,i)=>v.id===answerId?{...v,text:e instanceof Error?e.message:'Something went wrong.',error:true,checking:false}:v))}finally{if(activeAnswer.current===answerId){activeAnswer.current=null;setLoading(false)}}}
-if(error)return <div className="empty"><p>{error}</p><Link to="/">← Scan another artifact</Link></div>;if(!item)return <div className="skeleton" aria-label="Loading artifact"/>;
-return <div className="artifact-page"><Link className="back" to="/">← &nbsp; SCAN ANOTHER ARTIFACT</Link><div className="artifact-header"><div><div className="eyebrow"><span/> FROM THE COLLECTION</div><h1>{item.name}</h1><p className="record-id">OBJECT RECORD &nbsp; / &nbsp; {item.id}</p></div><div className="header-mark">✳</div></div><section className="object-card"><div className="art-image"><img src={item.image_url} alt={item.name}/><span>THE COLLECTION &nbsp; / &nbsp; {item.id}</span></div><div className="object-info"><div className="eyebrow small">THE DETAILS</div><h2>A closer look.</h2><dl>{Object.entries(item.details).slice(0,8).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl><div className="qr-meta"><img src={item.qr_url} alt="Artifact QR code"/><div><b>Keep exploring</b><p>Scan this code to return to the object.</p></div></div></div></section><section className="story"><div className="eyebrow small">THE STORY IN BRIEF</div><p>{item.summary}</p></section><section className="chat"><div className="chat-intro"><div className="eyebrow small">CURIOUS ABOUT THIS OBJECT?</div><h2>Let’s talk <em>about it.</em></h2><p>Ask a question and explore the museum’s record together.</p><span className="asterisk">✳</span></div><div className="conversation"><div className="chat-heading"><div><span className="avatar">✳</span><span><b>Museum guide</b><small>Here to help you explore</small></span></div><span className="online">● ONLINE</span></div><div className="messages" aria-live="polite"><div className="bubble assistant">Hello! What would you like to know about {item.name}?{speakerControls('greeting',`Hello! What would you like to know about ${item.name}?`,true)}</div>{messages.map((m,i)=><div className={'bubble '+m.role+(m.pipeline?.path==='corrective_rag_web'?' internet-answer':'')} key={i}>{m.voice&&<span className="voice-mark" aria-label="Voice question">🎙 </span>}{m.text?<span className="bubble-text">{m.text}</span>:<span className="typing">{m.statusText||<>Thinking<span>...</span></>}</span>}{m.pages?.length&&!m.scores? <div className="sources">{m.pages.map(p=><span key={p}>Found it on p.{p}</span>)}</div>:null}{m.role==='assistant'&&<ScorePanel message={m}/>} {m.role==='assistant'&&!m.error&&speakerControls(m.id||String(i),m.text,Boolean(m.complete&&m.scores))} {m.verify&&!m.scores&&<div className="verify-note">Please verify with museum staff.</div>}{m.error&&<button className="retry" onClick={()=>void ask(last)}>Retry</button>}</div>)}<div ref={end}/></div>{messages.length===0&&<div className="suggestions">{item.suggested_questions.map(q=><button key={q} onClick={()=>void ask(q)}>{q} ↗</button>)}</div>}{speaker.hint&&<p className="voice-hint" role="status">{speaker.hint}</p>}<details className="voice-settings"><summary>Voice settings</summary><label><input type="checkbox" checked={autoVoice} onChange={e=>{setAutoVoice(e.target.checked);localStorage.setItem('museum-auto-voice',String(e.target.checked))}}/> Auto-send voice questions</label><label><input type="checkbox" checked={readVoice} onChange={e=>{setReadVoice(e.target.checked);localStorage.setItem('museum-read-voice',String(e.target.checked))}}/> Read answers aloud</label><label>Speech language <select value={language} onChange={e=>setLanguage(e.target.value)}><option value="en-IN">English (India)</option><option value="en-US">English (United States)</option><option value="hi-IN" disabled>Hindi — not verified</option><option value="bn-IN" disabled>Bengali — not verified</option></select></label><p className="voice-privacy">{voice.usingBrowser?"Browser speech recognition may send audio to its provider.":"Server speech recognition stays on this computer."}</p></details><label className="web-consent"><input type="checkbox" checked={allowWeb} onChange={e=>{setAllowWeb(e.target.checked);localStorage.setItem('museum-allow-web',String(e.target.checked))}}/> Allow internet search</label><form onSubmit={e=>{e.preventDefault();void ask(question,voiceDraft)}} className="chat-form"><label className="sr-only" htmlFor="question">Your question</label><input id="question" maxLength={2000} placeholder="Ask anything about this object…" value={question} onChange={e=>setQuestion(e.target.value)}/><button type="button" className={'mic-button '+(voice.listening?'listening':'')} aria-label="Speak your question" aria-pressed={voice.listening} title={voice.reason||'Speak your question'} disabled={!voice.canListen||voice.starting||loading} onClick={()=>voice.listening?voice.stop():void voice.start(question)}>{voice.listening?'■':<MicIcon/>}</button><button className="send-button" disabled={loading||!question.trim()} aria-label="Send question">↑</button></form><div className="voice-status" role="status" aria-live="polite">{voice.status}</div><p className="chat-foot">Answers are based on the museum’s available records.</p></div></section></div>}
+  const checkHealth = useCallback(async () => {
+    setChecking(true);
+    const ctrl = new AbortController();
+    const tid = window.setTimeout(() => ctrl.abort(), 5000);
+    try {
+      const r = await fetch('/api/health', { signal: ctrl.signal });
+      setBackendOk(r.ok);
+    } catch {
+      setBackendOk(false);
+    } finally {
+      window.clearTimeout(tid);
+      setChecking(false);
+    }
+  }, []);
 
-createRoot(document.getElementById('root')!).render(<BrowserRouter><App/></BrowserRouter>);
+  useEffect(() => {
+    const onOnline = () => {
+      setOnline(true);
+      void checkHealth();
+    };
+    const onOffline = () => setOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [checkHealth]);
+
+  useEffect(() => {
+    if (backendOk || !online) return;
+    const id = window.setInterval(() => void checkHealth(), 5000);
+    return () => window.clearInterval(id);
+  }, [backendOk, online, checkHealth]);
+
+  return (
+    <>
+      <header className="topbar">
+        <Link className="brand" to="/">
+          <span className="brand-icon" aria-hidden="true">
+            ✳
+          </span>
+          <span>
+            MUSEUM <strong>GUIDE</strong>
+          </span>
+        </Link>
+        <span className="top-note">A CLOSER LOOK AT THE COLLECTION</span>
+        <button
+          type="button"
+          className="theme"
+          onClick={() => setDark(!dark)}
+          aria-label="Toggle color theme"
+        >
+          {dark ? '☀' : '☾'}
+        </button>
+      </header>
+      {(!online || !backendOk) && (
+        <div className="status-banner" role="alert">
+          <span>
+            {!online
+              ? 'You appear to be offline. Reconnect to load artifacts and ask questions.'
+              : 'Guide server is temporarily unreachable. Checking connection…'}
+          </span>
+          <button
+            type="button"
+            className="banner-retry"
+            disabled={checking}
+            onClick={() => void checkHealth()}
+          >
+            {checking ? 'Checking…' : 'Retry connection'}
+          </button>
+        </div>
+      )}
+      <main>
+        <ErrorBoundary>
+          <Suspense fallback={<div className="skeleton" aria-label="Loading page" role="status" />}>
+            <Routes>
+              <Route path="/" element={<ScanPage onBackendState={setBackendOk} />} />
+              <Route path="/artifact/:id" element={<ArtifactPage onBackendState={setBackendOk} />} />
+              <Route path="*" element={<NotFound />} />
+            </Routes>
+          </Suspense>
+        </ErrorBoundary>
+      </main>
+      <footer>
+        <span>THE MUSEUM GUIDE</span>
+        <span>Art, a little closer.</span>
+      </footer>
+    </>
+  );
+}
+
+createRoot(document.getElementById('root')!).render(
+  <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <App />
+  </BrowserRouter>
+);
