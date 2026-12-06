@@ -148,7 +148,7 @@ foreach ($chk in @(@{Label='Backend'; Port=$BackendPort}, @{Label='Frontend'; Po
 # 4. Ollama service & model check
 $env:OLLAMA_KEEP_ALIVE = if ($env:OLLAMA_KEEP_ALIVE) { $env:OLLAMA_KEEP_ALIVE } else { '30m' }
 $tags = $null
-try { $tags = Invoke-RestMethod 'http://localhost:11434/api/tags' -TimeoutSec 3 } catch { }
+try { $tags = Invoke-RestMethod 'http://127.0.0.1:11434/api/tags' -TimeoutSec 3 } catch { }
 if (-not $tags) {
     $ollamaCmd = (Get-Command ollama -ErrorAction SilentlyContinue).Source
     if (-not $ollamaCmd) { throw 'Ollama is not running and `ollama` was not found in PATH. Start Ollama first.' }
@@ -157,9 +157,9 @@ if (-not $tags) {
     $deadline = (Get-Date).AddSeconds(30)
     do {
         Start-Sleep -Milliseconds 500
-        try { $tags = Invoke-RestMethod 'http://localhost:11434/api/tags' -TimeoutSec 2 } catch { }
+        try { $tags = Invoke-RestMethod 'http://127.0.0.1:11434/api/tags' -TimeoutSec 2 } catch { }
     } while (-not $tags -and (Get-Date) -lt $deadline)
-    if (-not $tags) { throw 'Ollama did not respond at localhost:11434 within 30s.' }
+    if (-not $tags) { throw 'Ollama did not respond at 127.0.0.1:11434 within 30s.' }
 }
 
 $installedModels = @($tags.models.name)
