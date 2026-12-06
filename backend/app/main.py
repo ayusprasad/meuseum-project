@@ -6,7 +6,8 @@ from pathlib import Path
 import httpx
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from . import config
@@ -78,6 +79,27 @@ async def lifespan(app):
 
 app=FastAPI(title='Museum Artifact Guide',lifespan=lifespan)
 app.add_middleware(CORSMiddleware,allow_origins=config.CORS_ORIGINS,allow_methods=['GET','POST'],allow_headers=['Content-Type'])
+_gzip_mw=GZipMiddleware(app,minimum_size=500)
+@app.middleware('http')
+async def conditional_gzip(request,call_next):
+    if request.url.path=='/api/chat':
+        return await call_next(request)
+    # Apply gzip to static assets, HTML, and JSON endpoints without buffering SSE streams.
+    response=await call_next(request)
+    if 'gzip' not in request.headers.get('accept-encoding','').lower() or response.headers.get('content-encoding') or 'text/event-stream' in response.headers.get('content-type',''):
+        return response
+    import gzip
+    body=b''
+    async for chunk in response.body_iterator:
+        body+=chunk
+    if len(body)<500:
+        from fastapi.responses import Response
+        headers=dict(response.headers); headers['content-length']=str(len(body))
+        return Response(content=body,status_code=response.status_code,headers=headers,media_type=response.media_type)
+    compressed=gzip.compress(body)
+    from fastapi.responses import Response
+    headers=dict(response.headers); headers['content-encoding']='gzip'; headers['content-length']=str(len(compressed)); headers['vary']='Accept-Encoding'
+    return Response(content=compressed,status_code=response.status_code,headers=headers,media_type=response.media_type)
 config.DATA.mkdir(exist_ok=True)
 for folder in ('images','qrs'):
     (config.DATA/folder).mkdir(exist_ok=True)
@@ -440,3 +462,23 @@ def offline_answer(question, details):
                 if details.get(field) and field not in found: found.append(field)
     if found: return 'The museum record lists '+ '; '.join(f'{key.lower()}: {details[key]}' for key in found)+'. (page 1)'
     return None
+
+_DIST=config.ROOT/'frontend'/'dist'
+if config.SERVE_FRONTEND and (_DIST/'index.html').is_file():
+    @app.get('/assets/{asset_path:path}')
+    async def prod_assets(asset_path:str):
+        assets_root=(_DIST/'assets').resolve()
+        target=(assets_root/asset_path).resolve()
+        if not target.is_relative_to(assets_root) or not target.is_file():
+            raise HTTPException(404,'Not found')
+        return FileResponse(target,headers={'Cache-Control':'public, max-age=31536000, immutable'})
+
+    @app.get('/{full_path:path}')
+    async def spa_fallback(full_path:str):
+        if full_path.startswith(('api/','media/')) or full_path in ('api','media'):
+            raise HTTPException(404,'Not found')
+        dist_root=_DIST.resolve()
+        target=(dist_root/full_path).resolve() if full_path else dist_root/'index.html'
+        if target.is_relative_to(dist_root) and target.is_file() and target!=dist_root/'index.html':
+            return FileResponse(target)
+        return FileResponse(dist_root/'index.html',headers={'Cache-Control':'no-cache, no-store, must-revalidate'})

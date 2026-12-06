@@ -135,6 +135,12 @@
 - Audited commit `2759052` (clean tree, no in-progress Round 2 work). Ran `pytest tests -q` (**84 passed**, 1 `urllib3` SOCKS warning), **3 consecutive E2E runs** across all 4 Playwright suites (**3/3 runs PASS**, 19/19 checks each), and the **60-question stratified held-out regression baseline** (`scripts/regression_60.py --tag baseline`: answerable **18/41 (43.9%)**, decision **37/60 (61.7%)**, correct refusal **19/19 (100.0%)**, false refusal **15/41 (36.6%)**, hallucination **3/26 (11.5%)**, integrity **60/60**, leakage **0/7**, canary **13/13**, off-topic **0 LLM / 0 web**).
 - Recorded existing log warnings and host state (`Balanced` power plan, battery `34%`, `Undefined` execution policy) in `docs/release_baseline.md`. Next: Phase 2 (startup, `dev.ps1`, `doctor.ps1`, `stop.ps1`, `start_prod.ps1`).
 
+## Release Hardening — Phase 2 DONE (startup, doctor, stop, start_prod)
+
+- Rewrote `scripts/dev.ps1` with `scripts/common.ps1` (preflight checks for Python/Node/deps/`.env`/`DATASET_DIR`/DB/disk/RAM/ports, execution-policy/power-plan/battery advisories, duplicate-instance detection, Ollama auto-start + `museum-guide:1.5b` check + `OLLAMA_KEEP_ALIVE`, rotated `logs/` + `logs/pids.json`, `127.0.0.1` default bind vs explicit `-Lan`/`-Https`, clean Ctrl+C shutdown).
+- Added `scripts/stop.ps1` (kills only this app's tracked backend/frontend PIDs, leaves Ollama unless `-StopOllama`), `scripts/start_prod.ps1` + `SERVE_FRONTEND=true` in `backend/app/main.py` (gzip, `immutable` cache on `/assets/*`, `no-cache` on `index.html`, SPA fallback for `/artifact/:id`), and `scripts/doctor.ps1` + `scripts/doctor_check.py` (verifies 200 artifacts/media/QR/SQLite integrity/889 vectors, services, config, system, ports, and logs).
+- Verified `start_prod.ps1` (SPA 200 `no-cache`, `/assets/*` gzip + `immutable`, SSE 200), `stop.ps1`, `dev.ps1` + duplicate-instance rejection (`exit=1`), and `doctor.ps1` (`healthy_exit=0`, `faulted_exit=1`). Next: Phase 3 (backend resilience + `tests/resilience/`).
+
 
 
 

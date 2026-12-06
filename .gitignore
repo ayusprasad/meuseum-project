@@ -22,3 +22,5 @@ docs/*.log
 vendor_web/
 
 vendor_stt/
+
+logs/

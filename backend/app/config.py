@@ -34,3 +34,4 @@ CORS_ORIGINS=os.getenv('CORS_ORIGINS','http://localhost:5173,http://127.0.0.1:51
 
 STT_BACKEND=os.getenv('STT_BACKEND','auto').lower()
 STT_MODEL=os.getenv('STT_MODEL','tiny.en')
+SERVE_FRONTEND=os.getenv('SERVE_FRONTEND','false').lower()=='true'

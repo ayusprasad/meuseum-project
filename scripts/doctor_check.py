@@ -1,0 +1,186 @@
+"""Python diagnostic checks for scripts/doctor.ps1 (never prints secret values)."""
+import hashlib
+import json
+import re
+import sqlite3
+import sys
+from pathlib import Path
+
+import httpx
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from backend.app import config
+from backend.app.qr.util import match
+from backend.app.voice import stt
+
+
+def check(name, status, detail, fix=''):
+    return {'name': name, 'status': status, 'detail': detail, 'fix': fix}
+
+
+def run_checks():
+    results = []
+    # 1. Config sanity (presence only, never secret values)
+    env_file = ROOT / '.env'
+    if not env_file.is_file():
+        results.append(check('env_file', 'FAIL', '.env is missing', 'Copy-Item .env.example .env'))
+    else:
+        results.append(check('env_file', 'PASS', '.env present'))
+
+    ds_ok = bool(config.os.getenv('DATASET_DIR')) and Path(config.os.getenv('DATASET_DIR')).is_dir()
+    results.append(
+        check('dataset_dir', 'PASS', 'DATASET_DIR exists')
+        if ds_ok else check('dataset_dir', 'FAIL', 'DATASET_DIR missing or invalid', 'Edit .env and set DATASET_DIR to your PDF folder')
+    )
+    llm_ok = bool(config.LLM_BASE_URL and config.LLM_MODEL)
+    results.append(
+        check('llm_config', 'PASS', f"LLM configured ({config.LLM_MODEL})")
+        if llm_ok else check('llm_config', 'FAIL', 'LLM_BASE_URL or LLM_MODEL missing', 'Set LLM_BASE_URL and LLM_MODEL in .env')
+    )
+    thresh_ok = config.T_VERY_LOW < config.T_LOW < config.T_HIGH
+    results.append(
+        check('thresholds', 'PASS', 'T_VERY_LOW < T_LOW < T_HIGH')
+        if thresh_ok else check('thresholds', 'FAIL', 'CRAG thresholds out of order', 'Fix T_VERY_LOW < T_LOW < T_HIGH in .env')
+    )
+    if config.ENABLE_WEB_FALLBACK and config.WEB_SEARCH_PROVIDER in ('tavily', 'brave') and not config.WEB_SEARCH_API_KEY:
+        results.append(check('web_provider', 'WARN', f'{config.WEB_SEARCH_PROVIDER} selected without WEB_SEARCH_API_KEY (degrades to ddgs)', 'Set WEB_SEARCH_API_KEY or WEB_SEARCH_PROVIDER=ddgs in .env'))
+    else:
+        results.append(check('web_provider', 'PASS', f'provider={config.WEB_SEARCH_PROVIDER}, enabled={config.ENABLE_WEB_FALLBACK}'))
+
+    quota_path = config.DATA / 'web_quota.json'
+    if quota_path.is_file():
+        try:
+            q = json.loads(quota_path.read_text(encoding='utf8'))
+            results.append(check('web_quota', 'PASS', f"live_calls={q.get('count', 0)}/{q.get('cap', 80)}"))
+        except Exception:
+            results.append(check('web_quota', 'WARN', 'web_quota.json unreadable', 'Remove-Item data/web_quota.json'))
+    else:
+        results.append(check('web_quota', 'PASS', '0/80 live evaluation calls recorded'))
+
+    # 2. Data integrity + SQLite integrity_check + vector count + 200 QR match
+    db_path = config.DATA / 'museum.db'
+    if not db_path.is_file():
+        results.append(check('sqlite_db', 'FAIL', 'data/museum.db missing', 'python -m ingest'))
+        return results
+
+    try:
+        db = sqlite3.connect(f'{db_path.as_uri()}?mode=ro', uri=True)
+        db.row_factory = sqlite3.Row
+        integ = db.execute('PRAGMA integrity_check').fetchone()[0]
+        results.append(
+            check('sqlite_integrity', 'PASS', 'PRAGMA integrity_check=ok')
+            if integ == 'ok' else check('sqlite_integrity', 'FAIL', f'integrity_check={integ}', 'Rebuild DB with `python -m ingest`')
+        )
+        arts = [dict(r) for r in db.execute('SELECT * FROM artifacts ORDER BY id')]
+        chunk_counts = dict(db.execute('SELECT artifact_id, COUNT(*) FROM chunks GROUP BY artifact_id').fetchall())
+        db.close()
+
+        bad_art = []
+        missing_files = []
+        index = {}
+        dups = set()
+        for a in arts:
+            ident = a['id']
+            img = config.DATA / 'images' / f'{ident}.webp'
+            qr = config.DATA / 'qrs' / f'{ident}.png'
+            if not (img.is_file() and img.stat().st_size > 0 and qr.is_file() and qr.stat().st_size > 0):
+                missing_files.append(ident)
+            if not json.loads(a['details'] or '{}') or not (a['summary'] or '').strip() or chunk_counts.get(ident, 0) < 1:
+                bad_art.append(ident)
+            k = a['normalized']
+            if k:
+                if k in index and index[k] != ident:
+                    dups.add(k)
+                else:
+                    index[k] = ident
+        for k in dups:
+            index.pop(k, None)
+        qr_ok = sum(1 for a in arts if match(a['payload'] or '', index) == a['id'])
+        results.append(
+            check('artifacts_media', 'PASS', f'{len(arts)} artifacts, all images/QRs/details/summary/chunks present')
+            if len(arts) >= 200 and not bad_art and not missing_files
+            else check('artifacts_media', 'FAIL', f'artifacts={len(arts)}, missing_media={len(missing_files)}, incomplete={len(bad_art)}', 'python -m ingest')
+        )
+        results.append(
+            check('qr_index', 'PASS', f'{qr_ok}/{len(arts)} QR payloads resolve uniquely')
+            if qr_ok == len(arts) and len(arts) >= 200
+            else check('qr_index', 'FAIL', f'{qr_ok}/{len(arts)} QR payloads resolve', 'Review data/qr_overrides.json and run `python -m ingest`')
+        )
+
+        # Vector store alignment
+        manifest_path = config.DATA / 'vectors' / 'manifest.json'
+        if not manifest_path.is_file():
+            results.append(check('vector_store', 'FAIL', 'data/vectors/manifest.json missing', 'python -m ingest'))
+        else:
+            import faiss
+            manifest = json.loads(manifest_path.read_text(encoding='utf8'))
+            vec_total = 0
+            sqlite_total = sum(chunk_counts.values()) + len(arts)
+            stale = []
+            for a in arts:
+                ident = a['id']
+                m = manifest.get(ident)
+                fp = config.DATA / 'vectors' / f'{ident}.faiss'
+                if not m or not fp.is_file() or m.get('hash') != a['hash'] or m.get('details_hash') != hashlib.sha256(a['details'].encode()).hexdigest():
+                    stale.append(ident)
+                    continue
+                idx = faiss.read_index(str(fp))
+                vec_total += idx.ntotal
+                if idx.ntotal != chunk_counts.get(ident, 0) + 1:
+                    stale.append(ident)
+            results.append(
+                check('vector_store', 'PASS', f'{len(manifest)}/{len(arts)} indexes, {vec_total} vectors == {sqlite_total} chunks+details')
+                if not stale and vec_total == sqlite_total
+                else check('vector_store', 'FAIL', f'stale={len(stale)}, vectors={vec_total}, expected={sqlite_total}', 'python -m ingest')
+            )
+    except Exception as exc:
+        results.append(check('sqlite_db', 'FAIL', f'Database check failed: {type(exc).__name__}', 'python -m ingest'))
+
+    # 3. Services: Ollama + model, Whisper, backend /api/health
+    try:
+        r = httpx.get('http://127.0.0.1:11434/api/tags', timeout=3)
+        r.raise_for_status()
+        models = [m.get('name') for m in r.json().get('models', [])]
+        if config.LLM_MODEL in models:
+            results.append(check('ollama', 'PASS', f'Ollama running with {config.LLM_MODEL}'))
+        else:
+            results.append(check('ollama', 'FAIL', f'Model {config.LLM_MODEL} not in Ollama', f'ollama create {config.LLM_MODEL} -f data/Modelfile'))
+    except Exception:
+        results.append(check('ollama', 'FAIL', 'Ollama not reachable at 127.0.0.1:11434', 'ollama serve'))
+
+    results.append(
+        check('whisper_stt', 'PASS', f'STT backend={config.STT_BACKEND}, model={config.STT_MODEL} available')
+        if stt.available() else check('whisper_stt', 'WARN', f'Local Whisper model ({config.STT_MODEL}) not ready', 'python -c "from huggingface_hub import snapshot_download; snapshot_download(\'Systran/faster-whisper-tiny.en\')"')
+    )
+
+    try:
+        hr = httpx.get('http://127.0.0.1:8000/api/health', timeout=2)
+        h = hr.json()
+        if h.get('status') == 'ok' and h.get('llm_state') == 'warm':
+            results.append(check('backend_health', 'PASS', f"/api/health ok (warm, artifacts={h.get('artifacts')})"))
+        else:
+            results.append(check('backend_health', 'WARN', f"/api/health status={h.get('status')}, llm_state={h.get('llm_state')}", r'.\scripts\stop.ps1; .\scripts\dev.ps1'))
+    except Exception:
+        results.append(check('backend_health', 'WARN', 'Backend not currently running on 127.0.0.1:8000', r'.\scripts\dev.ps1'))
+
+    # 4. Recent log errors
+    err_hits = []
+    for folder in (ROOT / 'logs', config.DATA):
+        if not folder.is_dir():
+            continue
+        for lf in folder.glob('*.log'):
+            lines = lf.read_text(encoding='utf8', errors='ignore').splitlines()[-80:]
+            for ln in lines:
+                if re.search(r'\b(?:Traceback|CRITICAL|ERROR)\b', ln) and 'Groundedness warning' not in ln:
+                    err_hits.append(f'{lf.name}: {ln[:100]}')
+    if err_hits:
+        results.append(check('recent_logs', 'WARN', f'{len(err_hits)} error line(s) in recent logs (latest: {err_hits[-1]})', 'Inspect logs/*.log and data/*-error.log'))
+    else:
+        results.append(check('recent_logs', 'PASS', 'No recent critical errors in logs/'))
+
+    return results
+
+
+if __name__ == '__main__':
+    print(json.dumps(run_checks(), indent=2))
