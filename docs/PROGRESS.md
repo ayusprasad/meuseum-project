@@ -153,6 +153,13 @@
 - Updated `frontend/src/voice.tsx`, `frontend/src/main.tsx` (offline/backend-down status banner with recovery check, `<NotFound/>` route, React Router v7 future flags clearing console warnings), and `frontend/src/style.css` (WCAG AA contrast in light & dark mode, focus rings, readable `.art-image > span` backdrop on mobile dark mode).
 - Verified production bundle (`tsc -b && vite build`: `index` `175.16 kB / 57.38 kB gzip`, `jsQR` `130.63 kB / 47.43 kB gzip`, `ArtifactPage` `25.49 kB / 8.82 kB gzip`, CSS `14.54 kB / 4.00 kB gzip`), all 5 Playwright E2E suites (`e2e_voice.cjs` 5/5, `e2e_scores.cjs` 2/2, `e2e_web.cjs` 2/2, `e2e.cjs` 10/10, `e2e_phase4.cjs` PASS on both Google Chrome and Microsoft Edge; `axe-core` WCAG 2.1 AA across 12 viewport/theme states: **0 critical/serious, 0 other violations**; 0 console errors/React warnings), and visually inspected screenshots in `docs/screenshots/final/`. Note: Firefox/WebKit and Lighthouse CLI are not installed on this host. Next: Phase 5 (lockfiles, security, clean-clone check, backup/restore).
 
+## Release Hardening — Phase 5 DONE (dependencies, security, reproducibility & data safety)
+
+- Added `requirements.lock` (58 pinned Python packages; `pip check`: **0 broken requirements**; `pip-audit` not installed offline), `frontend/pnpm-workspace.yaml` (`allowBuilds: esbuild: true`), documented `.env.example` (including `ENRICH_WITH_LLM=false` default for fast clean ingests), and `docs/security.md` (`pnpm audit`: 13 advisories including dev-only `vite` and trailing-slash `react-router` ReDoS documented with mitigations).
+- Scanned 426 tracked files + `frontend/dist/` + `logs/` + full `git log -p --all` history (**0 secret hits**, `.env` untracked) and verified CSP, `X-Content-Type-Options`, `Referrer-Policy`, `CORS_ORIGINS`, SSRF `PublicBackend`, rate limits, and `DEBUG=false`.
+- Added `scripts/backup.ps1` (online SQLite backup + `vectors/`/`images/`/`qrs/` + configs, excluding `.env`) and `scripts/restore.ps1` (lock check, staged rollback, `doctor.ps1` check): backed up `19.57 MB` zip, restored `data/`, and passed `scripts/doctor.ps1` (**0 FAIL**).
+- Hardened `backend/app/voice/stt.py` (`VoiceUnavailable`/503 when `av` absent) and timed a full clean-clone install (`git clone` **2.07 s**, `pnpm install --frozen-lockfile --offline && tsc -b && vite build` **6.04 s**, `python -m ingest` 200 PDFs w/o local models **46.41 s**, `pytest tests -q` **99 passed** in **34.64 s**). Next: Phase 6 (soak, chaos, performance latency table, after-regression, cold-boot E2E).
+
 
 
 
