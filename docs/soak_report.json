@@ -1,0 +1,98 @@
+{
+  "duration_s": 1800,
+  "visitors": 5,
+  "requests": 1472,
+  "ok": 1461,
+  "errors_in_chaos": 10,
+  "unexpected_errors": 1,
+  "ttft_ms": {
+    "n": 1183,
+    "min": 2.65,
+    "p50": 110.12,
+    "p95": 3016.87,
+    "max": 20058.39
+  },
+  "total_ms": {
+    "n": 1461,
+    "min": 3.05,
+    "p50": 52.42,
+    "p95": 4042.97,
+    "max": 20067.64
+  },
+  "chaos_events": [
+    {
+      "type": "kill_ollama",
+      "t_s": 252.9,
+      "during_outage_ok": true,
+      "recovered": true,
+      "recovery_s": 0.0
+    },
+    {
+      "type": "web_unreachable_check",
+      "t_s": 665.6,
+      "graceful_no_crash": true,
+      "path": "corrective_rag_local",
+      "ok": true
+    },
+    {
+      "type": "kill_backend",
+      "t_s": 1068.1,
+      "recovered": true,
+      "recovery_s": 12.83
+    },
+    {
+      "type": "cache_fill_eviction",
+      "t_s": 1759.9,
+      "completed_ok": 420
+    }
+  ],
+  "sqlite_integrity": "ok",
+  "completed_at": "2026-12-07T01:59:39",
+  "unexpected_error_details": [
+    {
+      "t": 70.4,
+      "visitor": 4,
+      "op": "chat:foreign",
+      "artifact_id": "CMA-101358",
+      "in_chaos": false,
+      "ok": false,
+      "status_code": 0,
+      "path": null,
+      "ttft_ms": null,
+      "total_ms": 3.64,
+      "scores_ms": null,
+      "error": "ReadError: "
+    }
+  ],
+  "backend_process_trend": {
+    "sample_count": 59,
+    "pre_kill_start": {
+      "cpu": 9.92,
+      "pid": 27984,
+      "rss_mb": 819,
+      "threads": 119,
+      "handles": 671
+    },
+    "pre_kill_end": {
+      "cpu": 1207.56,
+      "pid": 27984,
+      "rss_mb": 1049.39,
+      "threads": 137,
+      "handles": 721
+    },
+    "post_restart_start": {
+      "cpu": 36.38,
+      "pid": 12304,
+      "rss_mb": 879.22,
+      "threads": 107,
+      "handles": 641
+    },
+    "post_restart_end": {
+      "cpu": 1535.64,
+      "pid": 12304,
+      "rss_mb": 1032.43,
+      "threads": 125,
+      "handles": 681
+    }
+  }
+}
