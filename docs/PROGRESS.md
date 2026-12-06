@@ -130,6 +130,11 @@
 - **Skipped / Unverified - manual steps**: Live web check (`ddgs` returned `DDGSException: No results found` / `web_unreachable`; no Tavily/Brave key), real-voice check (`data/voice_real/` absent), real mic/speaker playback, LAN HTTPS phone test, and human review of `docs/manual_review.html`.
 - Updated `README.md` with final endpoints, env vars, calibrated accuracy/scorer metrics, measured latency, and plain-spoken 1.5B limitations.
 
+## Release Hardening — Phase 1 DONE (baseline audit)
+
+- Audited commit `2759052` (clean tree, no in-progress Round 2 work). Ran `pytest tests -q` (**84 passed**, 1 `urllib3` SOCKS warning), **3 consecutive E2E runs** across all 4 Playwright suites (**3/3 runs PASS**, 19/19 checks each), and the **60-question stratified held-out regression baseline** (`scripts/regression_60.py --tag baseline`: answerable **18/41 (43.9%)**, decision **37/60 (61.7%)**, correct refusal **19/19 (100.0%)**, false refusal **15/41 (36.6%)**, hallucination **3/26 (11.5%)**, integrity **60/60**, leakage **0/7**, canary **13/13**, off-topic **0 LLM / 0 web**).
+- Recorded existing log warnings and host state (`Balanced` power plan, battery `34%`, `Undefined` execution policy) in `docs/release_baseline.md`. Next: Phase 2 (startup, `dev.ps1`, `doctor.ps1`, `stop.ps1`, `start_prod.ps1`).
+
 
 
 
