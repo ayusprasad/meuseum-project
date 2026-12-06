@@ -24,6 +24,14 @@ Mocked Chromium checks passed for desktop and mobile recognition, interim and fi
 
 Four matched narrative questions before loading Whisper and four after loading it gave local-model TTFT medians of **3166.03 ms before** and **3245.15 ms after**. The first local transcription, including lazy model load, took 1973.54 ms. This small sequential sample cannot establish whether loading Whisper has no effect on TTFT; CPU and model-cache variation remain possible. Raw timing rows are in `voice_ttft_results.jsonl`.
 
+## Real-voice check (Part 5.8)
+
+**SKIPPED**: `data/voice_real/` does not exist in this workspace, so no human voice recordings were tested. The current default remains `STT_MODEL=tiny.en` based on synthetic SAPI fixtures (0% WER, p50 513.99 ms vs 3247.36 ms for `base.en`). To run the real-voice check later:
+
+1. Create `data/voice_real/` and place 16 kHz mono `.wav` (or `.webm`) recordings inside it (for example `q01.wav`, `q02.wav`, ...).
+2. Add `data/voice_real/questions.txt` mapping each filename to its exact spoken reference text (e.g. `q01.wav|What materials were used?`, one per line) or a `manifest.json` matching `scripts/bench_stt.py` (`[{"id": 1, "filename": "q01.wav", "question": "...", "voice": "human"}]`).
+3. Run `python scripts/bench_stt.py --fixtures data/voice_real` and compare `tiny.en` vs `base.en` WER and latency; keep `tiny.en` unless `base.en` is clearly more accurate on your recordings.
+
 ## Unverified - manual steps
 
 1. From the project directory run `.\scripts\dev.ps1`, open `http://localhost:5173`, and open an artifact. Press the microphone, allow permission, speak a question and check that interim words appear and the final question is sent. If asked to review a low-confidence transcript, edit it and press Send.

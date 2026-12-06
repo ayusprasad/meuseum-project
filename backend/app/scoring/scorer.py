@@ -1,12 +1,16 @@
 """Fast lexical/entity support proxy; this is not semantic entailment."""
+import json
 import math
 import re
 import sqlite3
+from pathlib import Path
 from ..rag.integrity import text_hash
 from ..rag.retrieve import terms
 
 METHOD='lexical_entity_v1'
 THRESHOLD=0.72
+_CAL_PATH=Path(__file__).resolve().with_name('calibration.json')
+_CALIBRATION=json.loads(_CAL_PATH.read_text(encoding='utf8')) if _CAL_PATH.exists() else None
 STOP=set('the a an this that these those it its they their he she his her museum record records says lists according page pages artwork object work is was were are be been being and or but of in on at to for from by with as about into also has have had which who what where when how only not no found unavailable know please try asking i can cannot'.split())
 IGNORE_NAMES={'The','This','That','These','Those','It','Its','According','Museum','Record','Records','Page','Pages','A','An','In','On','Of','For','From','With','By','And','But','However','Although','There','Here','As','He','She','They','His','Her','Their','I','Please','Note','Made','Created','Found','Materials','Date','Dimensions','Accession','Culture','Maker'}
 
@@ -98,7 +102,20 @@ def score_answer(db_path,artifact_id,question,answer,trace,record_prefix,structu
     rerank=max([x['score'] for x in source.get('reranker_scores',[]) if x['chunk_id'] in used_parents]+[x.get('reranker_score',0) for x in source.get('web',{}).get('passages',[])],default=0)
     label=source.get('crag_label');label_value={'CORRECT':1,'AMBIGUOUS':0.5,'INCORRECT':0}.get(label,1 if path=='structured_fast_path' else 0.5)
     path_value=1 if path=='structured_fast_path' else .75
-    accuracy=round(max(0,min(100,100*(.50*faith/100+.15*rerank+.10*relevance+.10*coverage+.10*label_value+.05*path_value))))
-    return {'status':'ready','method':METHOD,'calibrated':False,'faithfulness':faith,'estimated_accuracy':accuracy,
+    raw_prob=max(0.0,min(1.0,.50*faith/100+.15*rerank+.10*relevance+.10*coverage+.10*label_value+.05*path_value))
+    calibrated=False
+    prob=raw_prob
+    if _CALIBRATION and _CALIBRATION.get('calibrated'):
+        if _CALIBRATION.get('method')=='isotonic_pav' and _CALIBRATION.get('isotonic_blocks'):
+            blocks=_CALIBRATION['isotonic_blocks']
+            prob=next((b['prob'] for b in blocks if raw_prob<=b['x_max']),blocks[-1]['prob'])
+            calibrated=True
+        elif _CALIBRATION.get('weights'):
+            feats=[faith/100,rerank,relevance,coverage,label_value,path_value]
+            z=sum(w*x for w,x in zip(_CALIBRATION['weights'],feats))+_CALIBRATION.get('bias',0.0)
+            prob=1/(1+math.exp(-max(-40,min(40,z))))
+            calibrated=True
+    accuracy=round(max(0,min(100,100*prob)))
+    return {'status':'ready','method':METHOD,'calibrated':calibrated,'faithfulness':faith,'estimated_accuracy':accuracy,
             'refusal':{'refused':False,'reason_code':None},'unsupported_claims':[x['sentence'] for x in items if not x['supported']],
             'sentence_support':items,'sources':sources,'accuracy_features':{'reranker':rerank,'question_answer_relevance':round(relevance,3),'relevance_method':relevance_method,'question_context_coverage':round(coverage,3),'crag_label':label,'path':path}}

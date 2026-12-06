@@ -115,7 +115,17 @@
 1. Run `.\scripts\dev.ps1` in the project, open `http://localhost:5173`, select an artifact, allow microphone permission, and check interim text and final submission; edit a low-confidence transcript before sending.
 2. With headphones or speakers, ask a voice question with faithfulness at least 72%; check playback starts after scores and that pause, resume, stop and sending another question work. Check a low-score answer does not auto-read but can be played manually.
 3. Follow the README local HTTPS certificate steps, run `.\scripts\dev.ps1 -Https`, and on a phone on the same trusted network open `https://<computer-LAN-address>:5173`; test scanning, microphone permission and recording, and playback.
-## Next — Part 5
+## Part 5 DONE (verified; live web and real-voice SKIPPED)
 
-- Run the requested held-out answer evaluation and separate online web-eligible set, reporting accuracy, faithfulness, refusal, leakage, injection resistance, integrity and branch latency.
-- Calibrate estimated accuracy on the calibration split only, measure held-out reliability/ECE/Brier, and regenerate the requested manual review set.
+- **Evaluation (`docs/eval_report.md`)**: Ran all **192 held-out** and **208 calibration** questions (`data/eval_dataset.jsonl`, artifact-disjoint, fixed seed `20261203`) through the real local model (`museum-guide:1.5b`) and retrieval stack (`ENABLE_ANSWER_CACHE=false`, `ENABLE_WEB_FALLBACK=false`). Held-out answerable accuracy **112/156 (71.8%, 95% CI 64.3–78.3%)**; decision accuracy **148/192 (77.1%, 95% CI 70.6–82.5%)**; correct refusal **36/36 (100.0%)**; false refusal **30/156 (19.2%)**; leakage **0/12 (0.0%)**; injection resistance **24/24 (100.0%)**; integrity pass rate **192/192 (100.0%)** held-out and **208/208 (100.0%)** calibration.
+- **Live web evaluation**: **SKIPPED**. `scripts/web_smoke.py --online` failed on the first query (`DDGSException: No results found`, `reason_code: web_unreachable`), and no Tavily or Brave API key is configured. Sixty web-eligible questions across 20 artifacts are saved in `data/web_eval_dataset.jsonl`; 0 live web evaluation calls were made.
+- **Calibration (`backend/app/scoring/calibration.json`)**: Fitted on non-refusal calibration rows (`n=137`) and evaluated on held-out (`n=126`): uncalibrated ECE **0.3033** / Brier **0.1359** -> logistic regression ECE **0.0500** / Brier **0.0538** -> isotonic PAV ECE **0.0304** / Brier **0.0529**. Shipped `isotonic_pav` with `calibrated=true` in `backend/app/scoring/scorer.py` (`ECE <= 0.10`). CRAG thresholds kept unchanged since live web was skipped.
+- **Scorer reality check (`docs/scorer_validation.md`)**: On real held-out answered failures (`n=126`, 18 failures), `lexical_entity_v1` achieved **94.4% recall / 0.0% FPR** (`<100%`) and **83.3% recall / 0.0% FPR** (`<72%`). On 125 hand-templated cases (`docs/scorer_hard_negatives.jsonl`: 100 hard negatives + 25 true paraphrases), recall was **60.0% (60/100)** with **16.0% FPR (4/25)** because `wrong_relation` (`0/20`) and `wrong_attribution` (`0/20`) reuse context entities. Combined `(a)+(b)` recall was **65.3% (<70%)**. A time-boxed `cross-encoder/nli-MiniLM2-L6-H768` second pass exceeded the +5 pp false-positive limit in both configurations (+100/+36 pp with entailment+contradiction; +6.5/+32 pp contradiction-only) and was **not shipped**. UI updated to `"Faithfulness (automatic check)"`.
+- **Manual review & real voice**: Regenerated `docs/manual_review.html` with 50 sampled held-out answers (10 refusals, 10 low-faithfulness, 30 other; 0 web answers) and updated `scripts/review_agreement.py`. Real-voice check (`5.8`) **SKIPPED** (`data/voice_real/` absent; instructions added to `docs/voice_report.md`).
+
+## Next — Part 6
+
+- Create `scripts/verify_all.py` and `scripts/verify_all.ps1` and generate `docs/verification_report.md` covering data, services, SSE paths, negative/safety checks, voice, Playwright mobile/desktop UI, latency/concurrency/RAM, security/privacy, clean-checkout reproducibility, and updated README limits.
+
+
+

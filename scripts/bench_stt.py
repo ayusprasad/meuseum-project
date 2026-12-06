@@ -18,7 +18,9 @@ def main_run():
  parser=argparse.ArgumentParser();parser.add_argument('--fixtures',type=Path,required=True);parser.add_argument('--resume',action='store_true');args=parser.parse_args()
  out=ROOT/'docs/stt_fixture_results.jsonl';old=[json.loads(x) for x in out.read_text(encoding='utf8').splitlines()] if args.resume and out.exists() else []
  if not args.resume:out.write_text('',encoding='utf8')
- done={(x['model'],x['id']) for x in old};manifest=json.loads((args.fixtures/'manifest.json').read_text(encoding='utf-8-sig'))
+ done={(x['model'],x['id']) for x in old}
+ if (args.fixtures/'manifest.json').exists():manifest=json.loads((args.fixtures/'manifest.json').read_text(encoding='utf-8-sig'))
+ else:manifest=[{'id':i+1,'filename':line.split('|',1)[0].strip(),'question':line.split('|',1)[1].strip(),'voice':'human'} for i,line in enumerate((args.fixtures/'questions.txt').read_text(encoding='utf-8-sig').splitlines()) if '|' in line]
  main.config.ENABLE_LOCAL_MODELS=False;main.config.LLM_BASE_URL='';main.config.LLM_MODEL='';main.config.STT_BACKEND='server'
  with TestClient(main.app) as client:
   for model in ('tiny.en','base.en'):

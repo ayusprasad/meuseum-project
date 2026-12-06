@@ -37,9 +37,9 @@ def test_scores_follow_done_for_every_path(client,traced_plan,case):
     response=ask(client,question);names=[x[0] for x in response];scores=dict(response)['scores']
     assert names.index('status')<names.index('token')<names.index('done')<names.index('scores')
     assert names.index('scores')==names.index('done')+1
-    assert scores['status']=='ready' and 0<=scores['faithfulness']<=100 and scores['calibrated'] is False
-    if case=='refusal':assert scores['refusal']=={'refused':True,'reason_code':'off_topic'} and scores['estimated_accuracy'] is None
-    else:assert 0<=scores['estimated_accuracy']<=100
+    assert scores['status']=='ready' and 0<=scores['faithfulness']<=100
+    if case=='refusal':assert scores['refusal']=={'refused':True,'reason_code':'off_topic'} and scores['estimated_accuracy'] is None and scores['calibrated'] is False
+    else:assert 0<=scores['estimated_accuracy']<=100 and scores['calibrated'] is True
     if case=='structured':assert scores['sources']['structured'] and scores['faithfulness']>=80
 
 
