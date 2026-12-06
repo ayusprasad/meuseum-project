@@ -23,7 +23,7 @@ try {
         $shell = (Get-Process -Id $PID).Path
         $runner = Join-Path $projectRoot 'scripts/run.ps1'
         $running += Start-Process -FilePath $shell -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',("`"$runner`""),'backend') -WorkingDirectory $projectRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $projectRoot 'data/backend.log') -RedirectStandardError (Join-Path $projectRoot 'data/backend-error.log')
-        $deadline = (Get-Date).AddSeconds(120)
+        $deadline = (Get-Date).AddSeconds(300)
         do { Start-Sleep -Milliseconds 500; try { $health=Invoke-RestMethod 'http://127.0.0.1:8000/api/health' -TimeoutSec 2 } catch { } } while (-not $health -and (Get-Date) -lt $deadline)
         if (-not $health) { throw 'Backend did not start; inspect data/backend-error.log.' }
     }

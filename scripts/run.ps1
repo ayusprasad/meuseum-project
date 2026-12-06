@@ -11,7 +11,8 @@ if ($Action -eq 'frontend') {
 }
 $python = Join-Path $projectRoot '.venv/Scripts/python.exe'
 if (-not (Test-Path $python)) {
-    $runtime = 'C:\Program Files\WindowsApps\OpenAI.CodexPrimaryRuntime.v26-1201-1055-0_26.1201.1055.0_x64__3k8sg7r9htsxt\dependencies\python\python.exe'
+    $nodeCommand = Get-Command node -ErrorAction SilentlyContinue
+    $runtime = if ($nodeCommand) { Join-Path (Split-Path (Split-Path (Split-Path $nodeCommand.Source -Parent) -Parent) -Parent) 'python\python.exe' } else { '' }
     if (-not (Test-Path $runtime) -or -not (Test-Path 'vendor')) { throw 'Create .venv and install requirements.txt first.' }
     $python = $runtime
     $env:PYTHONPATH = (Join-Path $projectRoot 'vendor') + [IO.Path]::PathSeparator + $projectRoot
