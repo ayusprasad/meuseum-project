@@ -1,5 +1,6 @@
 import contextvars
 import json
+import hashlib
 import re
 import httpx
 from urllib.parse import urlsplit
@@ -49,13 +50,24 @@ class ThinkFilter:
             break
         return out
 
-async def stream_answer(client, question, context, record_prefix=None, history=None):
-    headers={'Authorization':f'Bearer {config.LLM_API_KEY}'} if config.LLM_API_KEY else {}
+def build_messages(question, context, record_prefix=None, history=None):
     if record_prefix is None:
         content=f'<museum_context>\n{context}\n</museum_context>\nQuestion: {question}'
     else:
         content=record_prefix+'\n<history>\n'+json.dumps(history or [],ensure_ascii=False)+'\n</history>\n<museum_context>\n'+context+'\n</museum_context>\nQuestion: '+question
-    body={'model':config.LLM_MODEL,'stream':True,'stream_options':{'include_usage':True},'temperature':0.1,'max_tokens':150,'messages':[{'role':'system','content':SYSTEM},{'role':'user','content':content}]}
+    return [{'role':'system','content':SYSTEM},{'role':'user','content':content}]
+
+def prompt_hash(messages):
+    return hashlib.sha256(json.dumps(messages,ensure_ascii=False,separators=(',',':')).encode('utf8')).hexdigest()
+
+async def stream_answer(client, question, context, record_prefix=None, history=None, trace=None):
+    headers={'Authorization':f'Bearer {config.LLM_API_KEY}'} if config.LLM_API_KEY else {}
+    messages=build_messages(question,context,record_prefix,history)
+    if trace is not None:
+        trace.data['generation']['prompt_sha256']=prompt_hash(messages)
+        trace.data['generation']['chunk_ids']=list(trace.data['refinement'].get('selected_chunk_ids',[]))
+        trace.data['generation']['evidence']=list(trace.data['refinement'].get('selected_chunks',[]))
+    body={'model':config.LLM_MODEL,'stream':True,'stream_options':{'include_usage':True},'temperature':0.1,'max_tokens':150,'messages':messages}
     parsed=urlsplit(config.LLM_BASE_URL)
     native=parsed.hostname in {'127.0.0.1','localhost','::1'} and parsed.port==11434 and parsed.path.rstrip('/')=='/v1'
     if native:
@@ -65,6 +77,9 @@ async def stream_answer(client, question, context, record_prefix=None, history=N
     else:
         endpoint=config.LLM_BASE_URL+'/chat/completions';request_body=body
     _count(); emitted=False; cleaner=ThinkFilter()
+    stats=request_stats.get()
+    if stats is not None: stats['generation_calls']=stats.get('generation_calls',0)+1
+    if trace is not None: trace.data['llm']['used']=True
     try:
         async with client.stream('POST',endpoint,headers=headers,json=request_body,timeout=90) as resp:
             resp.raise_for_status()
@@ -76,6 +91,7 @@ async def stream_answer(client, question, context, record_prefix=None, history=N
                 try: obj=json.loads(data)
                 except ValueError: continue
                 stats=request_stats.get()
+                if stats is not None and obj.get('model'): stats['response_model']=obj['model']
                 if stats is not None and native and obj.get('done'):
                     stats['native_timing']={k:obj.get(k) for k in ('prompt_eval_count','prompt_eval_duration','load_duration','eval_count','eval_duration','total_duration')}
                     stats['usage']={'prompt_tokens':obj.get('prompt_eval_count'),'completion_tokens':obj.get('eval_count')}
@@ -135,6 +151,8 @@ async def fast_json(client, instruction, data):
             response=await client.post(endpoint,headers=headers,json=request_body,timeout=60)
             response.raise_for_status(); result=response.json()
             stats=request_stats.get()
+            if stats is not None:
+                stats.setdefault('fast_responses',[]).append({'model':result.get('model'),'prompt_eval_count':result.get('prompt_eval_count'),'eval_count':result.get('eval_count')})
             if stats is not None and native:
                 stats.setdefault('fast_timings',[]).append({k:result.get(k) for k in ('prompt_eval_count','prompt_eval_duration','load_duration','eval_count','eval_duration','total_duration')})
             item=parse_object(result['message']['content'] if native else result['choices'][0]['message']['content'])

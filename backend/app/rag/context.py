@@ -50,3 +50,31 @@ def select_context(question, ranked, budget):
             picked.append(piece);pages.add(page)
         if len(picked)>=6:break
     return ' '.join(picked),sorted(pages)
+
+def select_verified_context(ident, question, ranked, budget, trace, spans):
+    """Select persisted sentence chunks whose parent hits remain verifiable."""
+    from .integrity import chunk_reference
+    query=set(terms(question)); candidates=[]; seen=set()
+    for rank,(_,chunk) in enumerate(ranked[:3]):
+        if chunk.get('section')=='details': continue
+        parent=chunk_reference(ident,chunk)
+        for ref in spans.get(parent['id'],[]):
+            sentence=ref['text']
+            if is_broad(question) and 'About the work' in chunk['text']:
+                if chunk['text'].find(sentence)<chunk['text'].find('About the work'):continue
+            normalized=' '.join(sentence.split()).casefold()
+            if normalized in seen:continue
+            seen.add(normalized)
+            overlap=len(query.intersection(terms(sentence)))
+            candidates.append((overlap,-rank,-ref['sentence_index'],ref))
+    candidates.sort(key=lambda x:(x[0],x[1],x[2]),reverse=True)
+    selected=[];parts=[];pages=set()
+    for _,_,_,ref in candidates:
+        piece=f"[page {ref['page']}] {ref['text']}"
+        if token_count(' '.join(parts+[piece]))<=budget:
+            selected.append(ref);parts.append(piece);pages.add(ref['page'])
+        if len(selected)>=6:break
+    trace.data['refinement']['kept_sentence_ids']=[x['id'] for x in selected]
+    trace.data['refinement']['selected_chunk_ids']=[x['id'] for x in selected]
+    trace.data['refinement']['selected_chunks']=[{k:v for k,v in x.items() if k!='text'} for x in selected]
+    return ' '.join(parts),sorted(pages),selected

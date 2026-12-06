@@ -82,26 +82,24 @@ def test_foreign_artifact_is_refused(client):
     response=client.post('/api/chat',json={'artifact_id':'CMA-101358','question':'What material is CMA-102578 made of?'})
     assert response.status_code==200 and 'only answer about the scanned artifact' in response.text
 
-@pytest.mark.parametrize('branch',['CORRECT','AMBIGUOUS','INCORRECT'])
-def test_corrective_branches_with_mock_provider(client, monkeypatch, branch):
+@pytest.mark.parametrize('branch', ['CORRECT', 'AMBIGUOUS', 'INCORRECT'])
+def test_corrective_branches_with_mock_provider(client, monkeypatch, traced_plan, successful_generation, branch):
     import backend.app.main as main
-    calls=[]
-    monkeypatch.setattr(main.config,'LLM_BASE_URL','https://provider.invalid/v1')
-    monkeypatch.setattr(main.config,'LLM_MODEL','mock')
-    evidence={'page':1,'text':'A unique question concerns a work made of bronze.','section':'catalogue'}
-    monkeypatch.setattr(main,'plan',lambda *args: {'branch':branch,'score':0.5,'context':'[page 1] The work is made of bronze.','pages':[1],'ranked':[(1,evidence)]})
-    async def fast(client,instruction,data):
-        calls.append('fast')
+    from backend.app.rag.generate import request_stats
+    monkeypatch.setattr(main.config, 'LLM_BASE_URL', 'https://provider.invalid/v1')
+    monkeypatch.setattr(main.config, 'LLM_MODEL', 'mock')
+    traced_plan(branch)
+    fast_calls=[]
+    async def fast(client, instruction, data):
+        fast_calls.append('fast'); request_stats.get()['llm_calls'] += 1
         return {'supported':True} if 'sufficient' in instruction else None
-    async def stream(client,question,context,**kwargs):
-        calls.append('generate');yield 'The work is made of bronze (page 1).'
-    monkeypatch.setattr(main,'fast_json',fast);monkeypatch.setattr(main,'stream_answer',stream)
-    main.state['cache'].clear();limits.clear()
+    monkeypatch.setattr(main, 'fast_json', fast)
+    main.state['cache'].clear(); limits.clear()
     response=client.post('/api/chat',json={'artifact_id':'CMA-101358','question':'A unique question?'})
     assert response.status_code==200 and 'event: done' in response.text
-    if branch=='CORRECT': assert calls==['generate']
-    elif branch=='AMBIGUOUS': assert calls==['fast','generate']
-    else: assert calls==['fast'] and "don't know" in response.text.lower()
+    if branch=='CORRECT': assert not fast_calls and successful_generation==['generate']
+    elif branch=='AMBIGUOUS': assert fast_calls==['fast'] and successful_generation==['generate']
+    else: assert fast_calls==['fast'] and successful_generation==[] and "don't know" in response.text.lower()
 
 def test_off_topic_uses_no_llm(client,monkeypatch):
     import backend.app.main as main

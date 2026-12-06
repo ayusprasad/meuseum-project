@@ -53,15 +53,15 @@ def test_failed_warm_is_silent(monkeypatch):
         assert main.state['warm_task'].done() and main.state['warm_task'].exception() is None
         assert client.get('/api/artifacts/CMA-101358').status_code==200
 
-def test_cache_metrics_count_hits(monkeypatch):
-    async def answer(*args,**kwargs):yield 'This artwork depicts a figure on a horse.'
-    monkeypatch.setattr(main,'stream_answer',answer)
+def test_cache_metrics_count_hits(monkeypatch, traced_plan, successful_generation):
+    traced_plan()
     monkeypatch.setattr(main.config,'ENABLE_ANSWER_CACHE',True)
-    evidence={'page':1,'text':'This artwork depicts a figure on a horse.','section':'catalogue'}
-    monkeypatch.setattr(main,'plan',lambda *args:{'branch':'CORRECT','score':1,'context':'','pages':[1],'ranked':[(1,evidence)]})
+    monkeypatch.setattr(main.config,'LLM_BASE_URL','http://provider.invalid/v1')
+    monkeypatch.setattr(main.config,'LLM_MODEL','mock')
     with TestClient(main.app) as client:
         main.limits.clear()
         for _ in range(2):
             assert client.post('/api/chat',json={'artifact_id':'CMA-101358','question':'Describe the figure on the horse'}).status_code==200
         metrics=client.get('/api/metrics').json()
         assert metrics['cache_hits']==1 and metrics['cache_eligible']==2 and metrics['cache_hit_rate']==.5
+        assert len(successful_generation)==1

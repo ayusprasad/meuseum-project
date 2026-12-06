@@ -34,18 +34,17 @@ def client():
         main.stream_answer=original
 
 @pytest.mark.parametrize('failure', ['timeout','unauthorized','rate_limit','not_found','empty'])
-def test_stream_errors_are_sse_and_retryable(client, monkeypatch, failure):
+def test_stream_errors_are_sse_and_retryable(client, monkeypatch, failure, traced_plan):
     async def handler(request):
         if failure=='timeout': raise httpx.ReadTimeout('timeout',request=request)
         if failure=='empty': return httpx.Response(200,text='data: [DONE]\n\n')
         return httpx.Response({'unauthorized':401,'rate_limit':429,'not_found':404}[failure])
     monkeypatch.setattr(main.config,'LLM_BASE_URL','http://provider.invalid/v1')
     monkeypatch.setattr(main.config,'LLM_MODEL','mock')
-    evidence={'page':1,'text':'The material of this object is bronze.','section':'catalogue'}
-    monkeypatch.setattr(main,'plan',lambda *args:{'branch':'CORRECT','score':1,'context':'[page 1] bronze','pages':[1],'ranked':[(1,evidence)]})
+    traced_plan()
     old=main.state['client'];main.state['client']=httpx.AsyncClient(transport=httpx.MockTransport(handler))
     main.state['cache'].clear();main.limits.clear()
-    response=client.post('/api/chat',json={'artifact_id':'CMA-101358','question':'material?'})
+    response=client.post('/api/chat',json={'artifact_id':'CMA-101358','question':'Describe the figure on the horse'})
     assert response.status_code==200 and 'event: error' in response.text and 'retry' in response.text.lower()
     assert 'event: done' in response.text
     asyncio.run(main.state['client'].aclose());main.state['client']=old

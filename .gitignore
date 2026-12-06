@@ -14,6 +14,7 @@ data/ov_deps/
 data/ov_cache/
 data/ov_model/
 data/*.log
+data/traces.jsonl*
 data/*.y4m
 data/unknown-qr.png
 docs/*.log

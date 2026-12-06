@@ -15,8 +15,8 @@ def parse_events(text):
     return result
 
 def main():
-    parser=argparse.ArgumentParser();parser.add_argument('--resume',action='store_true');parser.add_argument('--limit',type=int);parser.add_argument('--budget-sweep',action='store_true');args=parser.parse_args()
-    output=ROOT/('docs/latency_budget_results.jsonl' if args.budget_sweep else 'docs/latency_results.jsonl')
+    parser=argparse.ArgumentParser();parser.add_argument('--resume',action='store_true');parser.add_argument('--limit',type=int);parser.add_argument('--budget-sweep',action='store_true');parser.add_argument('--output',type=Path);parser.add_argument('--summary-output',type=Path);args=parser.parse_args()
+    output=args.output or ROOT/('docs/latency_budget_results.jsonl' if args.budget_sweep else 'docs/latency_results.jsonl')
     old=[json.loads(s) for s in output.read_text(encoding='utf8').splitlines()] if args.resume and output.exists() else []
     done={r['key'] for r in old};rows=old[:]
     if not args.resume:output.write_text('',encoding='utf8')
@@ -59,6 +59,7 @@ def main():
     for branch in sorted({r['trace'].get('branch','unknown') for r in rows}):
         subset=[r for r in rows if r['trace'].get('branch')==branch];tt=sorted(x['trace'].get('ttft_ms') for x in subset if x['trace'].get('ttft_ms') is not None)
         if tt:summary[branch]={'n':len(subset),'ttft_p50_ms':round(statistics.median(tt),2),'ttft_p95_ms':tt[math.ceil(.95*len(tt))-1],'total_p50_ms':round(statistics.median(x['elapsed_ms'] for x in subset),2),'llm_calls':sorted(set(x['trace'].get('llm_calls') for x in subset))}
-    (ROOT/('docs/latency_budget_summary.json' if args.budget_sweep else 'docs/latency_summary.json')).write_text(json.dumps({'n':len(rows),'summary':summary},indent=2),encoding='utf8');print(json.dumps(summary),flush=True)
+    summary_output=args.summary_output or ROOT/('docs/latency_budget_summary.json' if args.budget_sweep else 'docs/latency_summary.json')
+    summary_output.write_text(json.dumps({'n':len(rows),'summary':summary},indent=2),encoding='utf8');print(json.dumps(summary),flush=True)
 
 if __name__=='__main__':main()

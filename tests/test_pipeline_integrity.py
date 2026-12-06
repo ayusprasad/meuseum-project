@@ -37,3 +37,21 @@ def test_wrong_artifact_or_missing_verbatim_text_fails(tmp_path):
     path, ref, vector = fixture(tmp_path)
     assert not pre_generation_gate(path, 'B', vector, ref['text'], [ref])['passed']
     assert not pre_generation_gate(path, 'A', vector, 'The vessel is gold.', [ref])['passed']
+
+
+def test_visitor_question_cannot_substitute_for_missing_context(tmp_path):
+    path, ref, vector = fixture(tmp_path)
+    result=pre_generation_gate(path,'A',vector,'Question: '+ref['text'],[ref],context='')
+    assert not result['passed']
+    assert {'name':'context_nonempty','ok':False} in result['checks']
+
+
+def test_trace_rotation_and_lookup(tmp_path,monkeypatch):
+    from backend.app.rag import trace as module
+    monkeypatch.setattr(module,'MAX_BYTES',1)
+    first=module.PipelineTrace('A');second=module.PipelineTrace('B')
+    module.append_trace(tmp_path,first);module.append_trace(tmp_path,second)
+    assert (tmp_path/'traces.jsonl.1').exists()
+    assert module.find_trace(tmp_path,first.data['request_id'])['artifact_id']=='A'
+    assert module.find_trace(tmp_path,second.data['request_id'])['artifact_id']=='B'
+    assert module.find_trace(tmp_path,'../traces.jsonl') is None

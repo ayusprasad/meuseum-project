@@ -1,0 +1,8 @@
+{
+  "n": 300,
+  "artifacts": 3,
+  "p50_ms": 3.584,
+  "p95_ms": 5.18,
+  "max_ms": 18.341,
+  "method": "300 in-process SQLite gate and prompt-window checks on the three actual smoke-test prompts; includes database open/read and token counting"
+}

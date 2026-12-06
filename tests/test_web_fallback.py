@@ -5,8 +5,8 @@ from fastapi.testclient import TestClient
 import backend.app.main as main
 from backend.app.rag.web_fallback import search
 
-@pytest.mark.parametrize('enabled,ontopic,branch,expected',[(False,True,'INCORRECT',False),(True,False,'INCORRECT',False),(True,True,'CORRECT',False),(True,True,'INCORRECT',True)])
-def test_web_only_after_retry_for_on_topic(monkeypatch,enabled,ontopic,branch,expected):
+@pytest.mark.parametrize('enabled,ontopic,branch,expected',[(False,True,'INCORRECT',False),(True,False,'INCORRECT',False),(True,True,'CORRECT',False),(True,True,'INCORRECT',False)])
+def test_web_generation_is_reserved_for_later(monkeypatch,enabled,ontopic,branch,expected):
     async def warm(*args,**kwargs):yield 'ready'
     monkeypatch.setattr(main,'stream_answer',warm)
     with TestClient(main.app) as client:

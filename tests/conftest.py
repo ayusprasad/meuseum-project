@@ -1,0 +1,39 @@
+import pytest
+
+@pytest.fixture
+def traced_plan(monkeypatch):
+    """A vector-stage double using actual stored chunks and explicit observations."""
+    import backend.app.main as main
+    from backend.app.rag.integrity import chunk_reference
+    def install(branch='CORRECT', hits=True):
+        def plan(question,chunks,models,ident,trace):
+            row=next(c for c in chunks if c.get('section') != 'details')
+            ref=chunk_reference(ident,row)
+            trace.data['vector_db'].update(queried=True,artifact_id=ident,collection='fake.faiss',embedder='fake-embedder',hits=[{'chunk_id':ref['id'],'distance':0.1}] if hits else [],chunk_ids=[ref['id']] if hits else [],pages=[row['page']] if hits else [])
+            trace.data['bm25_hits']=[{'chunk_id':ref['id'],'score':1.0}]
+            trace.data['reranker_scores']=[{'chunk_id':ref['id'],'score':1.0}]
+            trace.data['crag_label']=branch
+            return {'branch':branch,'score':0.5,'context':'','pages':[row['page']],'ranked':[(1.0,row)]}
+        monkeypatch.setattr(main,'plan',plan)
+    return install
+
+@pytest.fixture
+def successful_generation(monkeypatch):
+    import backend.app.main as main
+    from backend.app.rag.generate import request_stats, prompt_hash, build_messages
+    calls=[]
+    async def stream(client, question, context, record_prefix=None, history=None, trace=None):
+        stats=request_stats.get()
+        if stats is None:
+            yield 'ready'
+            return
+        calls.append('generate'); stats['llm_calls']+=1; stats['generation_calls']=1
+        stats['response_model']=main.config.LLM_MODEL
+        stats['usage']={'prompt_tokens':42,'completion_tokens':7}
+        if trace is not None:
+            trace.data['generation']['prompt_sha256']=prompt_hash(build_messages(question,context,record_prefix,history))
+            trace.data['generation']['chunk_ids']=list(trace.data['refinement'].get('selected_chunk_ids',[]))
+            trace.data['generation']['evidence']=list(trace.data['refinement'].get('selected_chunks',[]))
+        yield 'The museum record describes this object.'
+    monkeypatch.setattr(main,'stream_answer',stream)
+    return calls

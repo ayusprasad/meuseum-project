@@ -5,6 +5,7 @@ import jsQR from 'jsqr';
 import './style.css';
 
 type Artifact={id:string,name:string,details:Record<string,string>,summary:string,suggested_questions:string[],image_url:string,qr_url:string};
+type Pipeline={path:'structured_fast_path'|'corrective_rag_local'|'corrective_rag_web'|'refusal_no_llm'|'refusal_with_llm'|'cache_hit',source?:string|null,vector_db:{queried:boolean,chunk_ids:string[],pages:number[]},llm:{used:boolean,model:string|null,prompt_tokens:number|null,output_tokens:number|null},web:{used:boolean,urls:string[]},integrity:{passed:boolean|null,checks:{name:string,ok:boolean}[]}};
 type Message={role:'user'|'assistant',text:string,pages?:number[],error?:boolean,verify?:boolean};
 
 function App(){const [dark,setDark]=useState(localStorage.theme==='dark'); useEffect(()=>{document.documentElement.dataset.theme=dark?'dark':'light';localStorage.theme=dark?'dark':'light'},[dark]);return <><header className="topbar"><Link className="brand" to="/"><span className="brand-icon">✳</span><span>MUSEUM <strong>GUIDE</strong></span></Link><span className="top-note">A CLOSER LOOK AT THE COLLECTION</span><button className="theme" onClick={()=>setDark(!dark)} aria-label="Toggle color theme">{dark?'☀':'☾'}</button></header><main><RoutesView/></main><footer><span>THE MUSEUM GUIDE</span><span>Art, a little closer.</span></footer></>}

@@ -4,12 +4,12 @@ from .grade import classify
 from .refine import refine
 from .. import config
 
-def plan(question, chunks, models=None, ident=None):
-    ranked=models.ranked(ident,question,chunks) if models else retrieve(question,chunks)
+def plan(question, chunks, models=None, ident=None, trace=None):
+    ranked=models.ranked(ident,question,chunks,trace) if models else retrieve(question,chunks,trace=trace,ident=ident)
     q=set(terms(question))
     # This is a conservative lexical proxy, not a calibrated cross-encoder.
     score=(max((x[0] for x in ranked),default=0) if models else max((len(q.intersection(terms(c['text'])))/max(len(q),1) for _,c in ranked),default=0))
-    branch=classify(score,config.T_LOW,config.T_HIGH)
+    branch=classify(score,config.T_LOW,config.T_HIGH,trace)
     context,pages=refine(question,ranked)
     return {'branch':branch,'score':score,'context':context,'pages':pages,'ranked':ranked}
 

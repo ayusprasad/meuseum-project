@@ -4,10 +4,12 @@ from collections import Counter
 STOP=set('a an the is are was were of and or in on to for with what when where who how did does it its this that tell me about artifact object work museum record'.split())
 def terms(s): return [x for x in re.findall(r'[\w]+',s.lower()) if len(x)>1 and x not in STOP]
 
-def retrieve(question, chunks, limit=6):
+def retrieve(question, chunks, limit=6, trace=None, ident=None):
     """BM25 restricted to the supplied artifact. Dense model is optional/not assumed."""
     q=terms(question); docs=[terms(c['text']) for c in chunks]
-    if not q or not docs: return []
+    if not q or not docs:
+        if trace is not None: trace.data['bm25_hits']=[]
+        return []
     n=len(docs); avg=sum(map(len,docs))/n or 1
     dfs=Counter(t for d in docs for t in set(d)); ranked=[]
     for c,d in zip(chunks,docs):
@@ -17,4 +19,8 @@ def retrieve(question, chunks, limit=6):
             if f: score+=math.log(1+(n-dfs[t]+.5)/(dfs[t]+.5))*f*2.2/(f+1.2*(.25+.75*len(d)/avg))
         if score: ranked.append((score,c))
     ranked.sort(key=lambda x:x[0],reverse=True)
-    return ranked[:limit]
+    ranked=ranked[:limit]
+    if trace is not None:
+        from .integrity import chunk_reference
+        trace.data['bm25_hits']=[{'chunk_id':('structured:'+ident if c.get('section')=='details' else chunk_reference(ident,c)['id']), 'score':float(s)} for s,c in ranked]
+    return ranked

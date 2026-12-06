@@ -27,12 +27,11 @@ def chunk_reference(artifact_id, chunk):
     }
 
 
-def pre_generation_gate(db_path, artifact_id, vector, prompt, chunks):
-    """Validate full prompt chunks against fresh SQLite reads; fail closed.
+def pre_generation_gate(db_path, artifact_id, vector, prompt, chunks, context=None):
+    """Validate prompt evidence and parent chunks against fresh SQLite reads.
 
-    This deliberately does not accept a snippet merely because it resembles a
-    database row.  Web evidence and generated/structured record text require
-    separate validation and are not implemented here.
+    Sentence spans must have their own persisted ID and hash, and their parent
+    must still contain that exact text. Web evidence is not implemented here.
     """
     checks = []
 
@@ -42,25 +41,42 @@ def pre_generation_gate(db_path, artifact_id, vector, prompt, chunks):
     check('vector_store_queried', vector.get('queried') is True)
     check('vector_artifact_filter', vector.get('artifact_id') == artifact_id)
     check('vector_hits_nonempty', bool(vector.get('hits')))
-    check('context_nonempty', bool(chunks) and bool(prompt.strip()))
-    database_ok = hashes_ok = prompt_ok = True
+    context=prompt if context is None else context
+    check('context_nonempty', bool(chunks) and bool(context.strip()))
+    database_ok = hashes_ok = prompt_ok = context_ok = True
     try:
         # Opening the database read-only prevents a typo from creating an empty DB.
         with sqlite3.connect(f'{db_path.as_uri()}?mode=ro', uri=True) as db:
+            rows=db.execute('SELECT page,section,text FROM chunks WHERE artifact_id=?',(artifact_id,)).fetchall()
+            parents={chunk_id(artifact_id,page,section,text):text for page,section,text in rows}
+            span_ids=[item.get('id') for item in chunks if item.get('kind')=='span']
+            span_rows={}
+            if span_ids:
+                placeholders=','.join('?' for _ in span_ids)
+                result=db.execute('SELECT id,artifact_id,page,section,text,text_sha256,parent_id,parent_sha256,sentence_index FROM evidence_spans WHERE id IN ('+placeholders+')',span_ids)
+                span_rows={row[0]:tuple(row[1:]) for row in result}
             for item in chunks:
                 text = item.get('text', '')
-                hashes_ok &= (item.get('artifact_id') == artifact_id and
-                              item.get('text_sha256') == text_hash(text) and
-                              item.get('id') == chunk_id(artifact_id, item.get('page'), item.get('section'), text))
-                row = db.execute(
-                    'SELECT text FROM chunks WHERE artifact_id=? AND page=? AND section=? AND text=? LIMIT 1',
-                    (artifact_id, item.get('page'), item.get('section'), text),
-                ).fetchone()
-                database_ok &= row is not None and text_hash(row[0]) == item.get('text_sha256')
+                hashes_ok &= item.get('artifact_id') == artifact_id and item.get('text_sha256') == text_hash(text)
+                if item.get('kind') == 'span':
+                    from .spans import span_id
+                    hashes_ok &= item.get('id') == span_id(item.get('parent_id',''),item.get('sentence_index'),text)
+                    values=tuple(item.get(k) for k in ('artifact_id','page','section','text','text_sha256','parent_id','parent_sha256','sentence_index'))
+                    row=span_rows.get(item.get('id'))
+                    database_ok &= row is not None and tuple(row)==values
+                    parent_id=item.get('parent_id')
+                    parent=parents.get(parent_id)
+                    database_ok &= parent is not None and text_hash(parent)==item.get('parent_sha256') and text in parent
+                else:
+                    hashes_ok &= item.get('id') == chunk_id(artifact_id, item.get('page'), item.get('section'), text)
+                    row=parents.get(item.get('id'))
+                    database_ok &= row is not None and row==text and text_hash(row)==item.get('text_sha256')
                 prompt_ok &= bool(text) and text in prompt
+                context_ok &= bool(text) and text in context
     except (sqlite3.Error, OSError, ValueError, TypeError):
         database_ok = False
     check('chunk_database_match', database_ok)
     check('chunk_hashes_match', hashes_ok)
     check('chunk_text_in_prompt', prompt_ok)
+    check('chunk_text_in_context', context_ok)
     return {'passed': all(item['ok'] for item in checks), 'checks': checks}
