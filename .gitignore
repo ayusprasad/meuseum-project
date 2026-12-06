@@ -24,4 +24,5 @@ vendor_web/
 vendor_stt/
 
 logs/
+backups/
 frontend/tsconfig.tsbuildinfo
