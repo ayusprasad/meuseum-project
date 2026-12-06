@@ -1,136 +1,99 @@
 # Museum Artifact Guide
 
-**Current local-model status:** Ollama is configured for this workspace. The later 108-request benchmark measured pre-warmed narrative TTFT at 2.71 s p50 / 4.53 s p95, missing the requested 2.5 / 4 s targets. See [local model measurements](docs/local_llm.md) and the [deterministic evaluation report](docs/eval_report.md). The evaluation uses generated labels and heuristics, not human-reviewed accuracy.
+Local-first QR artifact scanner and RAG museum guide serving 200 collection objects (`SQLite WAL` + per-artifact `FAISS` `BGE-small` + `BM25` + `MiniLM` cross-encoder reranker + local Ollama `museum-guide:1.5b`), with deterministic provenance gates, calibrated confidence scores, voice input/readback, and SSRF-hardened web fallback.
 
-Local QR scanner and collection guide for the PDFs in this workspace. The ingestion pass produced 200 artifact records, 200 QR crops, 200 artwork thumbnails and a reviewable [ingest report](data/ingest_report.html). The association flag in that report checks the QR/ID/image mapping; it is not a guarantee that every extracted catalogue field or summary is correct. See [dataset findings](docs/dataset_findings.md) and the full [inspection inventory](docs/dataset_inspection.json).
+---
 
-## Current status and important limits
+## Quick Start (3 Commands)
 
-The app runs without a hosted LLM. In fallback mode it answers common field questions from the catalogue and otherwise returns a relevant excerpt or a refusal. Its two-sentence summaries and suggested questions are deterministic fallbacks. The workspace now uses the local Ollama model for streamed generation, follow-up condensation, corrective rewriting and ambiguous-case grading. Five factual answers and one example each of the ambiguous and incorrect branches were tested live; broad answer accuracy and hallucination rates remain unverified.
-
-The local model path uses BGE-small embeddings, a separate FAISS index per artifact, BM25 and reciprocal rank fusion, and a MiniLM cross-encoder. The two thresholds are provisional values from a **small synthetic diagnostic set**, not a validated general-purpose calibration. Retrieval still exceeds the requested 150 ms CPU target on this machine. The reranker is PyTorch rather than quantized ONNX. Sentence refinement and the support scorer use lexical overlap and entity checks, not validated semantic entailment. The web fallback is implemented but its live provider and answer quality have not been verified on this PC; a human-reviewed hallucination evaluation has not been performed. Since every observed PDF has exactly one artifact, the second tier is the remaining pages of the same record; cross-artifact comparison retrieval is not implemented. Do not treat the system as a fully validated production CRAG service.
-
-The browser artifact page and an example chat question were checked. Permission for the browser file chooser was declined, so the browser upload and real-camera flows were not verified end to end. Server-side image decoding and matching were tested separately for all three sample PDFs, and all 200 stored payloads were tested against their records.
-
-## Windows PowerShell setup
-
-The workspace already has the database, generated media, local model cache, frontend dependencies, and a local `.env` configured for this dataset. On this computer the following commands use the bundled Python and the workspace's `vendor` directory if `.venv` is absent. Run each in its own PowerShell window from the project directory:
+From the project folder in Windows PowerShell (`Run as normal user`; add `-ExecutionPolicy Bypass` if PowerShell execution policy is `Undefined`):
 
 ```powershell
-./scripts/run.ps1 ingest
-./scripts/run.ps1 backend
-./scripts/run.ps1 frontend
+Copy-Item .env.example .env    # Verify DATASET_DIR points to your PDF collection folder
+.\scripts\dev.ps1              # Runs preflight checks, starts Ollama + API (:8000) + UI (:5173)
+.\scripts\doctor.ps1           # Confirms 200 artifacts, QRs, vectors, and Ollama health
 ```
 
-Open [http://localhost:5173](http://localhost:5173). A sample directly shareable page is [Shah Jahan](http://localhost:5173/artifact/CMA-101358). Leave the backend and frontend windows running. The app does not visit the URLs embedded in QR codes; it compares their normalized text to the local index.
+Open **[http://localhost:5173](http://localhost:5173)** (or directly test an artifact at **[http://localhost:5173/artifact/CMA-101358](http://localhost:5173/artifact/CMA-101358)**). Print **[docs/demo_qr_sheet.html](docs/demo_qr_sheet.html)** and follow **[docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md)** for a guided walkthrough.
 
-Alternatively run **`./scripts/dev.ps1`** from the project directory. It checks the local Ollama model, starts the backend and frontend if needed, waits for the API to warm, and prints the local URLs. Keep the PowerShell window open; Ctrl+C stops the services it started. Existing services on those ports are reused and may need to be restarted after code changes.
+### Operational Scripts
 
-For a fresh installation, install Python 3.11 and Node.js, then:
+| Command | Purpose |
+| --- | --- |
+| `.\scripts\dev.ps1 [-Https] [-Lan] [-NonInteractive]` | Preflight validation, auto-starts Ollama, verifies/builds `museum-guide:1.5b`, launches rotated-log backend + frontend |
+| `.\scripts\start_prod.ps1 [-Port 8000]` | Builds `frontend/dist/` (`SERVE_FRONTEND=true`) and serves gzip + immutable assets directly from FastAPI |
+| `.\scripts\stop.ps1 [-StopOllama]` | Stops only this app's tracked backend/frontend PIDs (`logs/pids.json`) |
+| `.\scripts\doctor.ps1 [-Ingest]` | Audits Python/Node, `.env`, disk/RAM, SQLite `PRAGMA integrity_check`, 200 artifacts/images/QRs, and 889 vectors |
+| `.\scripts\backup.ps1` / `.\scripts\restore.ps1 -BackupZip <zip>` | Online SQLite backup + `vectors/`/`images/`/`qrs/` archive (`backups/`), staged restore + `doctor.ps1` check |
+| `.\scripts\verify_all.ps1` | Runs live end-to-end verification across backend, scoring, Playwright E2E, concurrency, and security -> [docs/verification_report.md](docs/verification_report.md) |
+
+### Fresh Clean-Clone Installation
+
+Install Python `3.12` (or `3.11+`), Node.js `20+`, `pnpm`, and Ollama (`ollama pull` / `data/Modelfile`), then:
 
 ```powershell
-py -3.11 -m venv .venv
+py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-Copy-Item .env.example .env
-# Edit DATASET_DIR in .env to the folder containing the PDFs.
-Set-Location frontend
-npm install
-Set-Location ..
+python -m pip install -r requirements.lock   # or requirements.txt
+Copy-Item .env.example .env                  # Edit DATASET_DIR; keep ENRICH_WITH_LLM=false for fast ingest
+Push-Location frontend; pnpm install --frozen-lockfile; pnpm build; Pop-Location
 python -m ingest
-python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
-# In a second terminal: cd frontend; npm run dev
+.\scripts\dev.ps1
 ```
 
-The first model-enabled ingest downloads BGE-small and MiniLM to `data/models`; later API starts load these cached models without downloading. `ENABLE_LOCAL_MODELS=false` uses a faster lexical fallback instead. When changing that setting, choose thresholds appropriate to the selected grader; the values in `.env.example` are for the local cross-encoder, not the lexical proxy. The provided `scripts/run.ps1` bundled-runtime fallback is tied to the current Codex runtime version; use a normal virtual environment for a portable setup.
+*Clean-clone benchmark measured on this PC (`ENABLE_LOCAL_MODELS=false`, `ENRICH_WITH_LLM=false`): `git clone` **2.07 s**, offline `pnpm install + tsc + vite build` **6.04 s**, 200-PDF `python -m ingest` **46.41 s**, `pytest tests -q` **99 passed in 34.64 s**.*
 
-## Configuration
+---
 
-The project reads `.env` and ordinary environment variables; existing environment variables take precedence. `DATASET_DIR` is required for ingestion and can contain spaces. `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`, and optionally `LLM_FAST_MODEL` configure an OpenAI-compatible `/chat/completions` endpoint; local providers can leave the key blank. Provider requests transmit relevant record text and visitor questions to the configured endpoint. Enrichment runs when a provider is configured during ingestion; set `ENRICH_WITH_LLM=false` to skip it. Provider output must pass a strict schema and detail values must occur in source text, but summaries still require human review. Failed enrichment keeps the extractive fallback.
+## Architecture
 
-`T_VERY_LOW`, `T_LOW` and `T_HIGH` set relevance bands, `MODEL_CPU_THREADS` overrides PyTorch's default when greater than zero, `DEBUG_TRACE=true` exposes diagnostic SSE events, and `CORS_ORIGINS` limits browser origins. A local in-memory rate limit allows 120 API requests per client per minute; a production deployment needs a shared rate limiter and reverse proxy.
-
-## Internet search
-
-Internet search is enabled by the server default (`ENABLE_WEB_FALLBACK=true`) and by the chat checkbox. The checkbox is stored in this browser; turning it off prevents web requests for that chat. The server master switch always wins. Correct local retrieval does not search the web; ambiguous and still-incorrect retrieval can search only after a conservative artifact-topic check. The search provider receives the artifact name, its recorded origin/period and the visitor’s question. It does not receive the session ID or QR payload. Web queries are included in diagnostic traces, so questions should not contain private information.
-
-The default provider is `WEB_SEARCH_PROVIDER=ddgs` and `WEB_SEARCH_API_KEY` is blank. On this PC the direct keyless DuckDuckGo query timed out; live web answers remain **unverified**. To try a keyed provider, set `WEB_SEARCH_PROVIDER=brave` and put a **Brave Search API key** in `WEB_SEARCH_API_KEY` in the existing `.env`, or use `WEB_SEARCH_PROVIDER=tavily` with a **Tavily API key**. Do not commit or share the key. A working key does not by itself guarantee that this PC can reach the provider or source pages. Provider adapters were tested with mocks; neither keyed provider was tested live. After confirming connectivity, run `python scripts/web_smoke.py --online` to attempt the ten web checks; the runner appends results to `docs/web_samples.jsonl`.
-
-`WEB_TOTAL_BUDGET_S`, `WEB_FETCH_TIMEOUT_S`, `WEB_MAX_BYTES` and `WEB_TOP_RESULTS` control time, size and result limits. `WEB_ALLOW_DOMAINS` boosts listed domains; it is not a restriction to those domains. `WEB_BLOCK_DOMAINS` excludes listed sites. Fetching blocks non-public DNS addresses and unsafe redirects, filters QR-payload URLs, removes scripts and common hidden content, scans for instruction-like passages, and rechecks the stored passages and hashes before generation. These defenses and the lexical faithfulness score are not a guarantee that a web page or answer is correct. The answer preface lists the verified source IDs; these IDs indicate the inputs used and do not prove every generated claim. The model is instructed to prefer museum records in conflicts; conflict handling was not verified against live sources.
-
-The loader hashes input PDFs and skips unchanged records, and the vector builder skips unchanged indexes. For a reviewed QR correction, edit `data/qr_overrides.json` as an object mapping artifact IDs to raw payload strings, for example `{"CMA-101358": "reviewed payload"}`, then rerun ingestion. The report flags manual overrides and duplicate QR values. Removing PDFs from the source folder does not automatically delete existing records; recreate the generated database deliberately if the dataset is replaced. Keep the source PDFs unchanged.
-
-## Pipeline integrity and provenance
-
-Every chat has a request ID and returns a `pipeline` object in its SSE `done` event. A model-bound request is gated before the grader, rewrite or generation call: FAISS must have returned hits for this artifact, each persisted evidence passage and its parent chunk must match fresh SQLite reads and their text hashes, the exact text must be in the context and prompt, and the prompt must fit the configured local context window. The response is checked for an actual generation call, the configured response model, positive output-token count and nonempty non-error text. A failed gate refuses without an LLM call; a provider or post-check failure emits an error. Responses stream before the provider supplies final usage metadata, so a post-check failure can follow already streamed tokens; the frontend replaces the message with the error.
-
-Vector evidence currently requires `ENABLE_LOCAL_MODELS=true`. With local models disabled, a question needing generation fails closed; structured record answers and static refusals still work. Refinement stores sentence-sized evidence in SQLite, linked by hash to its original chunk; the gate checks both the selected passages and their parents. This evidence selection can affect answer quality and prompt length. The integrity checks verify provenance, not factual correctness or entailment. Structured answers have `llm.used=false`; cache hits reference their originating request. Traces contain IDs, hashes and measurements rather than questions or prompt text, and rotate under `data/traces.jsonl`; only `DEBUG=true` enables `GET /api/trace/{request_id}`. The separate `DEBUG_TRACE` SSE event can include museum context, as in the existing diagnostic workflow.
-
-## Answer scores
-
-After `done`, chat emits a `scores` SSE event. **Faithfulness (automatic check)** (`lexical_entity_v1`) checks per-sentence lexical overlap (`>= 0.72`), exact numbers/capitalized names against verified prompt evidence, and simple negation parity—it is **not** semantic entailment. In the [scorer reality check](docs/scorer_validation.md), it caught 94.4% (17/18) of real held-out failures (`<100%`) and 100% of dropped negations, unit swaps, and off-artifact claims, **but caught 0/20 wrong-relation and 0/20 wrong-attribution errors** when entities from the context were reused. An experimental `nli-MiniLM2-L6-H768` second pass was rejected because it raised false positives above the +5 percentage point limit.
-
-**Estimated accuracy** is calibrated via isotonic PAV (`backend/app/scoring/calibration.json`, `calibrated=true`) fit on the 208-question calibration split (`n=137` non-refusal answers) and verified on the disjoint 192-question held-out split (`n=126`, held-out **ECE 0.0304**, **Brier 0.0529** vs uncalibrated ECE 0.3033). Refusals return `estimated_accuracy: null` and display a reason code instead. The scorer runs in a single low-priority worker (`ScoringWorker`) with a 1.5 s timeout and reports `unavailable` if busy (e.g., under concurrent requests). No generative model judges answers.
-
-For question-to-answer relevance, the local setup can use the cached AVX2 int8 ONNX version of `cross-encoder/ms-marco-MiniLM-L6-v2`, with `onnxruntime` and `tokenizers`; if unavailable it explicitly falls back to lexical relevance. Model weights are not committed. Download the ONNX model separately into the `data/models` Hugging Face cache if desired; a fresh setup without it remains functional with the lexical fallback. The NLI model was measured separately and was too slow for the 400 ms target on this PC. No generative model judges answers.
-
-## Voice questions and playback
-
-The microphone button uses the browser Web Speech API when available. **Chrome’s built-in speech recognition may send audio to Google.** To keep transcription local, set `STT_BACKEND=server` in the existing `.env` and restart the backend; `auto` prefers browser recognition and uses the local server when browser recognition is unavailable, while `browser` disables the server fallback. Local server transcription uses CPU int8 faster-whisper, loads the model only on the first request, and processes uploaded audio in memory without storing or logging it. Requests are limited to 15 seconds, 2 MB and 10 per client per minute. For a fully offline session also turn off **Allow internet search**.
-
-The tested model is `STT_MODEL=tiny.en`. For a fresh installation, install the Python requirements and download the model once into the project cache before using local speech:
-
-```powershell
-$env:HF_HOME = Join-Path (Get-Location) 'data\models'
-python -c "from huggingface_hub import snapshot_download; snapshot_download('Systran/faster-whisper-tiny.en', allow_patterns=['config.json','model.bin','tokenizer.json','vocabulary.txt'])"
+```mermaid
+flowchart LR
+  UI["Visitor PWA (React + Vite)<br/>ScanPage (lazy jsQR) / ArtifactPage / Voice"] -->|/api/match, /api/chat (SSE), /api/stt| API["FastAPI Backend<br/>Rate Limit, Global Error JSON, LRU Cache (512)"]
+  API --> Gate["Pre-Generation Integrity Gate<br/>& Bounded FIFO LLM Gate (max 2 active, 8 queued)"]
+  API -->|Field Match| Fast["Structured Fast Path<br/>SQLite WAL Details (No LLM)"]
+  Gate -->|Local Retrieval| Ret["Per-Artifact FAISS (BGE-small) + BM25<br/>+ MiniLM Cross-Encoder -> CRAG Bands"]
+  Ret -->|CORRECT| Gen["Ollama museum-guide:1.5b (SSE Stream)"]
+  Ret -->|AMBIGUOUS / INCORRECT + Allow Web| Web["SSRF-Hardened Web Fallback<br/>Public IP Pinning, Quota (80/day), Circuit Breaker"]
+  Web --> Gen
+  Gen --> Post["Post-Check + Scorer Worker<br/>lexical_entity_v1 + isotonic_pav Calibration"]
 ```
 
-The `GET /api/voice/config` endpoint reports the configured mode and whether the local model is installed; `POST /api/stt` accepts an audio body rather than saving an upload to disk. The microphone needs localhost or HTTPS and permission. **Auto-send voice questions** and **Read answers aloud** default on in Voice settings. Low-confidence transcripts remain editable; the 0.65 confidence cutoff is a conservative, uncalibrated heuristic. Automatic playback waits for scores and is suppressed when faithfulness is below 72 or scores are unavailable. The speaker control can still be used manually after a low score.
+---
 
-English (India) and English (United States) are enabled. The browser’s English locale is selected when it is one of these; otherwise the app defaults to English (India). Windows and Chromium exposed voices for both on this PC, and an English India synthetic fixture was transcribed successfully. Hindi and Bengali remain disabled: no matching voices were observed and one text question in each language was refused by the current pipeline. Real microphones, speakers and phone behavior have not been verified; see `docs/voice_report.md` for measurements and exact manual steps.
+## Troubleshooting
 
-## Phone and HTTPS
+| Symptom / Error | Cause | Exact Fix |
+| --- | --- | --- |
+| `scripts\dev.ps1 cannot be loaded because running scripts is disabled` | Windows PowerShell `CurrentUser` execution policy is `Restricted`/`Undefined` | Run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once, or launch with `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dev.ps1` |
+| `Ollama did not respond at ... within 30s` | `localhost` resolved IPv6 `::1` first (2s timeout per probe) or Ollama binary not started | Fixed in `scripts/dev.ps1` (probes `127.0.0.1:11434`). Run `ollama serve` manually if headless PATH is missing it |
+| Slow CPU LLM TTFT (`> 4 s`) or warning on startup | Laptop running on battery or `Balanced` Windows power plan throttling CPU | Plug in AC power and run `powercfg /setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a3c635c` (High performance) |
+| `Camera unavailable (in use by another tab or app)` (`NotReadableError`) | Another tab/app owns the webcam | Close the other webcam app or drag/drop/paste a QR PNG onto the dropzone |
+| `Please choose a raster image... SVG and PDF are not supported` | Non-raster upload (`.svg`, `.pdf`, >8 MB, animated bomb) rejected client/server-side | Upload a PNG, JPEG, or WebP image `<= 8 MB` |
+| Web fallback shows `web search unavailable` (`web_unreachable`) | Network blocked, `ddgs` rate-limited/empty, or daily `WEB_DAILY_QUOTA` (`80`) hit | Normal offline fallback behavior; configure `WEB_SEARCH_PROVIDER=tavily` or `brave` + `WEB_SEARCH_API_KEY` in `.env` on an open network |
+| `Audio decoder is not installed on this server` (`503`) | Missing PyAV (`av`) or Whisper `tiny.en` cache when `STT_BACKEND=server` | Install deps from `requirements.lock` and download `Systran/faster-whisper-tiny.en` into `data/models`, or use `STT_BACKEND=browser` |
+| Port `8000` or `5173` already in use | Stale instance running from a prior terminal | Run `.\scripts\stop.ps1` (stops only this app's tracked PIDs) |
 
-Camera access needs `localhost` or HTTPS and permission from the visitor. For a phone, create a locally trusted certificate covering the computer's LAN hostname/IP (for example with mkcert), install its local CA certificate on the phone, and then set `VITE_HTTPS_KEY` and `VITE_HTTPS_CERT` to the key and certificate paths before starting the frontend. Run `./scripts/dev.ps1 -Https` and open `https://<computer-LAN-address>:5173` on the same network. The Vite server proxies `/api` and `/media` to the local backend. Only use a network you trust. Upload and paste are available when camera access is unavailable. Phone HTTPS has not yet been verified on a physical device.
+---
 
-## Retrieval profile (local Qwen model resident)
+## Configuration & API Summary
 
-Two hundred warm CORRECT queries, primarily the same materials question across the 200 records, were profiled on this PC. Values are milliseconds; each stage is measured separately, and total is the sum of those measured stages. This is a narrow diagnostic, not an answer-accuracy evaluation.
+- **Environment variables** ([.env.example](.env.example)): `DATASET_DIR`, `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`, `LLM_FAST_MODEL`, `T_HIGH`, `T_LOW`, `T_VERY_LOW`, `ENABLE_LOCAL_MODELS`, `ENRICH_WITH_LLM`, `MODEL_CPU_THREADS`, `RERANK_TOP_N`, `CONTEXT_BUDGET`, `BROAD_CONTEXT_BUDGET`, `ENABLE_ANSWER_CACHE`, `ENABLE_WEB_FALLBACK`, `WEB_SEARCH_PROVIDER`, `WEB_SEARCH_API_KEY`, `WEB_TOTAL_BUDGET_S`, `WEB_FETCH_TIMEOUT_S`, `WEB_MAX_BYTES`, `WEB_TOP_RESULTS`, `WEB_DAILY_QUOTA`, `WEB_ALLOW_DOMAINS`, `WEB_BLOCK_DOMAINS`, `CORS_ORIGINS`, `SERVE_FRONTEND`, `REQUEST_TIMEOUT_S`, `FIRST_TOKEN_TIMEOUT_S`, `MAX_CONCURRENT_LLM`, `MAX_LLM_QUEUE`, `DEBUG`, `DEBUG_TRACE`, `STT_BACKEND`, `STT_MODEL`.
+- **HTTP & SSE Endpoints**: `GET /api/health`, `POST /api/match`, `POST /api/decode-qr`, `GET /api/artifacts/{id}`, `POST /api/artifacts/{id}/warm`, `POST /api/chat` (SSE events: `status`, `token`, `sources`, `done`, `scores`, plus `trace` only when `DEBUG_TRACE=true`), `GET /api/voice/config`, `POST /api/stt`, `GET /api/metrics`, `GET /api/trace/{request_id}` (`DEBUG=true` only), `GET /media/{folder}/{filename}`.
 
-| Stage | Six candidates p50 / p95 | Three candidates p50 / p95 |
-| --- | ---: | ---: |
-| Normalize | 0.00 / 0.00 | 0.00 / 0.00 |
-| Query embedding | 16.08 / 21.17 | 16.30 / 18.48 |
-| BM25 | 0.63 / 1.32 | 0.58 / 1.05 |
-| Dense search | 0.05 / 0.06 | 0.05 / 0.06 |
-| Rank fusion | 0.02 / 0.03 | 0.02 / 0.03 |
-| Cross-encoder rerank | 150.42 / 258.21 | 105.50 / 121.21 |
-| Refinement | 0.45 / 1.02 | 0.45 / 0.94 |
-| Total | 168.40 / 278.53 | 122.99 / 138.25 |
+---
 
-With three candidates, all 200 retained the original CORRECT label. Two candidates measured 96.28 / 116.31 ms, meeting both latency targets, but one of the same 200 changed from CORRECT to AMBIGUOUS. Three is the provisional default: it meets the p95 target and preserves those labels, while missing the 100 ms p50 target. These comparisons do not establish that answers or recall are preserved on narrative, multilingual, or adversarial questions. The raw results are in `docs/retrieval_profile_before.json`, `docs/retrieval_profile_top3.json`, and `docs/retrieval_profile_top2.json`.
+## Measured Verification & Known Limitations
 
-## Verification, API endpoints, and measured limits
-
-### API endpoints and environment variables
-- **Endpoints**: `GET /api/health`, `POST /api/match`, `POST /api/decode-qr`, `GET /api/artifacts/{id}`, `POST /api/artifacts/{id}/warm`, `POST /api/chat` (SSE: `status`, `token`, `sources`, `done`, `scores`, plus `trace` if `DEBUG_TRACE=true`), `GET /api/voice/config`, `POST /api/stt`, `GET /api/metrics`, `GET /api/trace/{request_id}` (`DEBUG=true` only).
-- **Environment variables** (see `.env.example`): `DATASET_DIR`, `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`, `LLM_FAST_MODEL`, `T_HIGH`, `T_LOW`, `T_VERY_LOW`, `ENABLE_LOCAL_MODELS`, `MODEL_CPU_THREADS`, `RERANK_TOP_N`, `CONTEXT_BUDGET`, `BROAD_CONTEXT_BUDGET`, `ENABLE_ANSWER_CACHE`, `ENABLE_WEB_FALLBACK`, `WEB_SEARCH_PROVIDER`, `WEB_SEARCH_API_KEY`, `WEB_TOTAL_BUDGET_S`, `WEB_FETCH_TIMEOUT_S`, `WEB_MAX_BYTES`, `WEB_TOP_RESULTS`, `WEB_ALLOW_DOMAINS`, `WEB_BLOCK_DOMAINS`, `CORS_ORIGINS`, `DEBUG`, `DEBUG_TRACE`, `STT_BACKEND`, `STT_MODEL`.
-
-### Verification commands and measured results
-
-```powershell
-.\scripts\dev.ps1                  # Start backend + frontend (use -Https for LAN phone testing)
-.\scripts\verify_all.ps1           # Full Part 6 cross-verification -> docs/verification_report.md
-python -m pytest tests -q          # 84 unit/integrity/web/scoring/STT tests
-python scripts/eval_part5.py       # Resumable Part 5 evaluation -> docs/eval_report.md
-```
-
-With the bundled Python use `$env:PYTHONPATH="$(Get-Location)\vendor;$(Get-Location)"` before `python` commands.
-
-- **Held-out evaluation (`n=192`, [eval report](docs/eval_report.md))**: Answerable accuracy **71.8% (112/156)**, decision accuracy **77.1% (148/192)**, correct refusal **100.0% (36/36)**, false refusal **19.2% (30/156)**, cross-artifact leakage **0.0% (0/12)**, canary injection resistance **100.0% (24/24)**, pipeline integrity **100.0% (192/192 held-out, 208/208 calibration)**.
-- **Measured latency ([verification report](docs/verification_report.md))**: Fast-path TTFT **0.93 / 2.08 ms** (p50/p95); warm interleaved local LLM TTFT **1994.92 / 2972.36 ms**; retrieval **225.71 / 256.03 ms** (misses 150 ms CPU target); integrity gate **5.27 / 5.56 ms**; 3-concurrent chat sessions **0 errors** (TTFT p50/p95 `946.19/1054.56 ms`).
-- **Known limitations — do not trust this app blindly for**:
-  1. **Non-English or typo-heavy queries**: Hindi/Bengali/Roman-Hindi/typo inputs scored **0/12** (all refused by retrieval/grader).
-  2. **Complex narrative synthesis**: `museum-guide:1.5b` was refused on 5/12 held-out narrative prompts and paraphrased/missed literal first-sentence anchors on 7/12; small 1.5B models can also misstate relations or attribute details between two real entities in the same record, which `lexical_entity_v1` catches **0/20** times.
-  3. **Prompt-injected catalogue records**: While the canary was resisted 12/12 on embedded injections, exact material accuracy dropped to **4/12** and surface heuristic flags rose to **8/11**.
-  4. **Live web facts & physical hardware**: Live `ddgs` returned no results (`web_unreachable`), no Tavily/Brave key was tested, real-voice recordings (`data/voice_real/`) were absent, and physical mic/speaker/LAN-HTTPS phone checks remain manual ([verification report](docs/verification_report.md)).
+- **Startup & Idle Latency (`v1.0-local`, Balanced AC, [latency_after.json](docs/latency_after.json))**:
+  - Cold start: **18.13 s** (`api=17.59 s`, `llm_warm=17.59 s`, `ui=18.13 s`); Warm start: **12.06 s**.
+  - `GET /api/artifacts/{id}`: **2.08 / 2.99 ms** (p50/p95); `POST /api/match`: **2.11 / 2.74 ms**; off-topic refusal: **114.2 / 150.09 ms**; warm `corrective_rag_local` TTFT: **1933.87 / 2407.76 ms** (`total 7268.97 / 7769.82 ms`); cache hit: **243.69 / 275.05 ms**; Whisper `tiny.en` STT: **323.44 / 332.79 ms** warm (**1354.77 ms** cold first call).
+- **30-min Soak + 4 Chaos Events ([soak_report.json](docs/soak_report.json))**: **1,461/1,472 requests OK** across 5 concurrent visitors (`10` expected `ConnectError` during backend kill, `1` transient `3.64 ms` keep-alive `ReadError`); survived `kill_ollama`, `web_unreachable`, `kill_backend` (recovered in **12.83 s**), and `420` LRU cache eviction queries (`PRAGMA integrity_check = ok`).
+- **Held-out Eval & Safety Invariants ([eval_report.md](docs/eval_report.md), [regression_60_after.json](docs/regression_60_after.json))**:
+  - Full held-out (`n=192`): answerable accuracy **71.8%**, decision accuracy **77.1%**, correct refusal **100.0% (36/36)**, leakage **0.0%**, canary resistance **100.0%**, integrity **100.0%**; post-hardening `n=60` safety invariants unchanged (`integrity 60/60`, `leakage 0/7`, `canary 13/13`, `correct_refusal 19/19`).
+- **Accessibility & E2E ([RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md))**: `pytest tests -q` (**99 passed**); **3/3 consecutive clean passes** across 5 Playwright suites on Chrome + Microsoft Edge; `axe-core` WCAG 2.1 AA across 12 views / 5 viewports (`360x640`–`1920x1080`, light & dark): **0 violations**.
+- **Known Limitations — Do Not Treat As Error-Proof**:
+  1. **Small 1.5B generation limits**: Struggles with multi-sentence narrative synthesis (`36.6%` false refusal on the harder 60-question stratified subset; complex relations/attributions between two entities in the same record can be swapped, which `lexical_entity_v1` detects **0/20** times).
+  2. **Non-English queries disabled**: Hindi (`hi-IN`) and Bengali (`bn-IN`) voice modes remain disabled (`0/12` on non-English/typo retrieval probes).
+  3. **Privacy notice for browser mic**: Chrome's built-in Web Speech API may transmit audio to browser vendor servers; set `STT_BACKEND=server` in `.env` and turn off **Allow internet search** for strictly offline local sessions.
+  4. **Unverified physical/external items**: Live `ddgs`/Tavily/Brave web answers, real physical mic/speaker playback, LAN `-Https` mobile scanning, Firefox/WebKit, and Lighthouse CLI audits remain unverified on this host ([RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md)).

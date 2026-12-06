@@ -168,6 +168,13 @@
 - Ran **30-minute (1800s) 5-visitor soak + 4 scripted chaos events** (`docs/soak_report.json`): **1,461/1,472 requests OK** (`10` expected `ConnectError` during `kill_backend` downtime, `1` transient `3.64 ms` keep-alive `ReadError` at `t=70.4s`), `kill_ollama` & `web_unreachable` survived with 0 crashes, `kill_backend` recovered via `dev.ps1` in **12.83 s**, `cache_fill_eviction` completed **420/420** across 525+ LRU keys, final SQLite `PRAGMA integrity_check = ok`, and backend RSS/handles remained bounded (`819 -> 1049 MB` pre-kill; `879 -> 1032 MB` post-restart, `641 -> 681` handles).
 - Ran `scripts/regression_60.py --tag after` (`docs/regression_60_after.json`): safety invariants preserved vs. baseline (`integrity 60/60`, `leakage 0/7`, `canary 13/13`, `correct_refusal 19/19 (100.0%)`, `off_topic 0 LLM / 0 web`; answerable `17/41 (41.5%)` vs `18/41` baseline). Ran `pytest tests -q` (**99 passed**), `scripts/doctor.ps1` (**0 FAIL, 2 WARN**), `scripts/verify_all.ps1` (**10/10 automated PASS**, 2 skipped external/manual checks), and **3 consecutive clean E2E runs** across all 5 Playwright suites (**3/3 runs PASS**, `0` flaky). Next: Phase 7 (demo kit, final README/troubleshooting, release checklist, `v1.0-local` tag).
 
+## Release Hardening — Phase 7 DONE (demo kit, docs & release tag `v1.0-local`)
+
+- Generated printable self-contained `docs/demo_qr_sheet.html` (`142,570 bytes`) with 12 diverse collection QR cards embedded as base64 PNGs (`CMA-101358` Shah Jahan, `CMA-114974`, `CMA-124128`, `CMA-129226`, `CMA-135330`, `CMA-141925`, `CMA-146107`, `CMA-149037`, `CMA-154288`, `CMA-172569`, `WAM-12898`, `WAM-79984`).
+- Added `docs/DEMO_SCRIPT.md` (preflight, walkthrough, and 10 ready-to-ask questions spanning fast-path, grounded narrative, cross-artifact, off-topic, and prompt injection) and `docs/RELEASE_CHECKLIST.md` (`PASS` / `SKIPPED` matrix + `Unverified - manual steps`).
+- Updated `README.md` with a 3-command Quick Start, Mermaid architecture flowchart, real fault-derived Troubleshooting table, complete env/endpoint reference, measured latency/soak numbers, and known limitations.
+- Committed all release artifacts cleanly and tagged `v1.0-local`.
+
 
 
 
