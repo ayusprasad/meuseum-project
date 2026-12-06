@@ -51,3 +51,32 @@
 - Implement an after-`done` SSE `scores` event with a bounded response time and an unavailable state. Select and validate a local entailment model, or explicitly identify the lexical/entity fallback; build at least 150 labelled support/unsupported pairs and report precision, recall and accuracy.
 - Add faithfulness, unsupported-claim and per-sentence support data, provisional uncalibrated estimated accuracy, refusal reason codes and source metadata. Keep scoring off the streaming critical path and do not use the generation model as judge.
 - Add the requested score row, source badges, checking state and expandable evidence/integrity panel in the chat. Calibrate only after the later offline evaluation supplies the separate calibration split; do not claim the estimate is validated before then.
+
+## Part 2 DONE (verified, with explicit limits)
+
+- Post-`done` scores and UI are implemented. They use a lexical/entity/negation support proxy, not entailment, and estimated accuracy is uncalibrated. The local NLI candidate was too slow in a short CPU test; the question-answer relevance feature uses a one-thread int8 ONNX version of the existing retrieval cross-encoder when available, with lexical fallback. See `docs/scorer_validation.md`.
+- Synthetic artifact-disjoint validation: 345 pairs total, 172 held out; unsupported detector accuracy/precision/recall 100%/100%/100% on this narrow generated set. These numbers do not establish general accuracy. Full suite: 63 passed with local models disabled; frontend production build passed. Mocked desktop/mobile browser checks and real browser checks for structured, generated and refusal paths passed.
+- The scores below came from real SSE requests through the running Vite proxy and Ollama. Score delivery after the last token was 4.48–330.64 ms in these 12 requests. Refusal faithfulness is a 100% no-claims convention, not a measured factuality score, and the UI hides it. Low narrative scores warrant review and may include heuristic false positives.
+
+| Artifact | Case / path | Faithfulness | Estimated accuracy | Refusal reason |
+| --- | --- | ---: | ---: | --- |
+| CMA-159840 | fast / structured_fast_path | 100% | 65% | — |
+| CMA-159840 | CORRECT / corrective_rag_local | 29% | 38% | — |
+| CMA-159840 | INCORRECT / refusal_no_llm | 100% | — | low_confidence |
+| CMA-159840 | off_topic / refusal_no_llm | 100% | — | off_topic |
+| CMA-128067 | fast / structured_fast_path | 100% | 66% | — |
+| CMA-128067 | CORRECT / corrective_rag_local | 33% | 39% | — |
+| CMA-128067 | INCORRECT / refusal_no_llm | 100% | — | low_confidence |
+| CMA-128067 | off_topic / refusal_no_llm | 100% | — | off_topic |
+| CMA-128073 | fast / structured_fast_path | 100% | 66% | — |
+| CMA-128073 | CORRECT / corrective_rag_local | 20% | 34% | — |
+| CMA-128073 | INCORRECT / refusal_no_llm | 100% | — | low_confidence |
+| CMA-128073 | off_topic / refusal_no_llm | 100% | — | off_topic |
+
+- 30 interleaved matched generated-answer pairs versus exact pre-Part-1 commit `67b3ab8`: TTFT p50/p95 1977.99/3097.80 ms baseline and 1994.92/2972.36 ms current; gate p50/p95 5.27/5.56 ms. Method and per-stage timings are in `docs/local_llm.md` and `docs/part2_interleaved.jsonl`.
+- Next-question overlap check, four matched artifacts: immediate p50/p95 2367.03/3199.91 ms; after two seconds idle 2306.64/2863.53 ms. Scoring was active when each immediate request started; the sample is too small and cache/prefill variation too large to prove no interference. Details: `docs/part2_score_impact.jsonl`.
+
+## Next — Part 3
+
+- Implement CRAG-controlled internet retrieval with the configured master switch, per-visitor consent, off-topic gate, bounded concurrent provider and safe page fetches, private-address/redirect blocking, injection handling, source registration and citation provenance.
+- Preserve Part 1 integrity and Part 2 scoring by registering immutable web passages and scoring against the exact passages placed in the prompt. Add mocked safety tests and the requested live smoke or report it as skipped if offline.

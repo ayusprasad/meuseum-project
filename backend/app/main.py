@@ -17,6 +17,8 @@ from .rag.context import artifact_prefix,select_verified_context,is_broad,token_
 from .rag.integrity import pre_generation_gate
 from .rag.spans import materialize_spans
 from .rag.trace import PipelineTrace, append_trace, find_trace
+from .scoring.scorer import score_answer, METHOD as SCORING_METHOD
+from .scoring.worker import ScoringWorker
 from .rag.structured import structured_answer
 from .rag.web_fallback import search as search_web
 
@@ -44,9 +46,16 @@ async def lifespan(app):
         models=LocalModels(config.DATA)
         if any(ident not in models.manifest or models.manifest[ident]['hash']!=r['hash'] or models.manifest[ident].get('details_hash')!=hashlib.sha256(r['details'].encode()).hexdigest() for ident,r in records.items()):
             raise RuntimeError('Vector indexes are stale. Run ingestion with ENABLE_LOCAL_MODELS=true.')
+    scoring_relevance=None
+    if config.ENABLE_LOCAL_MODELS:
+        try:
+            from .scoring.relevance import OnnxRelevance
+            scoring_relevance=OnnxRelevance(config.DATA)
+        except Exception:
+            log.info('Int8 scoring relevance model unavailable; lexical relevance will be used')
     from urllib.parse import urlsplit
     local_provider=urlsplit(config.LLM_BASE_URL).hostname in {'localhost','127.0.0.1','::1'}
-    state.update(records=records,chunks=chunks,spans=spans,index=index,models=models,client=httpx.AsyncClient(limits=httpx.Limits(max_keepalive_connections=20),trust_env=not local_provider),cache={},metrics={'chat_requests':0,'cache_eligible':0,'cache_hits':0},llm_state='not configured',chat_active=0,warm_task=None,last_warmed=None)
+    state.update(records=records,chunks=chunks,spans=spans,index=index,models=models,scoring=ScoringWorker(),scoring_relevance=scoring_relevance,client=httpx.AsyncClient(limits=httpx.Limits(max_keepalive_connections=20),trust_env=not local_provider),cache={},metrics={'chat_requests':0,'cache_eligible':0,'cache_hits':0},llm_state='not configured',chat_active=0,warm_task=None,last_warmed=None)
     if config.LLM_BASE_URL and config.LLM_MODEL:
         state['llm_state']='warming'
         try:
@@ -57,6 +66,7 @@ async def lifespan(app):
             state['llm_state']='unavailable'
     yield
     if state.get('warm_task') and not state['warm_task'].done():state['warm_task'].cancel()
+    state['scoring'].close()
     await state['client'].aclose()
 
 app=FastAPI(title='Museum Artifact Guide',lifespan=lifespan)
@@ -174,7 +184,7 @@ async def chat(body:Chat):
         t=trace.data
         answer=''; stats={'llm_calls':0}; context_token=request_stats.set(stats); started=time.perf_counter()
         state['metrics']['chat_requests']+=1
-        error=False; result=None; original_branch=None; corrective='none'; retrieval_ms=0; context=''; pages=[]; cache_key=None
+        error=False; result=None; original_branch=None; corrective='none'; retrieval_ms=0; context=''; pages=[]; cache_key=None; off_topic=False
         def mark_first():
             if 'ttft_ms' not in stats: stats['ttft_ms']=round((time.perf_counter()-started)*1000,2)
         def status(branch,source_pages,**extra):
@@ -305,15 +315,30 @@ async def chat(body:Chat):
                 t['generation']['eval_count']=stats['native_timing'].get('eval_count')
             t['llm_calls']=stats['llm_calls'];t['ttft_ms']=stats.get('ttft_ms');t['status_ms']=stats.get('status_ms');t['retrieval_ms']=round(retrieval_ms,2)
             if t['path'] is None:t['path']='refusal_with_llm' if stats['llm_calls'] else 'refusal_no_llm'
+            if t['path'] in ('refusal_no_llm','refusal_with_llm'):
+                t['refusal_reason']='off_topic' if off_topic else ('low_confidence' if corrective in ('integrity gate refused','off-topic or very low confidence') else 'not_in_records')
+            t['scoring']={'method':SCORING_METHOD,'calibrated':False}
             if not error and cache_key is not None:
                 entry=state['cache'].get(cache_key)
                 if entry and entry['request_id']==t['request_id']:entry['provenance']=copy.deepcopy(t)
             try: append_trace(config.DATA,trace)
             except OSError: log.error('Could not persist pipeline trace')
             request_stats.reset(context_token);state['chat_active']-=1
+        job=None
+        if not error:
+            snapshot=copy.deepcopy(t); prefix=artifact_prefix(r); fields=chunks_context(details)
+            reranker=state.get('scoring_relevance')
+            job=state['scoring'].submit(body.session_id or t['request_id'],lambda:score_answer(config.DATA/'museum.db',body.artifact_id,visitor_question,answer,snapshot,prefix,fields,snapshot.get('refusal_reason'),reranker))
         if config.DEBUG_TRACE:
             yield event('trace',{'request_id':t['request_id'],'branch':original_branch,'initial_branch':original_branch,'corrective':corrective,'llm_calls':stats['llm_calls'],'usage':stats.get('usage'),'ollama_timing':stats.get('native_timing'),'fast_timings':stats.get('fast_timings',[]),'finish_reason':stats.get('finish_reason'),'retrieval_ms':round(retrieval_ms,2),'gate_ms':t.get('gate_ms'),'status_ms':stats.get('status_ms'),'ttft_ms':stats.get('ttft_ms'),'total_ms':round((time.perf_counter()-started)*1000,2),'context_tokens':token_count(context),'context':context,'chunks':[{'page':chunk['page'],'section':chunk.get('section','')} for _,chunk in (result['ranked'] if result else [])], 'pipeline':trace.pipeline()})
         yield event('done',{'request_id':t['request_id'],'groundedness':check,'pipeline':trace.pipeline(),**({'error':True} if error else {})})
+        if error: scores={'status':'unavailable','reason':'Answer unavailable'}
+        elif job is None:scores={'status':'unavailable','reason':'Scorer busy'}
+        else:
+            try:scores=await asyncio.wait_for(asyncio.shield(asyncio.wrap_future(job)),timeout=1.5)
+            except asyncio.TimeoutError:scores={'status':'unavailable','reason':'Scoring timed out'}
+            except Exception:scores={'status':'unavailable','reason':'Scoring failed'}
+        yield event('scores',scores)
     return StreamingResponse(generate(),media_type='text/event-stream',headers={'Cache-Control':'no-cache','X-Accel-Buffering':'no','X-Request-ID':trace.data['request_id']})
 
 def chunks_context(details):return '[page 1] '+' '.join(f'{k}: {v}.' for k,v in details.items())

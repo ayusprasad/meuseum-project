@@ -51,3 +51,21 @@ The local judge marked a plainly supported answer about schist as unsupported an
 The final `scripts/bench_latency.py --limit 36` run used the same first 12 held-out artifacts, warm/cold scheduling, question types and reranker settings as a new 36-request run of pre-change commit `9eafb90`. Runs were sequential, not randomized or concurrent; the machine and Ollama cache can change between them. Raw samples are `part1_latency_results.jsonl` and `part1_baseline_matched.jsonl`. Seven narrative requests took the generated CORRECT path in both runs: TTFT p50/p95 were **2529.58 / 2858.89 ms before** and **2710.54 / 2962.16 ms after**. The matched p50 rose 180.96 ms and p95 rose 103.27 ms. Seven pairs are too few, and cache and machine load too variable, to establish whether the observed difference is a durable regression. The current values are also below the earlier 108-request CORRECT p50/p95 of 2753 / 4312 ms, but those samples are not identical. Do not claim a statistically demonstrated absence of regression.
 
 The gate itself, including fresh SQLite evidence/parent reads and prompt-window token counting, measured **3.584 ms p50 / 5.180 ms p95** over 300 in-process checks on the three actual smoke-test prompts; max 18.341 ms (`part1_gate_measurement.json`). In the 36-request benchmark, 12 gated requests measured **7.643 ms p50 / 8.491 ms p95**; this is a very small operational sample. Sentence-sized passages are persisted with their source-chunk hashes to preserve verbatim checking without the larger full-chunk prompts observed in the initial implementation. This is a provenance and latency check, not an answer-quality evaluation.
+
+## Interleaved Part 1 latency re-measurement
+
+`scripts/bench_interleaved.py --pairs 30` compared the exact pre-Part-1 commit `67b3ab8` (the requested `wip: latency changes` commit) in a separate worktree with the current gated pipeline. Thirty pairs used the same narrative question, the same seven artifacts, disabled answer caches and an artifact-prefix warm-up before each request. Order was balanced: 15 baseline-first and 15 current-first. All 30 pairs generated on both paths. Servers shared the same Ollama service and machine; this is a short local test, not a production load test. The current process included the Part 2 scorer. Raw timing-only records are in `part2_interleaved.jsonl`.
+
+| Measurement | Baseline p50 / p95 | Current p50 / p95 |
+| --- | ---: | ---: |
+| HTTP request to first SSE token | 1977.99 / 3097.80 ms | 1994.92 / 2972.36 ms |
+| Retrieval | 231.28 / 260.86 ms | 225.71 / 256.03 ms |
+| Integrity gate | not present | 5.27 / 5.56 ms |
+| Ollama prompt evaluation | 1728.73 / 2818.04 ms | 1724.52 / 2694.89 ms |
+| Ollama output generation | 4978.93 / 5776.91 ms | 4940.46 / 6001.15 ms |
+
+The observed TTFT median increased **16.93 ms** and p95 decreased **125.44 ms** in this sample. The separately timed gate accounts for roughly 5 ms at the median; retrieval and model prefill fluctuated in the opposite direction. Stage medians are not additive and these samples do not prove that a small latency regression is absent under all workloads or future machine conditions. The earlier full-chunk experiment is not the current sentence-span implementation.
+
+## Next-question scoring overlap
+
+A separate four-artifact paired check alternated a generated narrative question started immediately after a preceding structured answer's `done` event with the same generated question after a two-second idle period. A single-thread int8 ONNX relevance model and low-priority scoring worker were active. Scoring was still running at all four immediate request starts; the previous score appeared 17.52–290.69 ms after `done`. Immediate TTFT p50/p95 was **2367.03 / 3199.91 ms**; idle was **2306.64 / 2863.53 ms**. One idle request benefited from an unusually short 330.87 ms TTFT, consistent with prompt cache variation, so the four-pair sample cannot isolate scoring cost or prove no slowdown. Raw rows are in `part2_score_impact.jsonl`.
