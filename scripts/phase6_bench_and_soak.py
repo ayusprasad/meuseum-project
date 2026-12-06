@@ -279,25 +279,30 @@ def sample_processes() -> dict:
 
 
 def start_ollama_detached() -> None:
+    log_f = open(LOGS / 'chaos_ollama.log', 'ab')
     subprocess.Popen(
         ['ollama', 'serve'],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP,
+        cwd=str(ROOT),
+        stdout=log_f,
+        stderr=subprocess.STDOUT,
+        creationflags=subprocess.CREATE_NO_WINDOW,
     )
 
 
 def restart_backend_from_pids() -> None:
-    # Stop existing dev processes and restart cleanly via dev.ps1 -NonInteractive
     subprocess.run(
         ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(ROOT / 'scripts' / 'stop.ps1')],
+        cwd=str(ROOT),
         capture_output=True,
     )
+    time.sleep(1.5)
+    log_f = open(LOGS / 'chaos_dev.log', 'ab')
     subprocess.Popen(
         ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(ROOT / 'scripts' / 'dev.ps1'), '-NonInteractive'],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP,
+        cwd=str(ROOT),
+        stdout=log_f,
+        stderr=subprocess.STDOUT,
+        creationflags=subprocess.CREATE_NO_WINDOW,
     )
 
 
@@ -310,6 +315,9 @@ async def run_soak(duration_s: int, visitors: int, enable_chaos: bool) -> None:
         events_path.unlink()
     if samples_path.exists():
         samples_path.unlink()
+    chaos_path = LOGS / 'soak_chaos.jsonl'
+    if chaos_path.exists():
+        chaos_path.unlink()
 
     artifacts = load_sample_artifacts(20)
     all_artifacts = load_sample_artifacts(200)
@@ -409,7 +417,7 @@ async def run_soak(duration_s: int, visitors: int, enable_chaos: bool) -> None:
 
     async def chaos_task() -> None:
         nonlocal chaos_window_until
-        if not enable_chaos or duration_s < 300:
+        if not enable_chaos or duration_s < 120:
             return
         # Scale checkpoints proportionally if duration_s != 1800
         scale = duration_s / 1800.0
