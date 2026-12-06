@@ -123,9 +123,14 @@
 - **Scorer reality check (`docs/scorer_validation.md`)**: On real held-out answered failures (`n=126`, 18 failures), `lexical_entity_v1` achieved **94.4% recall / 0.0% FPR** (`<100%`) and **83.3% recall / 0.0% FPR** (`<72%`). On 125 hand-templated cases (`docs/scorer_hard_negatives.jsonl`: 100 hard negatives + 25 true paraphrases), recall was **60.0% (60/100)** with **16.0% FPR (4/25)** because `wrong_relation` (`0/20`) and `wrong_attribution` (`0/20`) reuse context entities. Combined `(a)+(b)` recall was **65.3% (<70%)**. A time-boxed `cross-encoder/nli-MiniLM2-L6-H768` second pass exceeded the +5 pp false-positive limit in both configurations (+100/+36 pp with entailment+contradiction; +6.5/+32 pp contradiction-only) and was **not shipped**. UI updated to `"Faithfulness (automatic check)"`.
 - **Manual review & real voice**: Regenerated `docs/manual_review.html` with 50 sampled held-out answers (10 refusals, 10 low-faithfulness, 30 other; 0 web answers) and updated `scripts/review_agreement.py`. Real-voice check (`5.8`) **SKIPPED** (`data/voice_real/` absent; instructions added to `docs/voice_report.md`).
 
-## Next — Part 6
+## Part 6 DONE (verified; live web and physical checks SKIPPED)
 
-- Create `scripts/verify_all.py` and `scripts/verify_all.ps1` and generate `docs/verification_report.md` covering data, services, SSE paths, negative/safety checks, voice, Playwright mobile/desktop UI, latency/concurrency/RAM, security/privacy, clean-checkout reproducibility, and updated README limits.
+- Added `scripts/verify_all.py` and `scripts/verify_all.ps1` and generated `docs/verification_report.md` and `docs/trace_samples.jsonl`.
+- **Automated checks passed (10/10)**: 200/200 artifacts, images, QRs, `/api/match` lookups, and 0 ingest flags; Ollama `museum-guide:1.5b` warm + `/api/health` + `/api/voice/config` ready; all local SSE paths (`structured_fast_path`, `corrective_rag_local`, `ambiguous_case`, `incorrect_refusal`, `off_topic`) validated with `status -> token... -> done -> scores` order, `integrity.passed=true`, and `calibrated=true`; 84/84 pytest unit/integrity/web/scoring/STT tests; 15/15 `tiny.en` WAV fixtures (0% WER); Playwright E2E (`e2e_voice.cjs` 5/5, `e2e_scores.cjs` 2/2, `e2e_web.cjs` 2/2, `e2e.cjs` 10/10) with screenshots inspected; 3-concurrent chat sessions (TTFT p50/p95 `775.87/901.61 ms`, 0 errors; RAM Python `946.9 MB`, Ollama `56.4 MB`, Chromium `549.9 MB`); security/privacy checks (`.env` untracked, `/api/trace` 404 when `DEBUG=false`, 0 secret matches across 29 bundle/log/trace files); clean-checkout `git clone` + production `tsc -b && vite build` + `vite preview` proxy verified.
+- **Skipped / Unverified - manual steps**: Live web check (`ddgs` returned `DDGSException: No results found` / `web_unreachable`; no Tavily/Brave key), real-voice check (`data/voice_real/` absent), real mic/speaker playback, LAN HTTPS phone test, and human review of `docs/manual_review.html`.
+- Updated `README.md` with final endpoints, env vars, calibrated accuracy/scorer metrics, measured latency, and plain-spoken 1.5B limitations.
+
+
 
 
 

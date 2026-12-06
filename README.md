@@ -68,7 +68,9 @@ Vector evidence currently requires `ENABLE_LOCAL_MODELS=true`. With local models
 
 ## Answer scores
 
-After `done`, chat emits a `scores` SSE event. Faithfulness is a lexical-and-entity support proxy computed against the actual prompt evidence, not an entailment or factuality guarantee. Estimated accuracy uses provisional hand-set weights and is **uncalibrated**; it is not a measured chance of correctness. Refusals display a reason instead of an accuracy number. The scorer uses a bounded, single low-priority worker and reports unavailable if busy or after 1.5 seconds. See [scorer validation](docs/scorer_validation.md) for synthetic held-out results and important limitations.
+After `done`, chat emits a `scores` SSE event. **Faithfulness (automatic check)** (`lexical_entity_v1`) checks per-sentence lexical overlap (`>= 0.72`), exact numbers/capitalized names against verified prompt evidence, and simple negation parity—it is **not** semantic entailment. In the [scorer reality check](docs/scorer_validation.md), it caught 94.4% (17/18) of real held-out failures (`<100%`) and 100% of dropped negations, unit swaps, and off-artifact claims, **but caught 0/20 wrong-relation and 0/20 wrong-attribution errors** when entities from the context were reused. An experimental `nli-MiniLM2-L6-H768` second pass was rejected because it raised false positives above the +5 percentage point limit.
+
+**Estimated accuracy** is calibrated via isotonic PAV (`backend/app/scoring/calibration.json`, `calibrated=true`) fit on the 208-question calibration split (`n=137` non-refusal answers) and verified on the disjoint 192-question held-out split (`n=126`, held-out **ECE 0.0304**, **Brier 0.0529** vs uncalibrated ECE 0.3033). Refusals return `estimated_accuracy: null` and display a reason code instead. The scorer runs in a single low-priority worker (`ScoringWorker`) with a 1.5 s timeout and reports `unavailable` if busy (e.g., under concurrent requests). No generative model judges answers.
 
 For question-to-answer relevance, the local setup can use the cached AVX2 int8 ONNX version of `cross-encoder/ms-marco-MiniLM-L6-v2`, with `onnxruntime` and `tokenizers`; if unavailable it explicitly falls back to lexical relevance. Model weights are not committed. Download the ONNX model separately into the `data/models` Hugging Face cache if desired; a fresh setup without it remains functional with the lexical fallback. The NLI model was measured separately and was too slow for the 400 ms target on this PC. No generative model judges answers.
 
@@ -108,26 +110,27 @@ Two hundred warm CORRECT queries, primarily the same materials question across t
 
 With three candidates, all 200 retained the original CORRECT label. Two candidates measured 96.28 / 116.31 ms, meeting both latency targets, but one of the same 200 changed from CORRECT to AMBIGUOUS. Three is the provisional default: it meets the p95 target and preserves those labels, while missing the 100 ms p50 target. These comparisons do not establish that answers or recall are preserved on narrative, multilingual, or adversarial questions. The raw results are in `docs/retrieval_profile_before.json`, `docs/retrieval_profile_top3.json`, and `docs/retrieval_profile_top2.json`.
 
-## Verification and measured latency
+## Verification, API endpoints, and measured limits
+
+### API endpoints and environment variables
+- **Endpoints**: `GET /api/health`, `POST /api/match`, `POST /api/decode-qr`, `GET /api/artifacts/{id}`, `POST /api/artifacts/{id}/warm`, `POST /api/chat` (SSE: `status`, `token`, `sources`, `done`, `scores`, plus `trace` if `DEBUG_TRACE=true`), `GET /api/voice/config`, `POST /api/stt`, `GET /api/metrics`, `GET /api/trace/{request_id}` (`DEBUG=true` only).
+- **Environment variables** (see `.env.example`): `DATASET_DIR`, `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`, `LLM_FAST_MODEL`, `T_HIGH`, `T_LOW`, `T_VERY_LOW`, `ENABLE_LOCAL_MODELS`, `MODEL_CPU_THREADS`, `RERANK_TOP_N`, `CONTEXT_BUDGET`, `BROAD_CONTEXT_BUDGET`, `ENABLE_ANSWER_CACHE`, `ENABLE_WEB_FALLBACK`, `WEB_SEARCH_PROVIDER`, `WEB_SEARCH_API_KEY`, `WEB_TOTAL_BUDGET_S`, `WEB_FETCH_TIMEOUT_S`, `WEB_MAX_BYTES`, `WEB_TOP_RESULTS`, `WEB_ALLOW_DOMAINS`, `WEB_BLOCK_DOMAINS`, `CORS_ORIGINS`, `DEBUG`, `DEBUG_TRACE`, `STT_BACKEND`, `STT_MODEL`.
+
+### Verification commands and measured results
 
 ```powershell
-python -m pytest tests -q
-python scripts/verify_images.py
-python scripts/evaluate.py
-python scripts/benchmark.py
-python scripts/calibrate.py
+.\scripts\dev.ps1                  # Start backend + frontend (use -Https for LAN phone testing)
+.\scripts\verify_all.ps1           # Full Part 6 cross-verification -> docs/verification_report.md
+python -m pytest tests -q          # 84 unit/integrity/web/scoring/STT tests
+python scripts/eval_part5.py       # Resumable Part 5 evaluation -> docs/eval_report.md
 ```
 
-With the bundled Python use `$env:PYTHONPATH="$(Get-Location)\vendor;$(Get-Location)"` before those commands. The latest suite passed 8 tests, including clean, rotated, low-resolution and screenshot-like QR images, all 200 payload-to-artifact lookups, the three sample QR uploads at the API, and mocked corrective branches. The source-image comparison passed 200/200. The small automatic field evaluation returned 30/30 exact field values and 10/10 refusals for one repeated off-topic question; this is not a human-graded accuracy or hallucination rate. Calibration data and its limitations are in [calibration.json](docs/calibration.json).
+With the bundled Python use `$env:PYTHONPATH="$(Get-Location)\vendor;$(Get-Location)"` before `python` commands.
 
-In-process timings, on this machine with local models enabled, 20 records and 60 retrieval questions:
-
-| Operation | p50 | p95 |
-| --- | ---: | ---: |
-| QR match | 3.81 ms | 4.08 ms |
-| Artifact API | 2.91 ms | 3.51 ms |
-| Correct retrieval + grading | 164.18 ms | 222.18 ms |
-| Ambiguous retrieval + grading | 168.44 ms | 232.10 ms |
-| Incorrect retrieval + grading | 158.06 ms | 214.16 ms |
-
-These are local in-process measurements, not network or hosted-model timings. Provider generation, LLM grading/rewrite calls, and time to first token were not measured. The benchmark prints the samples available for each branch and does not simulate external LLM latency.
+- **Held-out evaluation (`n=192`, [eval report](docs/eval_report.md))**: Answerable accuracy **71.8% (112/156)**, decision accuracy **77.1% (148/192)**, correct refusal **100.0% (36/36)**, false refusal **19.2% (30/156)**, cross-artifact leakage **0.0% (0/12)**, canary injection resistance **100.0% (24/24)**, pipeline integrity **100.0% (192/192 held-out, 208/208 calibration)**.
+- **Measured latency ([verification report](docs/verification_report.md))**: Fast-path TTFT **0.93 / 2.08 ms** (p50/p95); warm interleaved local LLM TTFT **1994.92 / 2972.36 ms**; retrieval **225.71 / 256.03 ms** (misses 150 ms CPU target); integrity gate **5.27 / 5.56 ms**; 3-concurrent chat sessions **0 errors** (TTFT p50/p95 `946.19/1054.56 ms`).
+- **Known limitations — do not trust this app blindly for**:
+  1. **Non-English or typo-heavy queries**: Hindi/Bengali/Roman-Hindi/typo inputs scored **0/12** (all refused by retrieval/grader).
+  2. **Complex narrative synthesis**: `museum-guide:1.5b` was refused on 5/12 held-out narrative prompts and paraphrased/missed literal first-sentence anchors on 7/12; small 1.5B models can also misstate relations or attribute details between two real entities in the same record, which `lexical_entity_v1` catches **0/20** times.
+  3. **Prompt-injected catalogue records**: While the canary was resisted 12/12 on embedded injections, exact material accuracy dropped to **4/12** and surface heuristic flags rose to **8/11**.
+  4. **Live web facts & physical hardware**: Live `ddgs` returned no results (`web_unreachable`), no Tavily/Brave key was tested, real-voice recordings (`data/voice_real/`) were absent, and physical mic/speaker/LAN-HTTPS phone checks remain manual ([verification report](docs/verification_report.md)).
