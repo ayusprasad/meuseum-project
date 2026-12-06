@@ -31,3 +31,11 @@
 
 - DONE verified: clean checkpoint at 9eafb90; pre-change suite passed 35 tests with local models disabled. See docs/audit_pre.md.
 - TODO: Parts 1–6; existing web fallback and groundedness check do not meet the new brief.
+
+## Current task — Part 1 checkpoint (PARTIAL)
+
+- Added `backend/app/rag/integrity.py`: stable content-derived chunk references and a fail-closed pre-generation check that rereads SQLite, verifies artifact, text hash and ID, requires vector observations and hits, and requires full chunk text verbatim in the prompt. Four focused unit tests pass, including empty hits, tampering, missing rows and wrong artifact. The vector observation object is supplied by the caller; these functions do not themselves prove a search occurred.
+- The checker is **not wired into `/api/chat`**. It does not yet validate structured or web evidence, record live traces, or stop model calls. It must not be described as active protection. End-to-end negative tests, request IDs, actual FAISS/BM25/reranker instrumentation, prompt hashing, model usage verification, rotated trace storage, debug trace API, SSE changes, and cache provenance remain TODO.
+- Post-change regression: 39 tests passed with `ENABLE_LOCAL_MODELS=false`. This does not test the model-enabled path or latency. The 4 new tests exercise the isolated checker, not the endpoint or LLM call count.
+- Next: instrument `LocalModels.ranked` at the actual FAISS and BM25 operations; choose evidence whose full text fits the prompt budget; integrate the SQLite gate before **any** model call, fail closed when vector retrieval is unavailable or empty, validate provider response usage/model after generation, and add endpoint-level negative tests. Account separately for the synthetic details chunk and web evidence instead of treating either as a SQLite chunk. Then proceed with Parts 2–6 in order.
+- Parts 2–6 remain TODO. No new scores, web implementation, voice implementation, evaluation, verification report, or manual hardware checks have been completed in this task.
