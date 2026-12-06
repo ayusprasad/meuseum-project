@@ -1,0 +1,9 @@
+# Pre-change audit (2026-12-06)
+
+- Git checkpoint: clean `master` at `9eafb90` (`git status --short --branch`, `git diff --stat`); no additional checkpoint commit was needed. With `ENABLE_LOCAL_MODELS=false`, `python -m pytest tests -q` passed **35 tests in 11.39 s**. This does not verify the model-enabled configuration.
+- Internet fallback: **yes, limited**. `backend/app/rag/web_fallback.py:search` queries an explicitly configured HTTPS JSON endpoint, disabled by default. `main.py:chat` uses the first provider snippet only after an INCORRECT rewrite and model on-topic classification; it does not fetch pages. No live provider verified.
+- Groundedness: **yes, limited**. `rag/crag.py:groundedness` performs a post-stream number and capitalized-name surface match, not entailment. `main.py:chat` puts its result in `done`.
+- The SSE `done` data normally contains `groundedness`; errors contain `error: true`. There is no request ID, provenance, pipeline integrity result or scores event.
+- Vector query: `rag/local_models.py:LocalModels.ranked` calls the artifact-specific FAISS index `search` after query embedding, fuses BM25, then reranks. It is called from `rag/crag.py:plan`, itself called from `main.py:chat`. With local models disabled, `plan` uses BM25 without a vector query.
+- Generation: `rag/generate.py:stream_answer` calls Ollama `/api/chat` or an OpenAI-compatible `/chat/completions`; `fast_json` calls the same provider for grading or rewriting. Both are invoked in `main.py:chat`.
+- Code-path call counts, assuming provider configured and no cache: structured/off-topic/very-low refusal 0; CORRECT 1 generation; AMBIGUOUS 1 grader plus up to 1 generation; INCORRECT 1 rewrite, plus up to 1 generation on the existing web branch. Follow-up retrieval adds no model call. Cache lookup occurs after corrective calls, so cache hits may already have made a call. These are code-derived limits, not measured counts.

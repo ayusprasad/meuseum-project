@@ -26,3 +26,8 @@
 
 - Step 4: obtain the user's manual reviews and measure agreement; interpret deterministic rates only as proxies.
 - Steps 5–8: measure groundedness errors and validate any real search provider. The OpenVINO spike did not satisfy the 2× gate and should not be integrated on the evidence collected.
+
+## Current task — checkpoint and audit
+
+- DONE verified: clean checkpoint at 9eafb90; pre-change suite passed 35 tests with local models disabled. See docs/audit_pre.md.
+- TODO: Parts 1–6; existing web fallback and groundedness check do not meet the new brief.
