@@ -32,8 +32,11 @@ def available():
     except (ValueError,ImportError):return False
 
 def decode_audio(data):
-    import av
-    import numpy as np
+    try:
+        import av
+        import numpy as np
+    except ImportError as exc:
+        raise VoiceUnavailable('Audio decoder is not installed on this server') from exc
     if not data:raise VoiceError('Empty audio')
     count=0;parts=[]
     try:
