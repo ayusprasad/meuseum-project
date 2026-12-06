@@ -137,7 +137,7 @@ function Get-PidFilePath {
 function Save-PidState {
     param([string]$ProjectRoot, [hashtable]$State)
     $path = Get-PidFilePath -ProjectRoot $ProjectRoot
-    $State | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath $path -Encoding UTF8
+    [System.IO.File]::WriteAllText($path, ($State | ConvertTo-Json -Depth 3), [System.Text.UTF8Encoding]::new($false))
 }
 
 function Read-PidState {

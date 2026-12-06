@@ -1,0 +1,83 @@
+{
+  "measured_at": "2026-12-07T00:36:09",
+  "host": "http://127.0.0.1:8000",
+  "metrics": {
+    "get_artifact_ms": {
+      "n": 10,
+      "min": 2.03,
+      "p50": 2.08,
+      "p95": 2.99,
+      "max": 3.67
+    },
+    "post_match_ms": {
+      "n": 10,
+      "min": 2.04,
+      "p50": 2.11,
+      "p95": 2.74,
+      "max": 3.06
+    },
+    "structured_fast_path_ttft_ms": {
+      "n": 6,
+      "min": 2.58,
+      "p50": 2528.61,
+      "p95": 3459.37,
+      "max": 3631.43
+    },
+    "structured_fast_path_total_ms": {
+      "n": 6,
+      "min": 13.52,
+      "p50": 3091.99,
+      "p95": 6873.11,
+      "max": 7598.11
+    },
+    "off_topic_refusal_ms": {
+      "n": 5,
+      "min": 80.48,
+      "p50": 114.2,
+      "p95": 150.09,
+      "max": 154.06
+    },
+    "crag_local_ttft_ms": {
+      "n": 6,
+      "min": 1509.54,
+      "p50": 1933.87,
+      "p95": 2407.76,
+      "max": 2424.37
+    },
+    "crag_local_total_ms": {
+      "n": 6,
+      "min": 6860.32,
+      "p50": 7268.97,
+      "p95": 7769.82,
+      "max": 7845.7
+    },
+    "crag_local_with_scores_ms": {
+      "n": 6,
+      "min": 6859.47,
+      "p50": 7267.82,
+      "p95": 7768.94,
+      "max": 7844.84
+    },
+    "cache_hit_ms": {
+      "n": 5,
+      "min": 183.94,
+      "p50": 243.69,
+      "p95": 275.05,
+      "max": 278.71
+    },
+    "stt_cold_first_ms": 1354.77,
+    "stt_warm_ms": {
+      "n": 5,
+      "min": 307.55,
+      "p50": 323.44,
+      "p95": 332.79,
+      "max": 333.55
+    }
+  },
+  "health_start": {
+    "status": "ok",
+    "artifacts": 200,
+    "llm_configured": true,
+    "llm_state": "warm"
+  }
+}
