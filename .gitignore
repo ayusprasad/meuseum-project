@@ -20,3 +20,5 @@ data/unknown-qr.png
 docs/*.log
 
 vendor_web/
+
+vendor_stt/

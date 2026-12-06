@@ -73,3 +73,7 @@ A separate four-artifact paired check alternated a generated narrative question 
 ## Part 3 local-only latency subset
 
 The existing `scripts/bench_latency.py --limit 18` was run once with web disabled on both the exact pre-Part-3 commit `092667b` and the updated code. Six matched questions per type produced these request-to-first-token medians: field **0.40 → 0.34 ms**, narrative **1820.62 → 1910.64 ms**, and off-topic **183.95 → 176.68 ms**. All paired initial branches matched. These sequential, small samples are confounded by CPU and model cache state; they do not establish a stable speedup or absence of regression. Raw JSONL and summaries are in `docs/part3_baseline_latency_results.jsonl`, `docs/part3_baseline_latency_summary.json`, `docs/part3_local_latency_results.jsonl`, and `docs/part3_local_latency_summary.json`.
+
+## Voice model residency check
+
+Four matched narrative requests before lazy Whisper loading had TTFT p50 **3166.03 ms**; four after loading tiny.en had p50 **3245.15 ms**. Loading and transcribing the first synthetic WAV took **1973.54 ms**. All eight chat requests used the local generated-answer path. The small sequential sample is insufficient to establish whether Whisper has no effect on chat latency; see `voice_ttft_results.jsonl` and `voice_report.md`.

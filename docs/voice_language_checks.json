@@ -1,0 +1,16 @@
+[
+  {
+    "language": "Hindi",
+    "question": "यह वस्तु किस सामग्री से बनी है?",
+    "answer": "I don't know; the museum records available for this object don't cover that question.",
+    "path": "refusal_with_llm",
+    "error": false
+  },
+  {
+    "language": "Bengali",
+    "question": "এই বস্তুটি কোন উপাদান দিয়ে তৈরি?",
+    "answer": "I don't know; the museum records available for this object don't cover that question.",
+    "path": "refusal_with_llm",
+    "error": false
+  }
+]

@@ -23,14 +23,14 @@ async function main(){
     };
    });
    const p=await c.newPage();await p.goto('http://127.0.0.1:5173/artifact/CMA-101358');await p.getByRole('heading',{name:'Shah Jahan'}).waitFor();
-   await p.getByLabel('Your question').fill('What materials were used?');await p.getByRole('button',{name:'Send question'}).click();
+   await p.getByLabel('Your question',{exact:true}).fill('What materials were used?');await p.getByRole('button',{name:'Send question'}).click();
    await p.getByText('Checking answer…').waitFor();await p.getByText('Faithfulness').waitFor();
    assert(await p.getByText('94%').isVisible());assert(await p.getByText('89%').isVisible());assert(await p.getByText('Structured record').isVisible());
    await p.getByText('How was this checked?').click();assert(await p.getByText('✓ Supported').isVisible());assert(await p.getByText('✓ Passed: no generation required').isVisible());
    assert(await p.locator('body').evaluate(e=>e.scrollWidth<=window.innerWidth));
    await p.locator('.answer-check').scrollIntoViewIfNeeded();await p.screenshot({path:path.join(dir,name+'.png')});
-   await p.getByLabel('Your question').fill('Describe the portrait');await p.getByRole('button',{name:'Send question'}).click();await p.getByText('The museum record describes a portrait.').waitFor();
-   await p.getByLabel('Your question').fill('What is the weather?');await p.getByRole('button',{name:'Send question'}).click();
+   await p.getByLabel('Your question',{exact:true}).fill('Describe the portrait');await p.getByRole('button',{name:'Send question'}).click();await p.getByText('The museum record describes a portrait.').waitFor();
+   await p.getByLabel('Your question',{exact:true}).fill('What is the weather?');await p.getByRole('button',{name:'Send question'}).click();
    await p.locator('.bubble.assistant').filter({hasText:'The museum record describes a portrait.'}).getByText('Museum records p.2').waitFor();
    await p.locator('.bubble.assistant').filter({hasText:'I do not know; this is outside the guide.'}).getByText('Declined: outside the scope of this guide').waitFor();
    console.log('PASS',name);await c.close();

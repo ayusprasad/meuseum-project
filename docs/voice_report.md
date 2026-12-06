@@ -1,0 +1,31 @@
+# Voice implementation and verification
+
+## Local transcription fixtures
+
+Fifteen synthetic English questions were generated with Windows SAPI using Microsoft David Desktop and Microsoft Zira Desktop. `scripts/bench_stt.py` sent each WAV through the actual `/api/stt` endpoint, in process, with VAD and CPU int8 models. The test clears the endpoint's rate-limit queue between fixture requests only; production remains limited to 10 per client per minute. Latencies include decoding and transcription; the first request for each model also loads it.
+
+| Model | Endpoint successes | Word errors / reference words | WER | Latency p50 / p95 |
+| --- | ---: | ---: | ---: | ---: |
+| tiny.en | 15/15 | 0/91 | 0% | 513.99 / 2974.65 ms |
+| base.en | 15/15 | 0/91 | 0% | 3247.36 / 5231.28 ms |
+
+The sample contains clean, synthetic US-English speech from two voices and does not measure performance for real speakers, background noise or accents. Tiny was selected because it matched base on this sample and was faster. An additional Windows Microsoft Ravi English (India) fixture was transcribed correctly, and an Opus/WebM version of the first fixture was transcribed correctly through the live endpoint in 905.54 ms. The 15 synthetic WAVs can be regenerated without storing visitor audio:
+
+```powershell
+.\scripts\voice_fixtures.ps1 -OutputDir "$env:TEMP\museum-voice-fixtures"
+python scripts/bench_stt.py --fixtures "$env:TEMP\museum-voice-fixtures"
+```
+
+The generated synthetic fixtures remain in the chosen fixture folder until removed; the app itself never saves uploaded audio. Raw synthetic results are in `stt_fixture_results.jsonl`. Five field questions and the English India fixture were also sent through live `/api/stt` → `/api/chat` → scores (`voice_answer_samples.jsonl`); five further narrative questions followed the same route, with three generated answers and two refusals (`voice_narrative_samples.jsonl`). These check the pipeline, not factual correctness.
+
+## Speech playback, languages and timing
+
+Mocked Chromium checks passed for desktop and mobile recognition, interim and final transcripts, confidence handling, auto-send, scores-before-playback, low-score suppression, manual play/pause/stop, voice discovery, no-voice hints, permission and network errors, missing microphones, navigation cleanup, insecure contexts and the MediaRecorder server fallback. These are simulated devices. Chromium listed English US and English India voices; Windows also listed Microsoft Ravi and Microsoft Heera for English India. No Hindi or Bengali voices were observed. A single Hindi and Bengali text question each produced a refusal (`voice_language_checks.json`), so those options remain disabled; this is not a comprehensive language evaluation.
+
+Four matched narrative questions before loading Whisper and four after loading it gave local-model TTFT medians of **3166.03 ms before** and **3245.15 ms after**. The first local transcription, including lazy model load, took 1973.54 ms. This small sequential sample cannot establish whether loading Whisper has no effect on TTFT; CPU and model-cache variation remain possible. Raw timing rows are in `voice_ttft_results.jsonl`.
+
+## Unverified - manual steps
+
+1. From the project directory run `.\scripts\dev.ps1`, open `http://localhost:5173`, and open an artifact. Press the microphone, allow permission, speak a question and check that interim words appear and the final question is sent. If asked to review a low-confidence transcript, edit it and press Send.
+2. With speakers or headphones connected, ask a voice question whose faithfulness is at least 72%. After scores appear, check automatic playback, then use the speaker, pause/resume and stop controls. Ask another question while it is speaking and confirm playback stops. For a low-score answer, verify it does not auto-read and that the speaker button still works manually.
+3. For a phone, follow the README’s local HTTPS certificate steps, start `.\scripts\dev.ps1 -Https`, connect the phone to the same trusted network, and open `https://<computer-LAN-address>:5173`. Test camera scanning, microphone permission and recording, and speaker playback. These physical-device checks have not been performed.

@@ -1,0 +1,9 @@
+{"phase": "before", "sample": 0, "ttft_ms": 2877.3, "path": "corrective_rag_local", "retrieval_ms": 375.53, "total_ms": 9946.7}
+{"phase": "before", "sample": 1, "ttft_ms": 2720.43, "path": "corrective_rag_local", "retrieval_ms": 341.58, "total_ms": 8446.76}
+{"phase": "before", "sample": 2, "ttft_ms": 3486.88, "path": "corrective_rag_local", "retrieval_ms": 469.61, "total_ms": 8234.24}
+{"phase": "before", "sample": 3, "ttft_ms": 3454.76, "path": "corrective_rag_local", "retrieval_ms": 448.02, "total_ms": 8192.8}
+{"phase": "load", "load_and_transcribe_ms": 1973.54, "model": "tiny.en"}
+{"phase": "after", "sample": 0, "ttft_ms": 3487.16, "path": "corrective_rag_local", "retrieval_ms": 926.57, "total_ms": 9060.98}
+{"phase": "after", "sample": 1, "ttft_ms": 2719.24, "path": "corrective_rag_local", "retrieval_ms": 327.12, "total_ms": 9585.1}
+{"phase": "after", "sample": 2, "ttft_ms": 3202.03, "path": "corrective_rag_local", "retrieval_ms": 865.91, "total_ms": 8855.82}
+{"phase": "after", "sample": 3, "ttft_ms": 3288.27, "path": "corrective_rag_local", "retrieval_ms": 897.01, "total_ms": 9168.24}

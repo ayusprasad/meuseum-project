@@ -31,3 +31,6 @@ WEB_ALLOW_DOMAINS=tuple(x.strip().lower().lstrip('*.') for x in os.getenv('WEB_A
 WEB_BLOCK_DOMAINS=tuple(x.strip().lower().lstrip('*.') for x in os.getenv('WEB_BLOCK_DOMAINS','facebook.com,instagram.com,reddit.com,tiktok.com,x.com,twitter.com,quora.com,pinterest.com,stackoverflow.com,stackexchange.com,ehow.com,answers.com,buzzfeed.com').split(',') if x.strip())
 WEB_SEARCH_API_KEY=os.getenv('WEB_SEARCH_API_KEY','')
 CORS_ORIGINS=os.getenv('CORS_ORIGINS','http://localhost:5173,http://127.0.0.1:5173').split(',')
+
+STT_BACKEND=os.getenv('STT_BACKEND','auto').lower()
+STT_MODEL=os.getenv('STT_MODEL','tiny.en')

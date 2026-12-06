@@ -72,6 +72,21 @@ After `done`, chat emits a `scores` SSE event. Faithfulness is a lexical-and-ent
 
 For question-to-answer relevance, the local setup can use the cached AVX2 int8 ONNX version of `cross-encoder/ms-marco-MiniLM-L6-v2`, with `onnxruntime` and `tokenizers`; if unavailable it explicitly falls back to lexical relevance. Model weights are not committed. Download the ONNX model separately into the `data/models` Hugging Face cache if desired; a fresh setup without it remains functional with the lexical fallback. The NLI model was measured separately and was too slow for the 400 ms target on this PC. No generative model judges answers.
 
+## Voice questions and playback
+
+The microphone button uses the browser Web Speech API when available. **Chrome’s built-in speech recognition may send audio to Google.** To keep transcription local, set `STT_BACKEND=server` in the existing `.env` and restart the backend; `auto` prefers browser recognition and uses the local server when browser recognition is unavailable, while `browser` disables the server fallback. Local server transcription uses CPU int8 faster-whisper, loads the model only on the first request, and processes uploaded audio in memory without storing or logging it. Requests are limited to 15 seconds, 2 MB and 10 per client per minute. For a fully offline session also turn off **Allow internet search**.
+
+The tested model is `STT_MODEL=tiny.en`. For a fresh installation, install the Python requirements and download the model once into the project cache before using local speech:
+
+```powershell
+$env:HF_HOME = Join-Path (Get-Location) 'data\models'
+python -c "from huggingface_hub import snapshot_download; snapshot_download('Systran/faster-whisper-tiny.en', allow_patterns=['config.json','model.bin','tokenizer.json','vocabulary.txt'])"
+```
+
+The `GET /api/voice/config` endpoint reports the configured mode and whether the local model is installed; `POST /api/stt` accepts an audio body rather than saving an upload to disk. The microphone needs localhost or HTTPS and permission. **Auto-send voice questions** and **Read answers aloud** default on in Voice settings. Low-confidence transcripts remain editable; the 0.65 confidence cutoff is a conservative, uncalibrated heuristic. Automatic playback waits for scores and is suppressed when faithfulness is below 72 or scores are unavailable. The speaker control can still be used manually after a low score.
+
+English (India) and English (United States) are enabled. The browser’s English locale is selected when it is one of these; otherwise the app defaults to English (India). Windows and Chromium exposed voices for both on this PC, and an English India synthetic fixture was transcribed successfully. Hindi and Bengali remain disabled: no matching voices were observed and one text question in each language was refused by the current pipeline. Real microphones, speakers and phone behavior have not been verified; see `docs/voice_report.md` for measurements and exact manual steps.
+
 ## Phone and HTTPS
 
 Camera access needs `localhost` or HTTPS and permission from the visitor. For a phone, create a locally trusted certificate covering the computer's LAN hostname/IP (for example with mkcert), install its local CA certificate on the phone, and then set `VITE_HTTPS_KEY` and `VITE_HTTPS_CERT` to the key and certificate paths before starting the frontend. Run `./scripts/dev.ps1 -Https` and open `https://<computer-LAN-address>:5173` on the same network. The Vite server proxies `/api` and `/media` to the local backend. Only use a network you trust. Upload and paste are available when camera access is unavailable. Phone HTTPS has not yet been verified on a physical device.

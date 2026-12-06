@@ -102,3 +102,20 @@
 
 - Add microphone capture with browser recognition and a local server fallback, handling permissions, limits, language and low confidence. Send voice questions through the existing chat pipeline.
 - Add speech synthesis for complete answers with accessible play/pause/stop controls, mock-browser tests, and measured transcription fixtures. Real microphone, speaker and phone behavior require manual verification.
+
+## Part 4 DONE (verified with synthetic and mocked devices)
+
+- Added browser recognition, a bounded in-memory lazy CPU Whisper fallback, confidence-gated auto-send, speech playback and accessible controls. The browser and server paths both feed the existing chat endpoint. English India and US are enabled; Hindi and Bengali remain disabled because no matching voices were observed and one text question in each language was refused. Chrome recognition may send audio to Google; server mode transcribes locally.
+- Whisper tiny.en: **15/15** synthetic WAV requests, **0/91 word errors (0% WER)**, p50/p95 **513.99/2974.65 ms** (p95 includes initial model load). Base.en also scored 0/91 but measured **3247.36/5231.28 ms**, so tiny was selected. A separate English India WAV and an Opus/WebM fixture were transcribed correctly. Five field fixtures plus the India sample and five narrative fixtures went through live transcription and chat; the narrative set produced three local answers and two refusals. These clean synthetic fixtures do not establish real-world WER.
+- Full backend suite: **84 passed** with local retrieval models disabled; the frontend build passed. Five mocked voice browser scenarios passed (desktop, mobile, unsupported browser, insecure context, server fallback), desktop/mobile screenshots were inspected, and the score (2/2), web (2/2) and core (10/10) browser regressions also passed.
+- TTFT before versus after lazy Whisper loading: p50 **3166.03 → 3245.15 ms**, four requests per side. The 79.12 ms difference is inconclusive; no claim of zero slowdown is made. Details and exact real microphone, speaker and phone checks are in `docs/voice_report.md`.
+
+### Unverified - manual steps
+
+1. Run `.\scripts\dev.ps1` in the project, open `http://localhost:5173`, select an artifact, allow microphone permission, and check interim text and final submission; edit a low-confidence transcript before sending.
+2. With headphones or speakers, ask a voice question with faithfulness at least 72%; check playback starts after scores and that pause, resume, stop and sending another question work. Check a low-score answer does not auto-read but can be played manually.
+3. Follow the README local HTTPS certificate steps, run `.\scripts\dev.ps1 -Https`, and on a phone on the same trusted network open `https://<computer-LAN-address>:5173`; test scanning, microphone permission and recording, and playback.
+## Next — Part 5
+
+- Run the requested held-out answer evaluation and separate online web-eligible set, reporting accuracy, faithfulness, refusal, leakage, injection resistance, integrity and branch latency.
+- Calibrate estimated accuracy on the calibration split only, measure held-out reliability/ECE/Brier, and regenerate the requested manual review set.

@@ -19,11 +19,12 @@ from .rag.spans import materialize_spans
 from .rag.trace import PipelineTrace, append_trace, find_trace
 from .scoring.scorer import score_answer, METHOD as SCORING_METHOD
 from .scoring.worker import ScoringWorker
+from .voice import stt
 from .rag.structured import structured_answer
 from .rag.web_fallback import search_web, init_registry, on_topic, OFF_TOPIC, tier2_plan
 
 log=logging.getLogger('museum')
-state={}; limits=defaultdict(deque)
+state={}; limits=defaultdict(deque); stt_limits=defaultdict(deque)
 
 @asynccontextmanager
 async def lifespan(app):
@@ -110,6 +111,39 @@ async def health():
     result={'status':'ok' if state.get('llm_state')!='unavailable' else 'degraded','artifacts':len(state.get('records',{})), 'llm_configured':bool(config.LLM_BASE_URL and config.LLM_MODEL),'llm_state':state.get('llm_state','starting')}
     if config.DEBUG_TRACE:result.update(warm_in_flight=bool(state.get('warm_task') and not state['warm_task'].done()),last_warmed_id=state['last_warmed'][0] if state.get('last_warmed') else None)
     return result
+
+@app.get('/api/voice/config')
+async def voice_config():
+    mode=config.STT_BACKEND if config.STT_BACKEND in ('auto','browser','server') else 'browser'
+    return {'stt_backend':mode,'server_available':mode!='browser' and stt.available(),'languages':['en-IN','en-US']}
+
+@app.post('/api/stt')
+async def speech_to_text(request:Request):
+    if config.STT_BACKEND not in ('auto','server'):raise HTTPException(404,'Server speech recognition is disabled')
+    if not stt.available():raise HTTPException(503,'Local speech recognition is unavailable')
+    host=request.client.host if request.client else 'unknown';now=time.monotonic();queue=stt_limits[host]
+    while queue and queue[0]<now-60:queue.popleft()
+    if len(queue)>=10:raise HTTPException(429,'Too many speech requests; try again shortly')
+    queue.append(now)
+    if state.get('chat_active'):raise HTTPException(409,'Wait for the current answer before transcribing')
+    mime=request.headers.get('content-type','').split(';')[0].strip().lower()
+    if mime not in {'audio/webm','audio/ogg','audio/wav','audio/x-wav','audio/wave','audio/mp4','audio/mpeg'}:
+        raise HTTPException(415,'Unsupported audio format')
+    try:length=int(request.headers.get('content-length','0'))
+    except ValueError:raise HTTPException(400,'Invalid audio length')
+    if length>stt.MAX_BYTES:raise HTTPException(413,'Audio must be 2 MB or smaller')
+    data=bytearray()
+    try:
+        async for chunk in request.stream():
+            data.extend(chunk)
+            if len(data)>stt.MAX_BYTES:raise HTTPException(413,'Audio must be 2 MB or smaller')
+        try:return await asyncio.to_thread(stt.transcribe,data)
+        except stt.AudioTooLong:raise HTTPException(413,'Audio must be 15 seconds or shorter')
+        except stt.VoiceBusy:raise HTTPException(429,'Speech recognition is busy')
+        except stt.VoiceUnavailable:raise HTTPException(503,'Local speech recognition is unavailable')
+        except stt.VoiceError as exc:raise HTTPException(422,str(exc))
+    finally:
+        data.clear()
 
 @app.get('/api/metrics')
 async def metrics():
