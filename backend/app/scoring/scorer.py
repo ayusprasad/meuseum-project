@@ -4,6 +4,7 @@ import math
 import re
 import sqlite3
 from pathlib import Path
+from ..db.sqlite_util import connect_db, with_db_retry
 from ..rag.integrity import text_hash
 from ..rag.retrieve import terms
 
@@ -43,7 +44,7 @@ def context_from_trace(db_path,artifact_id,trace,record_prefix,structured_contex
     source=trace.get('original_provenance',trace) if trace['path']=='cache_hit' else trace
     web=source.get('web',{}).get('passages',[])
     if web:
-        with sqlite3.connect(f'{db_path.as_uri()}?mode=ro',uri=True) as db:
+        with connect_db(db_path, readonly=True) as db:
             pieces=[]
             for item in web:
                 row=db.execute('SELECT artifact_id,url,text,text_sha256 FROM web_documents WHERE id=?',(item['id'],)).fetchone()
@@ -60,7 +61,7 @@ def context_from_trace(db_path,artifact_id,trace,record_prefix,structured_contex
     evidence=source.get('generation',{}).get('evidence',[])
     ids=source.get('generation',{}).get('chunk_ids',[])
     if not ids or [x['id'] for x in evidence]!=ids: raise ValueError('Prompt evidence is unavailable')
-    with sqlite3.connect(f'{db_path.as_uri()}?mode=ro',uri=True) as db:
+    with connect_db(db_path, readonly=True) as db:
         placeholders=','.join('?' for _ in ids)
         rows=db.execute('SELECT id,artifact_id,text,text_sha256 FROM evidence_spans WHERE id IN ('+placeholders+')',ids).fetchall()
     indexed={row[0]:row for row in rows};parts=[]

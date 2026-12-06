@@ -141,6 +141,12 @@
 - Added `scripts/stop.ps1` (kills only this app's tracked backend/frontend PIDs, leaves Ollama unless `-StopOllama`), `scripts/start_prod.ps1` + `SERVE_FRONTEND=true` in `backend/app/main.py` (gzip, `immutable` cache on `/assets/*`, `no-cache` on `index.html`, SPA fallback for `/artifact/:id`), and `scripts/doctor.ps1` + `scripts/doctor_check.py` (verifies 200 artifacts/media/QR/SQLite integrity/889 vectors, services, config, system, ports, and logs).
 - Verified `start_prod.ps1` (SPA 200 `no-cache`, `/assets/*` gzip + `immutable`, SSE 200), `stop.ps1`, `dev.ps1` + duplicate-instance rejection (`exit=1`), and `doctor.ps1` (`healthy_exit=0`, `faulted_exit=1`). Next: Phase 3 (backend resilience + `tests/resilience/`).
 
+## Release Hardening — Phase 3 DONE (backend resilience & fuzzing)
+
+- Added `backend/app/db/sqlite_util.py` (SQLite WAL mode, `busy_timeout=5000`, locked retry, atomic `fsync` + `os.replace` file writes), `config.validate_config()` (bounds/enum validation + safe `ddgs` degradation), and atomic trace persistence (`backend/app/rag/trace.py`).
+- Hardened `backend/app/main.py`, `backend/app/rag/generate.py`, `backend/app/qr/util.py`, and `backend/app/rag/web_fallback.py`: global JSON error responses (`{code, message, detail, request_id}` + `X-Request-ID`), per-request timeouts (`504`), corrupt-index safe `503`, `45s`/first-token timeout & native Ollama 404 single reload, conservative refusal on grader failure, prompt client-disconnect cancellation releasing LLM slots, bounded FIFO LLM queue/semaphore (`queued` status & busy refusal), thread-safe LRU answer cache (`512`), SVG placeholder + WebP fallback + traversal block on `/media/*`, persistent `data/web_quota.json`, and web circuit breaker (`3` failures -> `120s` cooldown + `ddgs` fallback).
+- Added `tests/resilience/` (errors/media, Ollama faults, disconnect, bounded queue, 6-session concurrent stress, mid-write `kill` survival, web circuit breaker/hostile pages, and **4,000 seeded fuzz cases** across `/api/match`, `/api/decode-qr`, `/api/chat`, `/api/stt`). Full suite: **99 passed**. Next: Phase 4 (frontend resilience, UX polish, accessibility, performance).
+
 
 
 

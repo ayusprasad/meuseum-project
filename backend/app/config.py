@@ -1,5 +1,7 @@
+import logging
 import os
 from pathlib import Path
+
 ROOT=Path(__file__).resolve().parents[2]
 DATA=ROOT/'data'
 env_file=ROOT/'.env'
@@ -8,6 +10,7 @@ if env_file.exists():
         if '=' in line and not line.lstrip().startswith('#'):
             key,value=line.split('=',1)
             os.environ.setdefault(key.strip(),value.strip().strip('"').strip("'"))
+
 LLM_BASE_URL=os.getenv('LLM_BASE_URL','').rstrip('/')
 LLM_API_KEY=os.getenv('LLM_API_KEY','')
 LLM_MODEL=os.getenv('LLM_MODEL','')
@@ -30,8 +33,33 @@ WEB_TOP_RESULTS=min(5,max(1,int(os.getenv('WEB_TOP_RESULTS','5'))))
 WEB_ALLOW_DOMAINS=tuple(x.strip().lower().lstrip('*.') for x in os.getenv('WEB_ALLOW_DOMAINS','wikipedia.org,britannica.com,edu,gov,artmuseum.org,museum.org,clevelandart.org,metmuseum.org,si.edu,nga.gov').split(',') if x.strip())
 WEB_BLOCK_DOMAINS=tuple(x.strip().lower().lstrip('*.') for x in os.getenv('WEB_BLOCK_DOMAINS','facebook.com,instagram.com,reddit.com,tiktok.com,x.com,twitter.com,quora.com,pinterest.com,stackoverflow.com,stackexchange.com,ehow.com,answers.com,buzzfeed.com').split(',') if x.strip())
 WEB_SEARCH_API_KEY=os.getenv('WEB_SEARCH_API_KEY','')
-CORS_ORIGINS=os.getenv('CORS_ORIGINS','http://localhost:5173,http://127.0.0.1:5173').split(',')
+CORS_ORIGINS=[x.strip() for x in os.getenv('CORS_ORIGINS','http://localhost:5173,http://127.0.0.1:5173').split(',') if x.strip()]
 
 STT_BACKEND=os.getenv('STT_BACKEND','auto').lower()
 STT_MODEL=os.getenv('STT_MODEL','tiny.en')
 SERVE_FRONTEND=os.getenv('SERVE_FRONTEND','false').lower()=='true'
+
+REQUEST_TIMEOUT_S=float(os.getenv('REQUEST_TIMEOUT_S','30'))
+FIRST_TOKEN_TIMEOUT_S=float(os.getenv('FIRST_TOKEN_TIMEOUT_S','35'))
+MAX_CONCURRENT_LLM=max(1,int(os.getenv('MAX_CONCURRENT_LLM','2')))
+MAX_LLM_QUEUE=max(1,int(os.getenv('MAX_LLM_QUEUE','8')))
+WEB_DAILY_QUOTA=max(1,int(os.getenv('WEB_DAILY_QUOTA','80')))
+
+
+def validate_config():
+    """Validate configuration ranges and degrade misconfigured optional keys safely."""
+    global WEB_SEARCH_PROVIDER
+    log = logging.getLogger('museum')
+    if not (0.0 <= T_VERY_LOW < T_LOW < T_HIGH <= 1.0):
+        raise ValueError(f'Invalid CRAG thresholds: require 0 <= T_VERY_LOW ({T_VERY_LOW}) < T_LOW ({T_LOW}) < T_HIGH ({T_HIGH}) <= 1.')
+    if CONTEXT_BUDGET <= 0 or BROAD_CONTEXT_BUDGET < CONTEXT_BUDGET:
+        raise ValueError(f'Invalid context budgets: CONTEXT_BUDGET={CONTEXT_BUDGET}, BROAD_CONTEXT_BUDGET={BROAD_CONTEXT_BUDGET}.')
+    if WEB_TOTAL_BUDGET_S <= 0 or WEB_FETCH_TIMEOUT_S <= 0 or WEB_MAX_BYTES <= 0:
+        raise ValueError('WEB_TOTAL_BUDGET_S, WEB_FETCH_TIMEOUT_S, and WEB_MAX_BYTES must be positive.')
+    if STT_BACKEND not in ('auto', 'browser', 'server'):
+        raise ValueError(f"Invalid STT_BACKEND '{STT_BACKEND}'; expected auto, browser, or server.")
+    if WEB_SEARCH_PROVIDER not in ('ddgs', 'tavily', 'brave'):
+        raise ValueError(f"Invalid WEB_SEARCH_PROVIDER '{WEB_SEARCH_PROVIDER}'; expected ddgs, tavily, or brave.")
+    if ENABLE_WEB_FALLBACK and WEB_SEARCH_PROVIDER in ('tavily', 'brave') and not WEB_SEARCH_API_KEY:
+        log.warning("WEB_SEARCH_PROVIDER='%s' configured without WEB_SEARCH_API_KEY; degrading to 'ddgs'", WEB_SEARCH_PROVIDER)
+        WEB_SEARCH_PROVIDER = 'ddgs'

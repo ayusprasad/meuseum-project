@@ -6,6 +6,7 @@ observations is a failure, not evidence that a vector search happened.
 import hashlib
 import sqlite3
 import time
+from ..db.sqlite_util import connect_db, with_db_retry
 
 
 def text_hash(text):
@@ -48,8 +49,8 @@ def pre_generation_gate(db_path, artifact_id, vector, prompt, chunks, context=No
     database_ok = hashes_ok = prompt_ok = context_ok = True
     try:
         # Opening the database read-only prevents a typo from creating an empty DB.
-        with sqlite3.connect(f'{db_path.as_uri()}?mode=ro', uri=True) as db:
-            rows=db.execute('SELECT page,section,text FROM chunks WHERE artifact_id=?',(artifact_id,)).fetchall()
+        with connect_db(db_path, readonly=True) as db:
+            rows=with_db_retry(lambda: db.execute('SELECT page,section,text FROM chunks WHERE artifact_id=?',(artifact_id,)).fetchall())
             parents={chunk_id(artifact_id,page,section,text):text for page,section,text in rows}
             span_ids=[item.get('id') for item in chunks if item.get('kind')=='span']
             span_rows={}
@@ -80,7 +81,7 @@ def pre_generation_gate(db_path, artifact_id, vector, prompt, chunks, context=No
     web_ok=True
     if web_docs:
         try:
-            with sqlite3.connect(f'{db_path.as_uri()}?mode=ro',uri=True) as db:
+            with connect_db(db_path, readonly=True) as db:
                 for item in web_docs:
                     row=db.execute('SELECT artifact_id,url,text,text_sha256,fetched_at,request_id FROM web_documents WHERE id=?',(item.get('id'),)).fetchone()
                     expected=tuple(item.get(k) for k in ('artifact_id','url','text','text_sha256','fetched_at','request_id'))

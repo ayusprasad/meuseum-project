@@ -1,8 +1,9 @@
+import asyncio
 import contextvars
 import json
 import hashlib
-import re
 import httpx
+import time
 from urllib.parse import urlsplit
 from .. import config
 
@@ -19,7 +20,7 @@ def _count():
     if stats is not None: stats['llm_calls']=stats.get('llm_calls',0)+1
 
 def _provider_error(error):
-    if isinstance(error,httpx.TimeoutException): return ProviderError('The language model timed out. Please retry.')
+    if isinstance(error,(httpx.TimeoutException,asyncio.TimeoutError)): return ProviderError('The language model timed out. Please retry.')
     if isinstance(error,httpx.HTTPStatusError):
         code=error.response.status_code
         if code in (401,403): return ProviderError('The language model rejected its credentials. Please check the provider configuration and retry.')
@@ -80,35 +81,64 @@ async def stream_answer(client, question, context, record_prefix=None, history=N
                       'options':{'temperature':body['temperature'],'num_predict':body['max_tokens'],'num_ctx':2048}}
     else:
         endpoint=config.LLM_BASE_URL+'/chat/completions';request_body=body
-    _count(); emitted=False; cleaner=ThinkFilter()
+    _count()
     stats=request_stats.get()
     if stats is not None: stats['generation_calls']=stats.get('generation_calls',0)+1
     if trace is not None: trace.data['llm']['used']=True
-    try:
-        async with client.stream('POST',endpoint,headers=headers,json=request_body,timeout=90) as resp:
-            resp.raise_for_status()
-            async for line in resp.aiter_lines():
-                if native:data=line.strip()
-                elif line.startswith('data:'):data=line[5:].strip()
-                else:continue
-                if data=='[DONE]': break
-                try: obj=json.loads(data)
-                except ValueError: continue
-                stats=request_stats.get()
-                if stats is not None and obj.get('model'): stats['response_model']=obj['model']
-                if stats is not None and native and obj.get('done'):
-                    stats['native_timing']={k:obj.get(k) for k in ('prompt_eval_count','prompt_eval_duration','load_duration','eval_count','eval_duration','total_duration')}
-                    stats['usage']={'prompt_tokens':obj.get('prompt_eval_count'),'completion_tokens':obj.get('eval_count')}
-                    stats['finish_reason']=obj.get('done_reason')
-                if stats is not None and isinstance(obj.get('usage'),dict): stats['usage']=obj['usage']
-                try: token=(obj.get('message',{}).get('content') if native else obj['choices'][0]['delta'].get('content')) or ''
-                except (KeyError,IndexError,TypeError): continue
-                clean=cleaner.feed(token)
-                if clean: emitted=True;yield clean
-        rest=cleaner.feed('',final=True)
-        if rest: emitted=True;yield rest
-        if not emitted: raise ProviderError('The language model returned an empty answer. Please retry.')
-    except httpx.HTTPError as exc: raise _provider_error(exc) from exc
+
+    max_attempts=2 if native else 1
+    for attempt in range(max_attempts):
+        emitted=False; cleaner=ThinkFilter()
+        started=time.monotonic()
+        first_timeout=getattr(config,'FIRST_TOKEN_TIMEOUT_S',35.0)
+        try:
+            async with client.stream('POST',endpoint,headers=headers,json=request_body,timeout=90) as resp:
+                resp.raise_for_status()
+                lines_iter=resp.aiter_lines()
+                while True:
+                    try:
+                        if not emitted:
+                            remaining=max(0.1,first_timeout-(time.monotonic()-started))
+                            line=await asyncio.wait_for(lines_iter.__anext__(),timeout=remaining)
+                        else:
+                            line=await lines_iter.__anext__()
+                    except StopAsyncIteration:
+                        break
+                    except asyncio.TimeoutError as exc:
+                        raise ProviderError('The language model took too long to start answering. Please retry.') from exc
+                    if native:data=line.strip()
+                    elif line.startswith('data:'):data=line[5:].strip()
+                    else:continue
+                    if data=='[DONE]': break
+                    try: obj=json.loads(data)
+                    except ValueError: continue
+                    if not isinstance(obj,dict): continue
+                    if obj.get('error'): raise ProviderError('The language model returned an error. Please retry.')
+                    stats=request_stats.get()
+                    if stats is not None and obj.get('model'): stats['response_model']=obj['model']
+                    if stats is not None and native and obj.get('done'):
+                        stats['native_timing']={k:obj.get(k) for k in ('prompt_eval_count','prompt_eval_duration','load_duration','eval_count','eval_duration','total_duration')}
+                        stats['usage']={'prompt_tokens':obj.get('prompt_eval_count'),'completion_tokens':obj.get('eval_count')}
+                        stats['finish_reason']=obj.get('done_reason')
+                    if stats is not None and isinstance(obj.get('usage'),dict): stats['usage']=obj['usage']
+                    try: token=(obj.get('message',{}).get('content') if native else obj['choices'][0]['delta'].get('content')) or ''
+                    except (KeyError,IndexError,TypeError,AttributeError): continue
+                    clean=cleaner.feed(token)
+                    if clean: emitted=True;yield clean
+            rest=cleaner.feed('',final=True)
+            if rest: emitted=True;yield rest
+            if not emitted: raise ProviderError('The language model returned an empty answer. Please retry.')
+            return
+        except httpx.HTTPStatusError as exc:
+            if native and not emitted and attempt==0 and exc.response.status_code in (404,500,503):
+                # Attempt one silent model reload if Ollama evicted/unloaded the local model.
+                try:
+                    await client.post(endpoint,headers=headers,json={'model':config.LLM_MODEL,'messages':[{'role':'user','content':'ready'}],'stream':False,'keep_alive':'24h','options':{'num_predict':1}},timeout=30)
+                    continue
+                except httpx.HTTPError:
+                    pass
+            raise _provider_error(exc) from exc
+        except httpx.HTTPError as exc: raise _provider_error(exc) from exc
 
 async def warm_prefix(client, prefix):
     """Prime the same stable message prefix used by stream_answer."""

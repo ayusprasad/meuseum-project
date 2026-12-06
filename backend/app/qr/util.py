@@ -1,7 +1,10 @@
 from io import BytesIO
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
-from PIL import Image, ImageOps, ImageFilter
+from PIL import Image, ImageOps
 import zxingcpp
+
+Image.MAX_IMAGE_PIXELS = 25000000
+
 
 def normalize(value: str) -> str:
     value = value.strip().lower()
@@ -12,10 +15,15 @@ def normalize(value: str) -> str:
         return urlunsplit((parts.scheme, parts.netloc, parts.path.rstrip('/'), urlencode(query), ''))
     return value.rstrip('/')
 
+
 def decode_image(data: bytes):
+    if not data:
+        raise ValueError('Empty image')
     with Image.open(BytesIO(data)) as img:
-        if img.width * img.height > 25000000:
-            raise ValueError('Image dimensions are too large')
+        if img.width * img.height > 25000000 or img.width <= 0 or img.height <= 0:
+            raise ValueError('Image dimensions are invalid or too large')
+        if getattr(img, 'is_animated', False) or getattr(img, 'n_frames', 1) > 1:
+            img.seek(0)
         img.load()
         img = ImageOps.exif_transpose(img).convert('RGB')
         variants = [img, ImageOps.grayscale(img), ImageOps.autocontrast(ImageOps.grayscale(img))]
@@ -27,11 +35,14 @@ def decode_image(data: bytes):
                 return found[0].text
     return None
 
+
 def match(payload, index):
+    if not isinstance(payload, str) or '\x00' in payload:
+        return None
     key = normalize(payload)
     if key in index:
         return index[key]
     if len(key) < 12:
         return None
-    values = {v for k,v in index.items() if k.startswith(key)}
+    values = {v for k, v in index.items() if k.startswith(key)}
     return next(iter(values)) if len(values) == 1 else None
