@@ -5,6 +5,7 @@ observations is a failure, not evidence that a vector search happened.
 """
 import hashlib
 import sqlite3
+import time
 
 
 def text_hash(text):
@@ -27,7 +28,7 @@ def chunk_reference(artifact_id, chunk):
     }
 
 
-def pre_generation_gate(db_path, artifact_id, vector, prompt, chunks, context=None):
+def pre_generation_gate(db_path, artifact_id, vector, prompt, chunks, context=None, web_docs=None):
     """Validate prompt evidence and parent chunks against fresh SQLite reads.
 
     Sentence spans must have their own persisted ID and hash, and their parent
@@ -42,7 +43,8 @@ def pre_generation_gate(db_path, artifact_id, vector, prompt, chunks, context=No
     check('vector_artifact_filter', vector.get('artifact_id') == artifact_id)
     check('vector_hits_nonempty', bool(vector.get('hits')))
     context=prompt if context is None else context
-    check('context_nonempty', bool(chunks) and bool(context.strip()))
+    web_docs=web_docs or []
+    check('context_nonempty', bool(chunks or web_docs) and bool(context.strip()))
     database_ok = hashes_ok = prompt_ok = context_ok = True
     try:
         # Opening the database read-only prevents a typo from creating an empty DB.
@@ -75,6 +77,16 @@ def pre_generation_gate(db_path, artifact_id, vector, prompt, chunks, context=No
                 context_ok &= bool(text) and text in context
     except (sqlite3.Error, OSError, ValueError, TypeError):
         database_ok = False
+    web_ok=True
+    if web_docs:
+        try:
+            with sqlite3.connect(f'{db_path.as_uri()}?mode=ro',uri=True) as db:
+                for item in web_docs:
+                    row=db.execute('SELECT artifact_id,url,text,text_sha256,fetched_at,request_id FROM web_documents WHERE id=?',(item.get('id'),)).fetchone()
+                    expected=tuple(item.get(k) for k in ('artifact_id','url','text','text_sha256','fetched_at','request_id'))
+                    web_ok &= bool(row and tuple(row)==expected and item.get('artifact_id')==artifact_id and text_hash(item.get('text',''))==item.get('text_sha256') and item.get('text','') in prompt and item.get('text','') in context and 0 <= time.time()-item.get('fetched_at',0) <= 86400)
+        except (sqlite3.Error,OSError,TypeError):web_ok=False
+        check('web_registry_and_prompt_match',web_ok)
     check('chunk_database_match', database_ok)
     check('chunk_hashes_match', hashes_ok)
     check('chunk_text_in_prompt', prompt_ok)

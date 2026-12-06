@@ -37,6 +37,22 @@ def support(sentence,context,threshold=THRESHOLD):
 def context_from_trace(db_path,artifact_id,trace,record_prefix,structured_context):
     if trace['path']=='structured_fast_path': return structured_context
     source=trace.get('original_provenance',trace) if trace['path']=='cache_hit' else trace
+    web=source.get('web',{}).get('passages',[])
+    if web:
+        with sqlite3.connect(f'{db_path.as_uri()}?mode=ro',uri=True) as db:
+            pieces=[]
+            for item in web:
+                row=db.execute('SELECT artifact_id,url,text,text_sha256 FROM web_documents WHERE id=?',(item['id'],)).fetchone()
+                if not row or row[0]!=artifact_id or row[1]!=item['url'] or row[3]!=item['text_sha256'] or text_hash(row[2])!=row[3]:raise ValueError('Web evidence changed')
+                pieces.append(row[2])
+            local_ids=source.get('generation',{}).get('chunk_ids',[])
+            evidence=source.get('generation',{}).get('evidence',[])
+            if [x['id'] for x in evidence]!=local_ids:raise ValueError('Museum evidence unavailable')
+            for item in evidence:
+                row=db.execute('SELECT artifact_id,text,text_sha256 FROM evidence_spans WHERE id=?',(item['id'],)).fetchone()
+                if not row or row[0]!=artifact_id or row[2]!=item['text_sha256'] or text_hash(row[1])!=row[2]:raise ValueError('Museum evidence changed')
+                pieces.append(row[1])
+        return record_prefix+'\n'+'\n'.join(pieces)
     evidence=source.get('generation',{}).get('evidence',[])
     ids=source.get('generation',{}).get('chunk_ids',[])
     if not ids or [x['id'] for x in evidence]!=ids: raise ValueError('Prompt evidence is unavailable')
@@ -53,13 +69,14 @@ def context_from_trace(db_path,artifact_id,trace,record_prefix,structured_contex
 def score_answer(db_path,artifact_id,question,answer,trace,record_prefix,structured_context,reason=None,reranker=None):
     path=trace['path'];refused=path in ('refusal_no_llm','refusal_with_llm')
     source=trace.get('original_provenance',trace) if path=='cache_hit' else trace
-    sources={'museum': sorted({x['page'] for x in source.get('generation',{}).get('evidence',[])}) if path in ('corrective_rag_local','cache_hit') else [],
+    sources={'museum': sorted({x['page'] for x in source.get('generation',{}).get('evidence',[])}) if path in ('corrective_rag_local','corrective_rag_web','cache_hit') else [],
              'web':trace.get('web',{}).get('urls',[]),'structured':path=='structured_fast_path'}
     if refused:
         return {'status':'ready','method':METHOD,'calibrated':False,'faithfulness':100,'estimated_accuracy':None,
                 'refusal':{'refused':True,'reason_code':reason or 'not_in_records'},'unsupported_claims':[],
                 'sentence_support':[],'sources':sources,'note':'No factual claims scored for this refusal.'}
     context=context_from_trace(db_path,artifact_id,trace,record_prefix,structured_context)
+    if path=='corrective_rag_web':answer=re.sub(r"^This isn't in the museum's records; based on web sources:\s*",'',answer,flags=re.I)
     items=[support(s,context) for s in sentences(answer)]
     if not items:raise ValueError('Answer has no scoreable sentences')
     faith=round(100*sum(x['supported'] for x in items)/len(items))
@@ -78,7 +95,7 @@ def score_answer(db_path,artifact_id,question,answer,trace,record_prefix,structu
     coverage=(sum(' '+normalize(e)+' ' in ' '+normalize(context)+' ' for e in key_entities)/len(key_entities)) if key_entities else (len(qw & cw)/len(qw) if qw else 0)
     source=trace.get('original_provenance',trace) if path=='cache_hit' else trace
     used_parents={x.get('parent_id',x['id']) for x in source.get('generation',{}).get('evidence',[])}
-    rerank=max((x['score'] for x in source.get('reranker_scores',[]) if x['chunk_id'] in used_parents),default=0)
+    rerank=max([x['score'] for x in source.get('reranker_scores',[]) if x['chunk_id'] in used_parents]+[x.get('reranker_score',0) for x in source.get('web',{}).get('passages',[])],default=0)
     label=source.get('crag_label');label_value={'CORRECT':1,'AMBIGUOUS':0.5,'INCORRECT':0}.get(label,1 if path=='structured_fast_path' else 0.5)
     path_value=1 if path=='structured_fast_path' else .75
     accuracy=round(max(0,min(100,100*(.50*faith/100+.15*rerank+.10*relevance+.10*coverage+.10*label_value+.05*path_value))))

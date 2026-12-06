@@ -10,7 +10,7 @@ from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from . import config
-from .qr.util import decode_image, match
+from .qr.util import decode_image, match, normalize
 from .rag.crag import plan, groundedness
 from .rag.generate import stream_answer, fast_json, warm_prefix, ProviderError, request_stats, build_messages
 from .rag.context import artifact_prefix,select_verified_context,is_broad,token_count
@@ -20,7 +20,7 @@ from .rag.trace import PipelineTrace, append_trace, find_trace
 from .scoring.scorer import score_answer, METHOD as SCORING_METHOD
 from .scoring.worker import ScoringWorker
 from .rag.structured import structured_answer
-from .rag.web_fallback import search as search_web
+from .rag.web_fallback import search_web, init_registry, on_topic, OFF_TOPIC, tier2_plan
 
 log=logging.getLogger('museum')
 state={}; limits=defaultdict(deque)
@@ -33,6 +33,7 @@ async def lifespan(app):
     chunks=defaultdict(list)
     for row in db.execute('SELECT * FROM chunks ORDER BY rowid'): chunks[row['artifact_id']].append(dict(row))
     spans=materialize_spans(db,chunks)
+    init_registry(db)
     db.close(); index={}; duplicates=set()
     for ident,r in records.items():
         key=r['normalized']
@@ -40,6 +41,11 @@ async def lifespan(app):
         if key in index and index[key]!=ident: duplicates.add(key)
         else: index[key]=ident
     for key in duplicates: index.pop(key,None)
+    qr_urls=set()
+    for record in records.values():
+        payload=record.get('payload') or ''
+        qr_urls.add(normalize(payload))
+        qr_urls.update(normalize(x.rstrip('.,;)')) for x in re.findall(r'https?://[^\s<>\"\']+',payload,re.I))
     models=None
     if config.ENABLE_LOCAL_MODELS:
         from .rag.local_models import LocalModels
@@ -55,7 +61,7 @@ async def lifespan(app):
             log.info('Int8 scoring relevance model unavailable; lexical relevance will be used')
     from urllib.parse import urlsplit
     local_provider=urlsplit(config.LLM_BASE_URL).hostname in {'localhost','127.0.0.1','::1'}
-    state.update(records=records,chunks=chunks,spans=spans,index=index,models=models,scoring=ScoringWorker(),scoring_relevance=scoring_relevance,client=httpx.AsyncClient(limits=httpx.Limits(max_keepalive_connections=20),trust_env=not local_provider),cache={},metrics={'chat_requests':0,'cache_eligible':0,'cache_hits':0},llm_state='not configured',chat_active=0,warm_task=None,last_warmed=None)
+    state.update(records=records,chunks=chunks,spans=spans,index=index,qr_urls=qr_urls,models=models,scoring=ScoringWorker(),scoring_relevance=scoring_relevance,client=httpx.AsyncClient(limits=httpx.Limits(max_keepalive_connections=20),trust_env=not local_provider),cache={},metrics={'chat_requests':0,'cache_eligible':0,'cache_hits':0},llm_state='not configured',chat_active=0,warm_task=None,last_warmed=None)
     if config.LLM_BASE_URL and config.LLM_MODEL:
         state['llm_state']='warming'
         try:
@@ -97,6 +103,7 @@ class Chat(BaseModel):
     question:str=Field(min_length=1,max_length=2000)
     history:list[ChatTurn]=Field(default_factory=list,max_length=12)
     session_id:str=Field(default='',max_length=100)
+    allow_web:bool=True
 
 @app.get('/api/health')
 async def health():
@@ -184,7 +191,7 @@ async def chat(body:Chat):
         t=trace.data
         answer=''; stats={'llm_calls':0}; context_token=request_stats.set(stats); started=time.perf_counter()
         state['metrics']['chat_requests']+=1
-        error=False; result=None; original_branch=None; corrective='none'; retrieval_ms=0; context=''; pages=[]; cache_key=None; off_topic=False
+        error=False; result=None; original_branch=None; corrective='none'; retrieval_ms=0; context=''; pages=[]; cache_key=None; off_topic=False; web_docs=[]; web_failure=None
         def mark_first():
             if 'ttft_ms' not in stats: stats['ttft_ms']=round((time.perf_counter()-started)*1000,2)
         def status(branch,source_pages,**extra):
@@ -222,14 +229,47 @@ async def chat(body:Chat):
                 original_branch=result['branch']; budget=config.BROAD_CONTEXT_BUDGET if is_broad(question) else config.CONTEXT_BUDGET
                 context,pages,selected=select_verified_context(body.artifact_id,question,result['ranked'],budget,trace,state['spans'])
                 yield status(original_branch,pages if original_branch!='INCORRECT' else [],tentative=original_branch!='CORRECT')
-                off_topic=bool(re.search(r'\b(?:weather|horoscope|stock price|football score|write (?:me )?a poem|recipe|bitcoin)\b',visitor_question,re.I)) and not followup
+                off_topic=bool(OFF_TOPIC.search(visitor_question))
+                web_eligible=(configured and config.ENABLE_WEB_FALLBACK and body.allow_web and not off_topic and original_branch in ('INCORRECT','AMBIGUOUS') and on_topic(visitor_question,r) and t['vector_db']['queried'] and bool(t['vector_db']['hits']))
+                if web_eligible:
+                    context,pages,selected=select_verified_context(body.artifact_id,question,result['ranked'],max(50,budget//3),trace,state['spans'])
+                    web_budget=max(50,budget-token_count(context)-60)
+                    if original_branch=='INCORRECT':
+                        # Deterministic query rewrite preserves intent and uses no model call.
+                        rewritten=re.sub(r'^(?:please\s+|could you\s+|can you\s+)', '', visitor_question,flags=re.I).strip()
+                        rewritten=r['title']+' '+rewritten
+                        retry=await asyncio.to_thread(plan,rewritten,chunks,state['models'],body.artifact_id,None)
+                        if retry['branch']=='CORRECT':
+                            result=retry;context,pages,selected=select_verified_context(body.artifact_id,question,result['ranked'],budget,trace,state['spans']);web_eligible=False
+                    if web_eligible:
+                        rewritten=locals().get('rewritten',visitor_question)
+                        yield status('searching_web',pages,message='Searching the web...')
+                        if original_branch=='AMBIGUOUS':
+                            # Run same-artifact Tier-2 search alongside the web operation.
+                            try:
+                                web_result,tier2=await asyncio.wait_for(asyncio.gather(search_web(r,rewritten,body.artifact_id,t['request_id'],state['models'],budget=web_budget,blocked_urls=state['qr_urls']),asyncio.to_thread(tier2_plan,visitor_question,chunks,state['models'],trace)),timeout=config.WEB_TOTAL_BUDGET_S)
+                            except asyncio.TimeoutError:
+                                web_result={'status':'web_unreachable','provider':config.WEB_SEARCH_PROVIDER,'provider_calls':None};tier2={'branch':'AMBIGUOUS','ranked':[]}
+                            t['tier2_reranker_scores']=tier2.get('tier2_reranker_scores',[])
+                            if tier2['branch']=='CORRECT':
+                                result=tier2;context,pages,selected=select_verified_context(body.artifact_id,question,result['ranked'],max(50,budget//3),trace,state['spans'])
+                        else:web_result=await search_web(r,rewritten,body.artifact_id,t['request_id'],state['models'],budget=web_budget,blocked_urls=state['qr_urls'])
+                        if web_result.get('status')=='ok':
+                            web_docs=web_result['passages'];urls=list(dict.fromkeys(x['url'] for x in web_docs));labels={u:'W'+str(i+1) for i,u in enumerate(urls)}
+                            web_context='\n'.join('<web_source id="'+labels[x['url']]+'">'+x['text']+'</web_source>' for x in web_docs)
+                            context=context+'\n'+web_context
+                            t['web']={'used':True,'urls':urls,'provider':web_result['provider'],'query':web_result['query'],'cache_hit':web_result.get('cache_hit',False),'provider_calls':web_result.get('provider_calls',0),'attempted':True,'passages':[{k:v for k,v in x.items() if k!='text'} for x in web_docs]}
+                            if web_result.get('original_request_id'):t['web']['original_request_id']=web_result['original_request_id']
+                        else:
+                            web_failure=None if original_branch=='AMBIGUOUS' and result['branch']=='CORRECT' else web_result.get('status','web_unreachable')
+                            t['web'].update(attempted=True,provider=web_result.get('provider',config.WEB_SEARCH_PROVIDER),query=web_result.get('query'),provider_calls=web_result.get('provider_calls',0),failure=web_result.get('status'))
                 gate_ok=True
                 # Gate before any grader, rewrite, or generation call. Only the exact
                 # selected persisted text is allowed into the model prompt.
                 if configured and not off_topic:
                     messages=build_messages(visitor_question,context,artifact_prefix(r),[x.model_dump() for x in body.history[-8:]])
                     gate_started=time.perf_counter()
-                    t['integrity']=pre_generation_gate(config.DATA/'museum.db',body.artifact_id,t['vector_db'],messages[-1]['content'],selected,context=context)
+                    t['integrity']=pre_generation_gate(config.DATA/'museum.db',body.artifact_id,t['vector_db'],messages[-1]['content'],selected,context=context,web_docs=web_docs)
                     fits=token_count(messages[0]['content'])+token_count(messages[1]['content'])+200 <= 2048
                     t['integrity']['checks'].append({'name':'prompt_fits_model_context','ok':fits})
                     t['integrity']['passed']=t['integrity']['passed'] and fits
@@ -241,12 +281,12 @@ async def chat(body:Chat):
                 if not gate_ok:
                     t['path']='refusal_no_llm'; corrective='integrity gate refused'
                     answer="I can't verify the museum evidence for that answer. Please try another question."
-                elif off_topic or result['score']<config.T_VERY_LOW:
+                elif off_topic or (result['score']<config.T_VERY_LOW and not web_docs):
                     t['path']='refusal_no_llm'; corrective='off-topic or very low confidence'
                     answer="I don't know; the museum records available for this object don't cover that question."
                 else:
                     cache_key=(body.artifact_id,question.casefold())
-                    cached=state['cache'].get(cache_key) if configured and not followup and config.ENABLE_ANSWER_CACHE else None
+                    cached=state['cache'].get(cache_key) if configured and not followup and config.ENABLE_ANSWER_CACHE and not web_docs and not web_failure else None
                     if configured and not followup and config.ENABLE_ANSWER_CACHE:
                         state['metrics']['cache_eligible']+=1
                         if cached:state['metrics']['cache_hits']+=1
@@ -261,11 +301,13 @@ async def chat(body:Chat):
                             t['path']='cache_hit';t['original_request_id']=cached['request_id'];t['source']='museum record'
                             t['original_provenance']=cached['provenance'];answer=cached['answer'];pages=cached['pages']
                     else:
-                        branch=result['branch']
-                        if configured and branch=='AMBIGUOUS':
+                        branch='CORRECT' if web_docs else result['branch']
+                        if web_failure:
+                            branch='INCORRECT';corrective=web_failure
+                        if configured and branch=='AMBIGUOUS' and not web_failure:
                             grade=await fast_json(state['client'],'Decide whether the museum context contains evidence sufficient to answer the question. Return {"supported": true or false}.',{'question':question,'context':context})
                             branch='CORRECT' if grade and grade.get('supported') is True else 'INCORRECT'; corrective='LLM graded'
-                        elif configured and branch=='INCORRECT':
+                        elif configured and branch=='INCORRECT' and not web_failure:
                             rewrite=await fast_json(state['client'],'Rewrite this question once for searching the museum record. Preserve its intent. Return {"question": string}.',{'question':question,'artifact':r['title']})
                             if rewrite and isinstance(rewrite.get('question'),str) and rewrite['question'].strip():
                                 # This branch remains a conservative refusal; web is reserved for Part 3.
@@ -274,25 +316,31 @@ async def chat(body:Chat):
                             t['path']='refusal_with_llm' if stats['llm_calls'] else 'refusal_no_llm'
                             answer="I don't know; the museum records available for this object don't cover that question."
                         elif configured:
-                            t['path']='corrective_rag_local';t['source']='museum record'
+                            t['path']='corrective_rag_web' if web_docs else 'corrective_rag_local';t['source']='web and museum records' if web_docs else 'museum record'
+                            if web_docs:
+                                answer="This isn't in the museum's records; based on web sources: "+' '.join('[W'+str(i+1)+']' for i in range(len(t['web']['urls'])))+' ';mark_first();yield event('token',answer)
+                            generated_answer=''
                             async for token in stream_answer(state['client'],visitor_question,context,record_prefix=artifact_prefix(r),history=[x.model_dump() for x in body.history[-8:]],trace=trace):
-                                answer+=token;mark_first();yield event('token',token)
-                            checks=post_generation_check(stats,answer)
+                                generated_answer+=token;answer+=token;mark_first();yield event('token',token)
+                            checks=post_generation_check(stats,generated_answer)
+                            if web_docs:
+                                cited=re.findall(r'\[W([1-9]\d*)\]',answer)
+                                checks.append({'name':'valid_web_citations','ok':bool(cited) and all(int(n)<=len(t['web']['urls']) for n in cited)})
                             t['integrity']['checks'].extend(checks)
                             t['integrity']['passed']=t['integrity']['passed'] and all(c['ok'] for c in checks)
                             if not t['integrity']['passed']:
                                 raise ResponseIntegrityError('The language model response could not be verified. Please retry.')
                             state['llm_state']='warm'
-                            if answer and not followup and config.ENABLE_ANSWER_CACHE:
+                            if answer and not followup and config.ENABLE_ANSWER_CACHE and not web_docs:
                                 if len(state['cache'])>=512: state['cache'].pop(next(iter(state['cache'])))
                                 state['cache'][cache_key]={'answer':answer,'pages':pages,'request_id':t['request_id'],
                                     'context':context,'chunks':copy.deepcopy(selected),
                                     'provenance':{'vector_db':t['vector_db'].copy(),'generation':t['generation'].copy(),'integrity':t['integrity'].copy()}}
                         else:
                             t['path']='refusal_no_llm'; answer="I can't verify the museum evidence for that answer. Please try another question."
-                if t['path']!='corrective_rag_local':
+                if t['path'] not in ('corrective_rag_local','corrective_rag_web'):
                     mark_first();yield event('token',answer)
-                yield event('sources',pages if t['path'] in ('corrective_rag_local','cache_hit') else [])
+                yield event('sources',pages if t['path'] in ('corrective_rag_local','corrective_rag_web','cache_hit') else [])
             check=await asyncio.to_thread(groundedness,answer,context+' '+artifact_prefix(r)+' '+' '.join(map(str,pages))) if answer else {'ok':True}
         except ProviderError as exc:
             error=True;check={'ok':False,'note':'Provider error'}
@@ -316,7 +364,7 @@ async def chat(body:Chat):
             t['llm_calls']=stats['llm_calls'];t['ttft_ms']=stats.get('ttft_ms');t['status_ms']=stats.get('status_ms');t['retrieval_ms']=round(retrieval_ms,2)
             if t['path'] is None:t['path']='refusal_with_llm' if stats['llm_calls'] else 'refusal_no_llm'
             if t['path'] in ('refusal_no_llm','refusal_with_llm'):
-                t['refusal_reason']='off_topic' if off_topic else ('low_confidence' if corrective in ('integrity gate refused','off-topic or very low confidence') else 'not_in_records')
+                t['refusal_reason']='off_topic' if off_topic else (web_failure if web_failure else ('low_confidence' if corrective in ('integrity gate refused','off-topic or very low confidence') else 'not_in_records'))
             t['scoring']={'method':SCORING_METHOD,'calibrated':False}
             if not error and cache_key is not None:
                 entry=state['cache'].get(cache_key)

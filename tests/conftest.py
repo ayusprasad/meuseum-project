@@ -9,10 +9,11 @@ def traced_plan(monkeypatch):
         def plan(question,chunks,models,ident,trace):
             row=next(c for c in chunks if c.get('section') != 'details')
             ref=chunk_reference(ident,row)
-            trace.data['vector_db'].update(queried=True,artifact_id=ident,collection='fake.faiss',embedder='fake-embedder',hits=[{'chunk_id':ref['id'],'distance':0.1}] if hits else [],chunk_ids=[ref['id']] if hits else [],pages=[row['page']] if hits else [])
-            trace.data['bm25_hits']=[{'chunk_id':ref['id'],'score':1.0}]
-            trace.data['reranker_scores']=[{'chunk_id':ref['id'],'score':1.0}]
-            trace.data['crag_label']=branch
+            if trace is not None:
+                trace.data['vector_db'].update(queried=True,artifact_id=ident,collection='fake.faiss',embedder='fake-embedder',hits=[{'chunk_id':ref['id'],'distance':0.1}] if hits else [],chunk_ids=[ref['id']] if hits else [],pages=[row['page']] if hits else [])
+                trace.data['bm25_hits']=[{'chunk_id':ref['id'],'score':1.0}]
+                trace.data['reranker_scores']=[{'chunk_id':ref['id'],'score':1.0}]
+                trace.data['crag_label']=branch
             return {'branch':branch,'score':0.5,'context':'','pages':[row['page']],'ranked':[(1.0,row)]}
         monkeypatch.setattr(main,'plan',plan)
     return install

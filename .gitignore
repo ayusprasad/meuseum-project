@@ -18,3 +18,5 @@ data/traces.jsonl*
 data/*.y4m
 data/unknown-qr.png
 docs/*.log
+
+vendor_web/

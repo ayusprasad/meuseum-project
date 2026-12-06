@@ -1,0 +1,41 @@
+{
+  "n": 18,
+  "summary": {
+    "AMBIGUOUS": {
+      "n": 2,
+      "ttft_p50_ms": 1531.51,
+      "ttft_p95_ms": 1775.95,
+      "total_p50_ms": 1549.08,
+      "llm_calls": [
+        1
+      ]
+    },
+    "CORRECT": {
+      "n": 4,
+      "ttft_p50_ms": 1972.15,
+      "ttft_p95_ms": 2200.75,
+      "total_p50_ms": 7087.56,
+      "llm_calls": [
+        1
+      ]
+    },
+    "INCORRECT": {
+      "n": 6,
+      "ttft_p50_ms": 183.95,
+      "ttft_p95_ms": 239.03,
+      "total_p50_ms": 199.99,
+      "llm_calls": [
+        0
+      ]
+    },
+    "structured_fast_path": {
+      "n": 6,
+      "ttft_p50_ms": 0.4,
+      "ttft_p95_ms": 1.03,
+      "total_p50_ms": 40.94,
+      "llm_calls": [
+        0
+      ]
+    }
+  }
+}

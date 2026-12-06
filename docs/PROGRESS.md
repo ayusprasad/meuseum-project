@@ -80,3 +80,25 @@
 
 - Implement CRAG-controlled internet retrieval with the configured master switch, per-visitor consent, off-topic gate, bounded concurrent provider and safe page fetches, private-address/redirect blocking, injection handling, source registration and citation provenance.
 - Preserve Part 1 integrity and Part 2 scoring by registering immutable web passages and scoring against the exact passages placed in the prompt. Add mocked safety tests and the requested live smoke or report it as skipped if offline.
+
+## Part 3 DONE (verified with mocks; live web SKIPPED)
+
+- Added the consent-controlled CRAG web action, DDGS/Tavily/Brave adapters, concurrent same-artifact Tier-2 retrieval for ambiguous cases, bounded fetching, extraction, reranking and SQLite passage/cache provenance. The pre-generation gate rechecks the web registry and exact prompt text; scoring reads registered passages. The application names verified source IDs in the answer preface; an invalid model-generated web citation produces an error. The desktop/mobile web-answer UI, toggle, status and safe source links were checked with mocked SSE and screenshots were inspected.
+- A separate test using the real local model, a forced branch and a mocked search/page returned a verified web-path response and a ready faithfulness score of 29%; this is not a live internet result.
+- **Live web answers SKIPPED:** the first ddgs query returned no results; a DuckDuckGo backend request timed out at 5.15 s and an alternate backend timed out at 20.07 s. No keyed provider was configured or tested. Therefore the requested 10 on-topic answers, web-path faithfulness and web-path p50/p95 remain unmeasured. To try again, configure a Brave Search API key or Tavily API key as described in the README, verify connectivity, then run `python scripts/web_smoke.py --online`. `docs/web_samples.jsonl` currently contains only the five real off-topic rows below.
+- The full suite passed **79 tests** with local models disabled; this includes mocked provider, no-call consent/off-topic cases, localhost and private redirect/DNS blocks, QR-payload exclusion, injection and hidden-page filtering, network timeout/refusal, tampered passage gate, cache provenance, citation and event-order tests. The frontend build and mocked desktop/mobile browser tests passed.
+
+| Artifact | Real off-topic question | Path | Web / LLM calls | TTFT ms |
+| --- | --- | --- | --- | ---: |
+| CMA-159840 | What is the weather today? | refusal_no_llm | 0 / 0 | 777.24 |
+| CMA-128067 | Write a Python program for me. | refusal_no_llm | 0 / 0 | 165.42 |
+| CMA-128073 | What is the football score? | refusal_no_llm | 0 / 0 | 279.45 |
+| CMA-128391 | Tell me a joke. | refusal_no_llm | 0 / 0 | 251.46 |
+| CMA-124128 | What is the bitcoin price? | refusal_no_llm | 0 / 0 | 240.21 |
+
+- Local-only matched 18-request subset versus exact pre-Part-3 commit `092667b`, web disabled in both: field TTFT p50 0.40 → 0.34 ms; narrative 1820.62 → 1910.64 ms; off-topic 183.95 → 176.68 ms. Six pairs per category are too few to establish a stable change; the separate sequential runs and warm-cache differences are confounders. Raw samples: `docs/part3_baseline_latency_results.jsonl` and `docs/part3_local_latency_results.jsonl`.
+
+## Next — Part 4
+
+- Add microphone capture with browser recognition and a local server fallback, handling permissions, limits, language and low confidence. Send voice questions through the existing chat pipeline.
+- Add speech synthesis for complete answers with accessible play/pause/stop controls, mock-browser tests, and measured transcription fixtures. Real microphone, speaker and phone behavior require manual verification.
