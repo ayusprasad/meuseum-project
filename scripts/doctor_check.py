@@ -13,7 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from backend.app import config
 from backend.app.db.catalog import published
-from backend.app.qr.util import match
+from backend.app.lan import inspect_cert
+from backend.app.qr.util import decode_image, match
 from backend.app.rag.web_fallback import web_runtime_config
 from backend.app.voice import stt
 
@@ -216,6 +217,42 @@ def run_checks():
         results.append(check('recent_logs', 'WARN', f'{len(err_hits)} error line(s) in recent logs (latest: {err_hits[-1]})', 'Inspect logs/*.log and data/*-error.log'))
     else:
         results.append(check('recent_logs', 'PASS', 'No recent critical errors in logs/'))
+
+    # 5. LAN HTTPS cert, QR base URL, and LAN /api/health checks
+    lan_ip = os.getenv('DOCTOR_LAN_IP', '').strip()
+    front_port = int(os.getenv('DOCTOR_FRONTEND_PORT', '5173'))
+    miss_status = 'FAIL' if config.LAN_MODE else 'WARN'
+    cert_path = ROOT / 'certs' / 'lan-cert.pem'
+    key_path = ROOT / 'certs' / 'lan-key.pem'
+    if cert_path.is_file() and key_path.is_file():
+        cert_info = inspect_cert(cert_path, expected_ip=lan_ip or None)
+        if cert_info['valid']:
+            results.append(check('lan_cert', 'PASS', f"certs/lan-cert.pem valid for {lan_ip or 'localhost'} (expires {cert_info.get('not_after')})"))
+        else:
+            results.append(check('lan_cert', miss_status, f"certs/lan-cert.pem invalid ({cert_info['reason']}; SAN IPs={cert_info['san_ips']})", r'.\scripts\serve_lan.ps1'))
+    else:
+        results.append(check('lan_cert', miss_status, 'certs/lan-cert.pem or certs/lan-key.pem missing', r'.\scripts\serve_lan.ps1'))
+
+    if lan_ip:
+        expected_base = f'https://{lan_ip}:{front_port}'
+        cfg_base = config.UPLOAD_QR_BASE_URL.rstrip('/')
+        sample_qr = config.DATA / 'qrs' / 'CMA-101358.png'
+        decoded_sample = decode_image(sample_qr.read_bytes()) if sample_qr.is_file() else ''
+        qr_matches = cfg_base == expected_base and (decoded_sample or '').startswith(expected_base + '/artifact/')
+        if qr_matches:
+            results.append(check('lan_qr_base_url', 'PASS', f'QR base URL and PNGs match {expected_base}'))
+        else:
+            results.append(check('lan_qr_base_url', miss_status, f'UPLOAD_QR_BASE_URL={cfg_base}, sample_qr={decoded_sample} (expected {expected_base})', r'.\scripts\serve_lan.ps1'))
+
+        try:
+            lr = httpx.get(f'{expected_base}/api/health', timeout=3, verify=False)
+            lh = lr.json()
+            if lr.status_code == 200 and lh.get('artifacts') == expected_artifacts:
+                results.append(check('lan_health', 'PASS', f'{expected_base}/api/health reachable (status={lh.get("status")}, artifacts={lh.get("artifacts")})'))
+            else:
+                results.append(check('lan_health', miss_status, f'{expected_base}/api/health returned HTTP {lr.status_code}', r'.\scripts\serve_lan.ps1'))
+        except Exception:
+            results.append(check('lan_health', miss_status, f'{expected_base}/api/health not reachable', r'.\scripts\serve_lan.ps1'))
 
     return results
 

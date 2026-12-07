@@ -178,11 +178,130 @@ function Stop-ProcessTreeSafe {
     if ($TargetPid -le 0) { return }
     $proc = Get-Process -Id $TargetPid -ErrorAction SilentlyContinue
     if ($proc) {
-        & taskkill.exe /PID $TargetPid /T /F 2>$null | Out-Null
+        $prev = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            & taskkill.exe /PID $TargetPid /T /F 2>&1 | Out-Null
+        } finally {
+            $ErrorActionPreference = $prev
+        }
     }
 }
 
+function Set-EnvValues {
+    param([string]$EnvPath, [hashtable]$Updates)
+    $lines = if (Test-Path -LiteralPath $EnvPath) {
+        @(Get-Content -LiteralPath $EnvPath -Encoding UTF8)
+    } else {
+        @()
+    }
+    $remaining = [ordered]@{}
+    foreach ($k in $Updates.Keys) { $remaining[$k] = [string]$Updates[$k] }
+    $out = New-Object System.Collections.Generic.List[string]
+    foreach ($line in $lines) {
+        if ($line -match '^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=' -and $remaining.Contains($Matches[1])) {
+            $key = $Matches[1]
+            $out.Add("$key=$($remaining[$key])")
+            $remaining.Remove($key)
+        } else {
+            $out.Add($line)
+        }
+    }
+    foreach ($key in $remaining.Keys) {
+        $out.Add("$key=$($remaining[$key])")
+    }
+    $content = ($out -join "`r`n") + "`r`n"
+    [System.IO.File]::WriteAllText($EnvPath, $content, [System.Text.UTF8Encoding]::new($false))
+}
+
+function Test-IsAdministrator {
+    $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = New-Object Security.Principal.WindowsPrincipal($id)
+    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Get-OpenSslPath {
+    $cmd = Get-Command openssl -ErrorAction SilentlyContinue
+    if ($cmd -and $cmd.Source) { return $cmd.Source }
+    foreach ($candidate in @(
+        'C:\Program Files\Git\usr\bin\openssl.exe',
+        'C:\Program Files (x86)\Git\usr\bin\openssl.exe',
+        'C:\Program Files\OpenSSL-Win64\bin\openssl.exe'
+    )) {
+        if (Test-Path -LiteralPath $candidate) { return $candidate }
+    }
+    return $null
+}
+
+function Get-LanAdapterSnapshot {
+    $adapters = @{}
+    foreach ($a in @(Get-NetAdapter -ErrorAction SilentlyContinue)) {
+        $adapters[[int]$a.ifIndex] = $a
+    }
+    $routesByIf = @{}
+    foreach ($r in @(Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue)) {
+        $idx = [int]$r.InterfaceIndex
+        if (-not $routesByIf.ContainsKey($idx) -or [int]$r.RouteMetric -lt [int]$routesByIf[$idx].RouteMetric) {
+            $routesByIf[$idx] = $r
+        }
+    }
+    $ifaceMetrics = @{}
+    foreach ($ipIf in @(Get-NetIPInterface -AddressFamily IPv4 -ErrorAction SilentlyContinue)) {
+        $ifaceMetrics[[int]$ipIf.InterfaceIndex] = [int]$ipIf.InterfaceMetric
+    }
+    $items = @()
+    foreach ($addr in @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue)) {
+        if ($addr.IPAddress -like '127.*' -or $addr.IPAddress -like '169.254.*') { continue }
+        $idx = [int]$addr.InterfaceIndex
+        $ad = $adapters[$idx]
+        $rt = $routesByIf[$idx]
+        $nextHop = if ($rt) { [string]$rt.NextHop } else { '' }
+        $hasGw = [bool]($rt -and $nextHop -and $nextHop -ne '0.0.0.0')
+        $items += @{
+            name = if ($ad) { [string]$ad.Name } else { [string]$addr.InterfaceAlias }
+            description = if ($ad) { [string]$ad.InterfaceDescription } else { '' }
+            status = if ($ad) { [string]$ad.Status } else { 'Up' }
+            ip = [string]$addr.IPAddress
+            prefix_origin = [string]$addr.PrefixOrigin
+            has_default_gateway = $hasGw
+            default_gateway = $nextHop
+            route_metric = if ($rt) { [int]$rt.RouteMetric } else { 9999 }
+            interface_metric = if ($ifaceMetrics.ContainsKey($idx)) { [int]$ifaceMetrics[$idx] } else { 0 }
+        }
+    }
+    return ,$items
+}
+
+function Get-LanIpDetails {
+    param([string]$PythonExe = '', [string]$PythonPath = '')
+    $snapshot = Get-LanAdapterSnapshot
+    if ($snapshot.Count -eq 0) { return $null }
+    if ($PythonExe -and (Test-Path -LiteralPath $PythonExe)) {
+        $prevPp = $env:PYTHONPATH
+        try {
+            if ($PythonPath) { $env:PYTHONPATH = $PythonPath }
+            $jsonIn = ConvertTo-Json -InputObject $snapshot -Depth 4 -Compress
+            $out = $jsonIn | & $PythonExe -m backend.app.lan select-ip 2>$null
+            if ($LASTEXITCODE -eq 0 -and $out) {
+                $parsed = $out | ConvertFrom-Json
+                if ($parsed -and $parsed.ip) { return $parsed }
+            }
+        } catch { }
+        finally { $env:PYTHONPATH = $prevPp }
+    }
+    $ignored = 'vEthernet|WSL|Hyper-V|Docker|VirtualBox|VMware|TAP-|TUN|WireGuard|Tailscale|ZeroTier|Cisco|OpenVPN|Fortinet|VPN|Bluetooth|Loopback|Pseudo|Teredo|6to4|isatap|Wi-Fi Direct'
+    $picked = $snapshot | Where-Object {
+        $_.status -eq 'Up' -and $_.has_default_gateway -and $_.prefix_origin -ne 'WellKnown' -and ("$($_.name) $($_.description)" -notmatch $ignored)
+    } | Sort-Object {
+        $lbl = "$($_.name) $($_.description)"
+        if ($lbl -match 'wi-?fi|wlan|wireless|802\.11') { 0 } elseif ($lbl -match 'ethernet|gbe|gigabit') { 1 } else { 2 }
+    }, { $_.route_metric + $_.interface_metric } | Select-Object -First 1
+    return $picked
+}
+
 function Get-LanIpAddress {
+    $details = Get-LanIpDetails
+    if ($details -and $details.ip) { return [string]$details.ip }
     $ip = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {
         $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' -and $_.PrefixOrigin -ne 'WellKnown'
     } | Select-Object -First 1 -ExpandProperty IPAddress

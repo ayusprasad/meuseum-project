@@ -61,6 +61,31 @@ configuration, not a successful API authentication. See [OpenAI search details](
 | `.\scripts\backup.ps1` / `.\scripts\restore.ps1 -BackupZip <zip>` | Online SQLite backup plus vectors, images, QRs and uploads (`backups/`), staged restore + `doctor.ps1` check |
 | `.\scripts\verify_all.ps1` | Runs live end-to-end verification across backend, scoring, Playwright E2E, concurrency, and security -> [docs/verification_report.md](docs/verification_report.md) |
 
+### Host on your local network
+
+Expose the guide safely on your Wi-Fi/LAN behind a single HTTPS port (`:5173` by default) so visitors on phones or laptops can open it and scan QR codes with their phone camera (browsers require HTTPS for camera/microphone on non-localhost origins):
+
+```powershell
+.\scripts\serve_lan.ps1          # Detects LAN IP, generates HTTPS cert, syncs QR PNGs, sets firewall rule, starts proxy + backend
+.\scripts\serve_lan.ps1 -Stop    # Stops LAN server processes cleanly (add -Cleanup to also remove firewall rule & autostart)
+.\scripts\doctor.ps1             # Audits collection + LAN IP, 0.0.0.0 listener, firewall rule, cert SAN, QR base URL & /api/health
+```
+
+```mermaid
+flowchart LR
+  Phone["Phone / Visitor Browser<br/>(Wi-Fi LAN)"] -->|"HTTPS :5173 (0.0.0.0)"| Front["HTTPS Front Server<br/>(Vite preview + /rootCA.pem + CSP)"]
+  Front -->|"/api & /media proxy<br/>(unbuffered SSE, X-Real-IP)"| API["FastAPI Backend<br/>(127.0.0.1:8000, 1 worker)"]
+  API --> Ollama["Ollama museum-guide:1.5b<br/>(127.0.0.1:11434)"]
+  API --> Store["FAISS + BM25 + SQLite WAL<br/>(data/)"]
+```
+
+**Phone-access guide:**
+1. Connect the visitor phone to the same Wi-Fi network as this PC (avoid guest Wi-Fi or networks with AP/client isolation).
+2. Run `.\scripts\serve_lan.ps1` and scan the terminal QR code (or open the printed `https://<LAN-IP>:5173/` URL).
+3. Accept the browser certificate prompt (**Advanced -> Proceed**), or install the local Root CA once from `https://<LAN-IP>:5173/rootCA.pem` (or use `mkcert` on the host PC).
+4. Tap **Scan QR code** to scan artifact labels with the rear camera; if camera access is blocked by the browser, **Upload a QR image** and **Paste QR** on the scan page still work.
+5. On open/shared Wi-Fi (`LAN_MODE=true`), public uploads default to disabled (`UPLOAD_ENABLED=false`), `UPLOAD_REQUIRE_ADMIN_APPROVAL=true`, and admin endpoints (`/api/metrics`, `/api/trace/*`) are restricted to localhost (`ADMIN_LOCALHOST_ONLY=true`). Backend `:8000` and Ollama `:11434` bind only to `127.0.0.1`. Use `-HostIp <ip>` to override adapter auto-detection, `-Background` to return immediately, or `-Autostart` to register a login Scheduled Task.
+
 ### Fresh Clean-Clone Installation
 
 Install Python `3.12` (or `3.11+`), Node.js `20+`, `pnpm`, and Ollama (`ollama pull` / `data/Modelfile`), then:

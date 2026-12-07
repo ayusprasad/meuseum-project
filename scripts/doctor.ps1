@@ -87,6 +87,11 @@ foreach ($port in @($BackendPort, $FrontendPort)) {
 if ($rt.Python) {
     if ($rt.PythonPath) { $env:PYTHONPATH = $rt.PythonPath }
     $env:DOCTOR_BACKEND_PORT = [string]$BackendPort
+    $env:DOCTOR_FRONTEND_PORT = [string]$FrontendPort
+    $lanDetails = Get-LanIpDetails -PythonExe $rt.Python -PythonPath $rt.PythonPath
+    $lanIp = if ($lanDetails -and $lanDetails.ip) { [string]$lanDetails.ip } else { '' }
+    $env:DOCTOR_LAN_IP = $lanIp
+
     $jsonOut = & $rt.Python (Join-Path $PSScriptRoot 'doctor_check.py')
     if ($LASTEXITCODE -ne 0) {
         Report 'FAIL' 'python_checks' 'doctor_check.py failed to execute' 'Check Python dependencies and data/museum.db'
@@ -95,6 +100,50 @@ if ($rt.Python) {
         foreach ($item in $items) {
             Report $item.status $item.name $item.detail $item.fix
         }
+    }
+
+    # LAN section (host-level checks)
+    Write-Host "`n--- LAN Hosting Checks ---"
+    $envMap = Read-EnvMap -EnvPath (Join-Path $projectRoot '.env')
+    $lanMode = ($envMap['LAN_MODE'] -eq 'true')
+    $missSeverity = if ($lanMode) { 'FAIL' } else { 'WARN' }
+
+    if ($lanIp) {
+        Report 'PASS' 'lan_ip' "Detected LAN IPv4 $lanIp ($($lanDetails.name))"
+    } else {
+        Report $missSeverity 'lan_ip' 'No active Wi-Fi/Ethernet IPv4 with default gateway found' 'Connect to Wi-Fi/LAN or pass -HostIp to .\scripts\serve_lan.ps1'
+    }
+
+    $frontConns = @(Get-NetTCPConnection -LocalPort $FrontendPort -State Listen -ErrorAction SilentlyContinue)
+    $frontPublic = $frontConns | Where-Object { $_.LocalAddress -in @('0.0.0.0', '::') } | Select-Object -First 1
+    if ($frontPublic) {
+        Report 'PASS' 'lan_port_listen' "Frontend port $FrontendPort listening on $($frontPublic.LocalAddress)"
+    } elseif ($frontConns.Count -gt 0) {
+        Report $missSeverity 'lan_port_listen' "Frontend port $FrontendPort listening only on $($frontConns[0].LocalAddress)" 'Run .\scripts\serve_lan.ps1'
+    } else {
+        Report $missSeverity 'lan_port_listen' "Frontend port $FrontendPort is not listening" 'Run .\scripts\serve_lan.ps1'
+    }
+
+    $backPublic = @(Get-NetTCPConnection -LocalPort $BackendPort -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalAddress -notin @('127.0.0.1', '::1') })
+    if ($backPublic.Count -gt 0) {
+        Report 'WARN' 'lan_backend_isolation' "Backend port $BackendPort exposed on $($backPublic[0].LocalAddress)" 'Restart via .\scripts\serve_lan.ps1 so backend binds only to 127.0.0.1'
+    } else {
+        Report 'PASS' 'lan_backend_isolation' "Backend port $BackendPort is not exposed on 0.0.0.0"
+    }
+
+    $fwRule = Get-NetFirewallRule -DisplayName 'Museum Guide LAN' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($fwRule) {
+        $pf = $fwRule | Get-NetFirewallPortFilter -ErrorAction SilentlyContinue
+        $ports = if ($pf -and $pf.LocalPort) { @($pf.LocalPort) } else { @() }
+        $prof = [string]$fwRule.Profile
+        $fwOk = ($fwRule.Enabled -eq 'True') -and ($fwRule.Direction -eq 'Inbound') -and ($fwRule.Action -eq 'Allow') -and ($pf.Protocol -eq 'TCP') -and ($ports -contains "$FrontendPort") -and ($prof -match 'Private|Any') -and ($prof -match 'Public|Any')
+        if ($fwOk) {
+            Report 'PASS' 'lan_firewall' "Rule 'Museum Guide LAN' enabled for TCP $FrontendPort ($prof)"
+        } else {
+            Report $missSeverity 'lan_firewall' "Rule 'Museum Guide LAN' misconfigured (Enabled=$($fwRule.Enabled), Port=$($ports -join ','), Profile=$prof)" 'Run .\scripts\serve_lan.ps1'
+        }
+    } else {
+        Report $missSeverity 'lan_firewall' "Firewall rule 'Museum Guide LAN' not found" 'Run .\scripts\serve_lan.ps1'
     }
 }
 

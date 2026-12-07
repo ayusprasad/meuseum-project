@@ -6,9 +6,10 @@ def test_limits_cors_and_upload_validation(monkeypatch):
     monkeypatch.setattr(main,'stream_answer',warm)
     with TestClient(main.app) as client:
         main.limits.clear()
-        good=client.options('/api/match',headers={'Origin':'http://localhost:5173','Access-Control-Request-Method':'POST'})
+        allowed_origin=main.config.CORS_ORIGINS[0] if main.config.CORS_ORIGINS else 'http://localhost:5173'
+        good=client.options('/api/match',headers={'Origin':allowed_origin,'Access-Control-Request-Method':'POST'})
         bad=client.options('/api/match',headers={'Origin':'https://untrusted.example','Access-Control-Request-Method':'POST'})
-        assert good.headers.get('access-control-allow-origin')=='http://localhost:5173'
+        assert good.headers.get('access-control-allow-origin')==allowed_origin
         assert 'access-control-allow-origin' not in bad.headers
         oversized=client.post('/api/decode-qr',files={'file':('large.png',b'x'*(8*1024*1024+1),'image/png')})
         assert oversized.status_code==413
