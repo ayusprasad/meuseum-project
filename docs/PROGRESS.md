@@ -1,5 +1,12 @@
 # Progress
 
+## Presentation — DONE (docs only, 2026-12-07)
+
+- Created `docs/presentation/Museum_Guide.pptx` and `Museum_Guide.pdf`: 12 slides, 16:9, Georgia/Calibri, the app's dark green/terracotta/cream palette, native editable diagrams/tables, slide numbers and speaker notes.
+- Used existing docs, lock files, code and screenshots only. `FACT_CHECK.md` maps every figure and technical claim to its source and preserves the documented web-answer quality limitation.
+- Exported once using PowerPoint COM to PDF and 12 PNGs; inspected the single contact sheet with no visible clipping or overlap. No app changes, tests, evaluations, benchmarks or new runtime measurements were made for this docs-only task.
+- Existing unfinished camera/web work remains in the working tree and is excluded from the presentation commit.
+
 ## DONE (verified)
 
 - Step 0: initialized Git and committed the existing workspace as `wip: latency changes (unverified)`. Secrets, generated indexes, model weights and dependencies remain ignored.
