@@ -53,15 +53,15 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
   function cameraErrorMessage(error: unknown) {
     const name = error instanceof DOMException ? error.name : '';
     if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-      return 'Camera permission was denied. Re-enable camera access in this site’s browser settings, then try again.';
+      return 'Camera permission was denied. Re-enable camera access in this site’s browser settings and try again, or upload or paste a QR image below.';
     }
     if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-      return 'No camera was found on this device. Connect or enable a camera, then try again.';
+      return 'No camera was found on this device. Connect or enable a camera and try again, or upload or paste a QR image below.';
     }
     if (name === 'NotReadableError') {
-      return 'The camera is in use by another app or tab. Close it, then try again.';
+      return 'The camera is in use by another app or tab. Close it and try again, or upload or paste a QR image below.';
     }
-    return 'We couldn’t start the camera. Check your browser and try again.';
+    return 'We couldn’t start the camera. Check your browser and try again, or upload or paste a QR image below.';
   }
 
   async function startCamera() {
@@ -73,7 +73,7 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
     setResumeRequired(false);
     setStatus('Requesting camera access…');
     if (!window.isSecureContext && !['localhost', '127.0.0.1', '::1', '[::1]'].includes(window.location.hostname)) {
-      setCameraError('Camera access requires localhost or HTTPS. Open this guide on localhost or a trusted HTTPS address, then try again.');
+      setCameraError('Camera access requires localhost or HTTPS. Open this guide on a trusted HTTPS address, or upload or paste a QR image below.');
       setStarting(false);
       startingRef.current = false;
       return;
