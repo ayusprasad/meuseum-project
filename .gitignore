@@ -37,5 +37,6 @@ vendor_web/
 vendor_stt/
 
 logs/
+certs/
 backups/
 frontend/tsconfig.tsbuildinfo

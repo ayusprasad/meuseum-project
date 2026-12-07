@@ -16,6 +16,9 @@ LLM_FAST_MODEL=os.getenv('LLM_FAST_MODEL') or LLM_MODEL
 T_HIGH=float(os.getenv('T_HIGH','0.65'))
 T_LOW=float(os.getenv('T_LOW','0.25'))
 T_VERY_LOW=float(os.getenv('T_VERY_LOW','0.000014'))
+HALLUC_PASS=float(os.getenv('HALLUC_PASS','90'))
+HALLUC_REVIEW=float(os.getenv('HALLUC_REVIEW','50'))
+UNSUPPORTED_POLICY=os.getenv('UNSUPPORTED_POLICY','remove').strip().lower()
 DEBUG_TRACE=os.getenv('DEBUG_TRACE','false').lower()=='true'
 DEBUG=os.getenv('DEBUG','false').lower()=='true'
 ENABLE_LOCAL_MODELS=os.getenv('ENABLE_LOCAL_MODELS','false').lower()=='true'
@@ -45,7 +48,11 @@ WEB_SEARCH_API_KEY=os.getenv('WEB_SEARCH_API_KEY','')
 OPENAI_API_KEY=os.getenv('OPENAI_API_KEY','')
 OPENAI_WEB_MODEL=os.getenv('OPENAI_WEB_MODEL','gpt-6.1-terra')
 OPENAI_WEB_TIMEOUT_S=float(os.getenv('OPENAI_WEB_TIMEOUT_S','18'))
-CORS_ORIGINS=[x.strip() for x in os.getenv('CORS_ORIGINS','http://localhost:5173,http://127.0.0.1:5173').split(',') if x.strip()]
+LAN_MODE=os.getenv('LAN_MODE','false').lower()=='true'
+ADMIN_LOCALHOST_ONLY=os.getenv('ADMIN_LOCALHOST_ONLY','true').lower()=='true'
+_RAW_ORIGINS=os.getenv('ALLOWED_ORIGINS') or os.getenv('CORS_ORIGINS') or 'http://localhost:5173,http://127.0.0.1:5173'
+CORS_ORIGINS=[x.strip().rstrip('/') for x in _RAW_ORIGINS.split(',') if x.strip() and x.strip()!='*']
+ALLOWED_ORIGINS=CORS_ORIGINS
 
 STT_BACKEND=os.getenv('STT_BACKEND','auto').lower()
 STT_MODEL=os.getenv('STT_MODEL','small.en')
@@ -56,8 +63,8 @@ FIRST_TOKEN_TIMEOUT_S=float(os.getenv('FIRST_TOKEN_TIMEOUT_S','35'))
 MAX_CONCURRENT_LLM=max(1,int(os.getenv('MAX_CONCURRENT_LLM','2')))
 MAX_LLM_QUEUE=max(1,int(os.getenv('MAX_LLM_QUEUE','8')))
 WEB_DAILY_QUOTA=max(1,int(os.getenv('WEB_DAILY_QUOTA','80')))
-UPLOAD_ENABLED=os.getenv('UPLOAD_ENABLED','true').lower()=='true'
-UPLOAD_REQUIRE_ADMIN_APPROVAL=os.getenv('UPLOAD_REQUIRE_ADMIN_APPROVAL','false').lower()=='true'
+UPLOAD_ENABLED=os.getenv('UPLOAD_ENABLED','false' if LAN_MODE else 'true').lower()=='true'
+UPLOAD_REQUIRE_ADMIN_APPROVAL=os.getenv('UPLOAD_REQUIRE_ADMIN_APPROVAL','true' if LAN_MODE else 'false').lower()=='true'
 UPLOAD_RATE_LIMIT_PER_HOUR=max(1,int(os.getenv('UPLOAD_RATE_LIMIT_PER_HOUR','30')))
 UPLOAD_MAX_MB=max(1,int(os.getenv('UPLOAD_MAX_MB','25')))
 UPLOAD_MAX_PAGES=max(1,int(os.getenv('UPLOAD_MAX_PAGES','40')))
@@ -87,8 +94,18 @@ def validate_config():
         pass
     if not qr_origin.hostname or qr_origin.username or qr_origin.password or qr_origin.scheme not in ('http','https') or (qr_origin.scheme=='http' and not local_host):
         raise ValueError('UPLOAD_QR_BASE_URL must be HTTPS or a local/LAN origin.')
+    for env_name in ('ALLOWED_ORIGINS', 'CORS_ORIGINS'):
+        raw_val = os.getenv(env_name, '')
+        if any(part.strip() == '*' for part in raw_val.split(',')):
+            raise ValueError(f'{env_name} cannot contain wildcard "*".')
+    if LAN_MODE and not CORS_ORIGINS:
+        raise ValueError('ALLOWED_ORIGINS must specify at least one explicit origin when LAN_MODE=true.')
     if not (0.0 <= T_VERY_LOW < T_LOW < T_HIGH <= 1.0):
         raise ValueError(f'Invalid CRAG thresholds: require 0 <= T_VERY_LOW ({T_VERY_LOW}) < T_LOW ({T_LOW}) < T_HIGH ({T_HIGH}) <= 1.')
+    if not (0 <= HALLUC_REVIEW <= HALLUC_PASS <= 100):
+        raise ValueError('HALLUC_REVIEW and HALLUC_PASS must satisfy 0 <= REVIEW <= PASS <= 100.')
+    if UNSUPPORTED_POLICY not in ('flag','remove'):
+        raise ValueError("UNSUPPORTED_POLICY must be 'flag' or 'remove'.")
     if CONTEXT_BUDGET <= 0 or BROAD_CONTEXT_BUDGET < CONTEXT_BUDGET:
         raise ValueError(f'Invalid context budgets: CONTEXT_BUDGET={CONTEXT_BUDGET}, BROAD_CONTEXT_BUDGET={BROAD_CONTEXT_BUDGET}.')
     if WEB_TOTAL_BUDGET_S <= 0 or WEB_FETCH_TIMEOUT_S <= 0 or WEB_MAX_BYTES <= 0:
