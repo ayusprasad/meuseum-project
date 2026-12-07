@@ -19,7 +19,9 @@ export function useVoiceCapture(options:CaptureOptions){
  const recognitionCtor=()=>{const w=window as unknown as {SpeechRecognition?:RecognitionCtor,webkitSpeechRecognition?:RecognitionCtor};return w.SpeechRecognition||w.webkitSpeechRecognition};
  const browserAvailable=!!recognitionCtor();
  const serverAvailable=!!config?.server_available&&!!navigator.mediaDevices?.getUserMedia&&typeof MediaRecorder!=='undefined';
- const useBrowser=config?.stt_backend!=='server'&&browserAvailable;
+ // API presence does not mean the browser's remote recognition service works.
+ // Prefer the installed local transcriber in auto mode (also works offline).
+ const useBrowser=config?.stt_backend==='browser'?browserAvailable:config?.stt_backend==='auto'&&!serverAvailable&&browserAvailable;
  const canListen=secure&&!!config&&(useBrowser||(config.stt_backend!=='browser'&&serverAvailable));
  const reason=!secure?'Microphone needs localhost or HTTPS.':!config?'Checking microphone support…':!canListen?'Speech recognition is unavailable in this browser.':'';
  const stop=()=>{if(rec.current){try{rec.current.stop()}catch{}}else if(recorder.current?.state==='recording')recorder.current.stop()};
@@ -40,7 +42,7 @@ export function useVoiceCapture(options:CaptureOptions){
    const mime=['audio/webm;codecs=opus','audio/ogg;codecs=opus','audio/mp4'].find(t=>MediaRecorder.isTypeSupported(t));
    const instance=mime?new MediaRecorder(stream,{mimeType:mime}):new MediaRecorder(stream);recorder.current=instance;let chunks:BlobPart[]=[];let size=0,tooLarge=false;
    instance.ondataavailable=e=>{if(e.data.size){size+=e.data.size;if(size>2*1024*1024){tooLarge=true;if(instance.state==='recording')instance.stop()}else chunks.push(e.data)}};
-   instance.onstart=()=>{if(id!==requestId.current)return;setStarting(false);setListening(true);setStatus('Listening…');timer.current=setTimeout(()=>{if(instance.state==='recording')instance.stop()},14900)};
+   instance.onstart=()=>{if(id!==requestId.current)return;setStarting(false);setListening(true);setStatus('Listening locally… Speak, then press Stop to transcribe (15 seconds maximum).');timer.current=setTimeout(()=>{if(instance.state==='recording')instance.stop()},14900)};
    instance.onerror=()=>{setStatus('Microphone recording failed.');cancelled.current=true;stopTracks();setStarting(false);setListening(false)};
    instance.onstop=async()=>{if(timer.current)clearTimeout(timer.current);timer.current=null;stopTracks();if(recorder.current===instance)recorder.current=null;if(id!==requestId.current||cancelled.current)return;setListening(false);if(tooLarge){setStatus('Recording is too large. Try a shorter question.');return}if(!chunks.length){setStatus('No speech detected. Try again.');return}setStatus('Transcribing locally…');const abort=new AbortController();abortFetch.current=abort;const sttTimer=window.setTimeout(()=>abort.abort(),30000);try{const blob=new Blob(chunks,{type:instance.mimeType||'audio/webm'});chunks=[];const response=await fetch('/api/stt',{method:'POST',headers:{'Content-Type':blob.type},body:blob,signal:abort.signal});abortFetch.current=null;const result=await response.json();if(!response.ok)throw new Error(result.message||result.detail||'Local transcription failed.');if(id!==requestId.current)return;const text=combine(result.text||'');if(!result.text?.trim()){setStatus('No speech detected. Try again.');return}opts.current.onText(text);const confident=typeof result.confidence==='number'&&result.confidence>=0.65;setStatus(confident?'Transcript ready.':'Please check the transcript before sending.');opts.current.onFinal(text,confident)}catch(e){if(id===requestId.current)setStatus(e instanceof Error?e.message:'Local transcription failed.')}finally{window.clearTimeout(sttTimer)}};
    instance.start(200);

@@ -1,5 +1,10 @@
 # Progress
 
+## Voice network-error fix — DONE (2026-12-07)
+
+- Auto mode prefers the available local transcriber instead of choosing a browser speech service solely because its API exists. Added the local-recording stop/transcribe hint and stop-button tooltip.
+- Frontend build and seven voice E2E scenarios passed. The running `/api/stt` transcribed one SAPI synthetic question exactly; physical microphone capture remains unverified. Details: `docs/voice_report.md`.
+
 ## Presentation — DONE (docs only, 2026-12-07)
 
 - Created `docs/presentation/Museum_Guide.pptx` and `Museum_Guide.pdf`: 12 slides, 16:9, Georgia/Calibri, the app's dark green/terracotta/cream palette, native editable diagrams/tables, slide numbers and speaker notes.

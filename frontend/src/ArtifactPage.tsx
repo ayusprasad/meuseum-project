@@ -771,7 +771,7 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
               className={'mic-button ' + (voice.listening ? 'listening' : '')}
               aria-label="Speak your question"
               aria-pressed={voice.listening}
-              title={voice.reason || 'Speak your question'}
+              title={voice.reason || (voice.listening ? 'Stop recording and transcribe' : 'Speak your question')}
               disabled={!voice.canListen || voice.starting || loading}
               onClick={() => (voice.listening ? voice.stop() : void voice.start(question))}
             >

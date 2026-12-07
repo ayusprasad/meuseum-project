@@ -1,5 +1,13 @@
 # Voice implementation and verification
 
+## Browser network error fix (2026-12-07)
+
+`STT_BACKEND=auto` now prefers the installed local transcriber when MediaRecorder and microphone capture are supported. An exposed SpeechRecognition API does not establish that its remote recognition service is reachable; previously the UI selected it anyway and stopped with a network error. Explicit `browser` mode remains available, and auto mode uses browser recognition when the local transcriber is unavailable.
+
+Local recording shows “Listening locally” with a stop/transcribe hint. Press the square stop button after speaking, or wait for the 15-second limit; the transcript appears after recording stops, then follows the existing confidence and auto-send rules through `/api/chat`.
+
+Verified the frontend TypeScript/Vite build and all seven `scripts/e2e_voice.cjs` scenarios, including auto mode with a failing browser service, local transcription and track cleanup, plus browser-only fallback. A Windows SAPI synthetic WAV sent to the running `/api/stt` returned exactly “What materials were used?” from `tiny.en` (confidence 0.677). This verifies the live transcriber, not a physical microphone; real mic input remains a manual check.
+
 ## Local transcription fixtures
 
 Fifteen synthetic English questions were generated with Windows SAPI using Microsoft David Desktop and Microsoft Zira Desktop. `scripts/bench_stt.py` sent each WAV through the actual `/api/stt` endpoint, in process, with VAD and CPU int8 models. The test clears the endpoint's rate-limit queue between fixture requests only; production remains limited to 10 per client per minute. Latencies include decoding and transcription; the first request for each model also loads it.
