@@ -5,6 +5,8 @@ os.environ.setdefault('HF_HOME',str(Path(__file__).resolve().parents[1]/'data'/'
 import faiss
 from sentence_transformers import SentenceTransformer, CrossEncoder
 from backend.app.rag.local_models import EMBED_MODEL, RERANK_MODEL, details_chunk
+from backend.app.db.catalog import bm25_document
+from backend.app.db.sqlite_util import atomic_write_json
 
 def build(data:Path):
     os.environ.setdefault('HF_HOME',str(data/'models'))
@@ -19,11 +21,17 @@ def build(data:Path):
         entry={'hash':r['hash'],'details_hash':hashlib.sha256(r['details'].encode()).hexdigest(),'chunks':len(chunks)}
         if previous.get(r['id'])==entry and (folder/f"{r['id']}.faiss").exists():
             manifest[r['id']]=entry;continue
+        if dict(r).get('source')=='uploaded':
+            if r['id'] not in previous or not (folder/f"{r['id']}.faiss").is_file():
+                raise RuntimeError('Uploaded artifact index is missing; restore its backup')
+            manifest[r['id']]=previous[r['id']]
+            continue
         if model is None: model=SentenceTransformer(EMBED_MODEL)
         vectors=model.encode([c['text'] for c in chunks],normalize_embeddings=True,show_progress_bar=False).astype('float32')
         index=faiss.IndexFlatIP(vectors.shape[1]);index.add(vectors)
         faiss.write_index(index,str(folder/f"{r['id']}.faiss"));manifest[r['id']]=entry;updated+=1
-    manifest_file.write_text(json.dumps(manifest,indent=2),encoding='utf8')
+        atomic_write_json(folder/f"{r['id']}.bm25.json",bm25_document(chunks))
+    atomic_write_json(manifest_file,manifest)
     # Populate the reranker cache here so API startup can be strictly offline.
     CrossEncoder(RERANK_MODEL)
     print(f'Built {updated} changed FAISS indexes; {len(manifest)} total')

@@ -11,13 +11,10 @@ import torch
 from sentence_transformers import SentenceTransformer, CrossEncoder
 from .retrieve import retrieve
 from .integrity import chunk_reference
+from .records import details_chunk
 
 EMBED_MODEL='BAAI/bge-small-en-v1.5'
 RERANK_MODEL='cross-encoder/ms-marco-MiniLM-L-6-v2'
-
-def details_chunk(record):
-    details=json.loads(record['details'])
-    return {'page':1,'text':record['title']+'. '+' '.join(f'{k}: {v}.' for k,v in details.items()),'section':'details'}
 
 class LocalModels:
     def __init__(self, data):
@@ -30,6 +27,7 @@ class LocalModels:
         self.manifest=manifest
         self.rerank_top_n=max(1,min(6,int(os.getenv('RERANK_TOP_N','6'))))
         self.indexes={ident:faiss.read_index(str(data/'vectors'/f'{ident}.faiss')) for ident in manifest}
+        self.corpora={ident:json.loads((data/'vectors'/f'{ident}.bm25.json').read_text(encoding='utf8')) for ident in manifest if (data/'vectors'/f'{ident}.bm25.json').is_file()}
         self.embed.encode(['museum artifact'],normalize_embeddings=True)
         self.reranker.predict([('museum artifact','museum artifact')])
 
@@ -49,7 +47,7 @@ class LocalModels:
         fused={}
         for rank,i in enumerate(ids[0]):
             if i>=0: fused[int(i)]=fused.get(int(i),0)+1/(60+rank+1)
-        bm25=retrieve(question,chunks,trace=trace,ident=ident)
+        bm25=retrieve(question,chunks,trace=trace,ident=ident,corpus=self.corpora.get(ident))
         for rank,(_,chunk) in enumerate(bm25):
             i=chunks.index(chunk);fused[i]=fused.get(i,0)+1/(60+rank+1)
         chosen=sorted(fused,key=fused.get,reverse=True)[:self.rerank_top_n]

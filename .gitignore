@@ -14,6 +14,8 @@ data/web_quota.json
 data/images/
 data/qrs/
 data/vectors/
+data/documents/*
+!data/documents/.gitkeep
 data/models/
 data/ov_deps/
 data/ov_cache/

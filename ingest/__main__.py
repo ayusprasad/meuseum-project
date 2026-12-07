@@ -6,10 +6,12 @@ from PIL import Image
 from backend.app import config  # Loads the optional project .env before reading settings.
 from backend.app.qr.util import decode_image, normalize
 from .document import parse_profile, page_chunks
+from backend.app.db.catalog import ARTIFACT_COLUMNS, ensure_footprint, migrate_catalog
+from .runtime import folders, writer_lock
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / 'data'
-def main():
+def _run():
     source = Path(os.environ.get('DATASET_DIR',''))
     if not os.environ.get('DATASET_DIR') or not source.is_dir():
         raise SystemExit('Set DATASET_DIR to the directory containing the PDFs.')
@@ -20,9 +22,13 @@ def main():
     overrides = json.loads(override_path.read_text(encoding='utf8'))
     db = sqlite3.connect(DATA/'museum.db')
     db.executescript('''CREATE TABLE IF NOT EXISTS artifacts (id TEXT PRIMARY KEY, pdf TEXT, hash TEXT, payload TEXT, normalized TEXT, title TEXT, details TEXT, summary TEXT, questions TEXT, confidence TEXT, issue TEXT); CREATE TABLE IF NOT EXISTS chunks (artifact_id TEXT, page INTEGER, section TEXT, text TEXT);''')
+    migrate_catalog(db)
     count=0
     for path in sorted(source.glob('*.pdf')):
         ident=path.stem.split('_')[0]
+        existing=db.execute('SELECT source FROM artifacts WHERE id=?',(ident,)).fetchone()
+        if ident.startswith('UPL-') or (existing and existing[0]=='uploaded'):
+            continue
         raw=path.read_bytes()
         digest=hashlib.sha256(raw + (json.dumps(overrides[ident],sort_keys=True).encode() if ident in overrides else b'')).hexdigest()
         previous=db.execute('SELECT hash FROM artifacts WHERE id=?',(ident,)).fetchone()
@@ -65,14 +71,15 @@ def main():
         db.execute('DELETE FROM chunks WHERE artifact_id=?',(ident,))
         for chunk in page_chunks((page.get_text('text') for page in list(doc)[:-1]), ident):
             db.execute('INSERT INTO chunks VALUES (?,?,?,?)',tuple(chunk[k] for k in ('artifact_id','page','section','text')))
-        db.execute('INSERT OR REPLACE INTO artifacts VALUES (?,?,?,?,?,?,?,?,?,?,?)',(ident,path.name,digest,payload,normalize(payload),title,json.dumps(details,ensure_ascii=False),summary,json.dumps(questions), 'review' if issues else 'high','; '.join(issues)))
+        values=(ident,path.name,digest,payload,normalize(payload),title,json.dumps(details,ensure_ascii=False),summary,json.dumps(questions), 'review' if issues else 'high','; '.join(issues))
+        db.execute(f'INSERT INTO artifacts ({ARTIFACT_COLUMNS}) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET '+','.join(f'{key}=excluded.{key}' for key in ARTIFACT_COLUMNS.split(',')[1:])+" WHERE artifacts.source='original'",values)
         db.commit(); count+=1
         if count%20==0: print('Processed',count,flush=True)
     if os.environ.get('ENRICH_WITH_LLM','true').lower()=='true' and os.environ.get('LLM_BASE_URL') and os.environ.get('LLM_MODEL'):
         from ingest.enrich import run
         print(f'LLM enriched {run(DATA)} records')
     for (payload,) in db.execute("SELECT normalized FROM artifacts WHERE normalized != '' GROUP BY normalized HAVING count(*) > 1"):
-        db.execute("UPDATE artifacts SET confidence='review', issue=issue || '; Duplicate QR payload' WHERE normalized=?",(payload,))
+        db.execute("UPDATE artifacts SET confidence='review', issue=issue || '; Duplicate QR payload' WHERE normalized=? AND source='original'",(payload,))
     db.commit()
     records=db.execute('SELECT id,title,details,summary,confidence,issue FROM artifacts ORDER BY id').fetchall()
     cards=[]
@@ -84,5 +91,12 @@ def main():
     if os.environ.get('ENABLE_LOCAL_MODELS','false').lower()=='true':
         from ingest.vectorize import build
         build(DATA)
+    ensure_footprint(db, DATA, config.UPLOAD_DIR)
+    db.close()
+
+
+def main():
+    with writer_lock(folders(DATA)):
+        _run()
 
 if __name__=='__main__': main()

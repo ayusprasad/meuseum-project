@@ -4,13 +4,14 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 import httpx
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from . import config
 from .db.sqlite_util import connect_db, with_db_retry
+from .db.catalog import PUBLIC_SQL, ensure_footprint, published
 from .qr.util import decode_image, match, normalize
 from .rag.crag import groundedness, plan
 from .rag.context import artifact_prefix, is_broad, select_verified_context, token_count
@@ -61,15 +62,16 @@ async def lifespan(app):
     index_error = None
     try:
         db = connect_db(db_path, readonly=False)
+        from ingest.runtime import folders, init_uploads, writer_lock
+        with writer_lock(folders(config.DATA)):
+            init_uploads(db, config.DATA)
+            ensure_footprint(db, config.DATA, config.UPLOAD_DIR)
         db.row_factory = sqlite3.Row
-        records = {r['id']: dict(r) for r in with_db_retry(lambda: db.execute('SELECT * FROM artifacts').fetchall())}
+        records = {r['id']: dict(r) for r in with_db_retry(lambda: db.execute('SELECT * FROM artifacts WHERE '+PUBLIC_SQL).fetchall())}
         for row in with_db_retry(lambda: db.execute('SELECT * FROM chunks ORDER BY rowid').fetchall()):
             chunks[row['artifact_id']].append(dict(row))
         spans = materialize_spans(db, chunks)
         init_registry(db)
-        if config.UPLOAD_ENABLED:
-            from ingest.runtime import init_uploads
-            init_uploads(db, config.DATA)
         db.close()
     except (sqlite3.Error, OSError, ValueError) as exc:
         log.error('Database initialization failed: %s', type(exc).__name__)
@@ -87,6 +89,7 @@ async def lifespan(app):
             index[key] = ident
     for key in duplicates:
         index.pop(key, None)
+    index.update({normalize(ident): ident for ident in records})
 
     qr_urls = set()
     for record in records.values():
@@ -134,6 +137,7 @@ async def lifespan(app):
         metrics={'chat_requests': 0, 'cache_eligible': 0, 'cache_hits': 0},
         llm_state='not configured', chat_active=0, warm_task=None, last_warmed=None,
         upload_task=None, uploaded_artifacts=sum(ident.startswith('UPL-') for ident in records),
+        preparing=set(),
     )
     if config.LLM_BASE_URL and config.LLM_MODEL:
         state['llm_state'] = 'warming'
@@ -146,7 +150,7 @@ async def lifespan(app):
             state['llm_state'] = 'unavailable'
     if config.UPLOAD_ENABLED and models is not None:
         from ingest.watch import watch_forever
-        state['upload_task'] = asyncio.create_task(watch_forever(data=config.DATA, embed=models.embed, on_added=_register_uploaded))
+        state['upload_task'] = asyncio.create_task(watch_forever(data=config.DATA, embed=models.embed, on_added=_register_uploaded, on_sync=_sync_catalog))
     yield
     if state.get('upload_task'):
         state['upload_task'].cancel()
@@ -203,13 +207,13 @@ async def guard_and_headers(request: Request, call_next):
         if len(queue) >= 120:
             return _error_json(429, 'rate_limited', 'Too many requests', rid)
         queue.append(now)
-        if request.url.path == '/api/upload':
+        if request.url.path in ('/api/upload', '/api/upload-and-ask'):
             length = request.headers.get('content-length', '')
             if length.isdigit() and int(length) > 10 * (config.UPLOAD_MAX_MB * 1024 * 1024 + 4096):
                 return _error_json(413, 'upload_too_large', 'Upload request is too large', rid)
 
     try:
-        if request.url.path in ('/api/chat', '/api/upload'):
+        if request.url.path in ('/api/chat', '/api/upload', '/api/upload-and-ask'):
             response = await call_next(request)
         else:
             response = await asyncio.wait_for(call_next(request), timeout=config.REQUEST_TIMEOUT_S)
@@ -258,17 +262,22 @@ async def guard_and_headers(request: Request, call_next):
 @app.get('/media/{folder}/{filename:path}')
 async def media_file(folder: str, filename: str, request: Request):
     rid = _req_id(request)
-    if folder not in ('images', 'qrs', 'uploads') or not filename or '\x00' in filename or '/' in filename or '\\' in filename or '..' in filename:
+    if folder not in ('images', 'qrs', 'uploads', 'documents') or not filename or '\x00' in filename or '/' in filename or '\\' in filename or '..' in filename:
         return _error_json(400, 'invalid_media_path', 'Invalid media path', rid)
-    base_dir = ((config.UPLOAD_DIR / 'processed') if folder == 'uploads' else (config.DATA / folder)).resolve()
+    if filename.startswith('UPL-'):
+        ident = filename.split('_')[0].split('.')[0]
+        record = await _resolve_artifact(ident)
+        if not record:
+            raise HTTPException(404, 'Artifact not found')
+    base_dir = ((config.DATA / 'documents') if folder == 'uploads' else (config.DATA / folder)).resolve()
     target = (base_dir / filename).resolve()
     if not target.is_relative_to(base_dir):
         return _error_json(400, 'invalid_media_path', 'Invalid media path', rid)
     if target.is_file():
-        if folder == 'uploads' and (target.suffix.lower() != '.pdf' or not re.fullmatch(r'UPL-\d{6,}_[\w.-]+\.pdf', filename)):
+        if folder in ('uploads','documents') and target.suffix.lower() != '.pdf':
             return _error_json(400, 'invalid_media_path', 'Invalid media path', rid)
-        return FileResponse(target, headers={'Cache-Control': 'public, max-age=86400'}, filename=filename if folder == 'uploads' else None)
-    if folder == 'uploads':
+        return FileResponse(target, headers={'Cache-Control': 'no-store' if filename.startswith('UPL-') else 'public, max-age=86400'}, filename=filename if folder in ('uploads','documents') else None)
+    if folder in ('uploads','documents'):
         return _error_json(404, 'file_not_found', 'Uploaded PDF not found', rid)
     if target.suffix.lower() == '.webp':
         for ext in ('.png', '.jpg', '.jpeg'):
@@ -298,6 +307,7 @@ class Chat(BaseModel):
 
 @app.get('/api/health')
 async def health():
+    await _sync_catalog()
     idx_err = state.get('index_error')
     llm_st = state.get('llm_state', 'starting')
     overall = 'degraded' if (idx_err or llm_st == 'unavailable') else 'ok'
@@ -364,6 +374,7 @@ async def speech_to_text(request: Request):
 
 @app.get('/api/metrics')
 async def metrics():
+    await _sync_catalog()
     data = state.get('metrics', {}).copy()
     data.update(artifacts=len(state.get('records', {})), uploaded_artifacts=state.get('uploaded_artifacts', 0))
     eligible = data.get('cache_eligible', 0)
@@ -386,6 +397,12 @@ async def match_qr(body: Match):
     if '\x00' in body.payload:
         raise HTTPException(422, 'Invalid QR payload')
     ident = match(body.payload, state['index'])
+    candidate = re.search(r'(?:^|/artifact/)(UPL-\d+)(?:[/?#]|$)', body.payload, re.I)
+    if not ident and candidate:
+        record = await _resolve_artifact(candidate[1].upper())
+        ident = record['id'] if record else None
+    if ident and not await _resolve_artifact(ident):
+        ident = None
     if not ident:
         raise HTTPException(404, 'QR code not found in the museum records')
     return {'artifact_id': ident}
@@ -401,6 +418,9 @@ async def _register_uploaded(ident: str):
         if record is None:
             raise RuntimeError('Committed upload is missing its artifact row')
         record = dict(record)
+        if not published(record):
+            _remove_uploaded(ident)
+            return
         chunks = [dict(row) for row in db.execute('SELECT * FROM chunks WHERE artifact_id=? ORDER BY rowid', (ident,))]
         spans = defaultdict(list)
         for row in db.execute('SELECT * FROM evidence_spans WHERE artifact_id=? ORDER BY sentence_index', (ident,)):
@@ -416,11 +436,16 @@ async def _register_uploaded(ident: str):
     if manifest[ident].get('hash') != record['hash'] or manifest[ident].get('details_hash') != hashlib.sha256(record['details'].encode()).hexdigest():
         raise RuntimeError('Committed upload has stale vectors')
     models = state['models']
-    models.indexes[ident] = index
-    models.manifest[ident] = manifest[ident]
+    if models is not None:
+        models.indexes[ident] = index
+        models.manifest[ident] = manifest[ident]
+        if not hasattr(models, 'corpora'):
+            models.corpora = {}
+        models.corpora[ident] = json.loads((config.DATA / 'vectors' / f'{ident}.bm25.json').read_text(encoding='utf8'))
     state['chunks'][ident] = chunks
     state['spans'].update(spans)
     state['index'][record['normalized']] = ident
+    state['index'][normalize(ident)] = ident
     state['qr_urls'].add(normalize(record['payload']))
     with state['cache_lock']:
         for key in list(state['cache']):
@@ -430,54 +455,151 @@ async def _register_uploaded(ident: str):
     state['uploaded_artifacts'] = sum(x.startswith('UPL-') for x in state['records'])
 
 
-@app.post('/api/upload')
-async def upload_documents(request: Request, files: list[UploadFile] = File(...)):
+def _remove_uploaded(ident):
+    state['records'].pop(ident, None)
+    state['index'] = {key: value for key, value in state['index'].items() if value != ident}
+    with state['cache_lock']:
+        for key in list(state['cache']):
+            if isinstance(key, tuple) and key[0] == ident:
+                del state['cache'][key]
+    state['uploaded_artifacts'] = sum(x.startswith('UPL-') for x in state['records'])
+
+
+async def _resolve_artifact(ident):
+    record = state['records'].get(ident)
+    if record and record.get('source', 'original') == 'original':
+        return record
+    if not ident.startswith('UPL-'):
+        return record
+    db = connect_db(config.DATA / 'museum.db', readonly=True)
+    db.row_factory = sqlite3.Row
+    try:
+        row = db.execute('SELECT * FROM artifacts WHERE id=?', (ident,)).fetchone()
+        current = dict(row) if row else None
+    finally:
+        db.close()
+    if ident in state.get('preparing', set()) or (current and current['publication'] == 'pending' and not current['deleted_at']):
+        raise HTTPException(409, 'This artifact is still being prepared or awaiting approval. Please try again later.')
+    if not published(current):
+        _remove_uploaded(ident)
+        return None
+    if record is None:
+        await _register_uploaded(ident)
+    return state['records'].get(ident)
+
+
+async def _sync_catalog():
+    with connect_db(config.DATA / 'museum.db', readonly=True) as db:
+        rows = list(db.execute("SELECT id FROM artifacts WHERE source='uploaded' AND "+PUBLIC_SQL))
+    visible = {row[0] for row in rows}
+    for ident in list(state['records']):
+        if ident.startswith('UPL-') and ident not in visible:
+            _remove_uploaded(ident)
+    for ident in visible - state['records'].keys():
+        await _register_uploaded(ident)
+
+
+@app.get('/api/artifacts')
+async def browse_artifacts(search: str = '', offset: int = 0, limit: int = 24):
+    if len(search) > 200 or offset < 0 or not 1 <= limit <= 100:
+        raise HTTPException(422, 'Invalid collection search')
+    await _sync_catalog()
+    rows = [r for r in state['records'].values() if search.casefold() in (r['id']+' '+r['title']).casefold()]
+    rows.sort(key=lambda r: (r.get('uploaded_at') or 0, r['id']), reverse=True)
+    return {'total': len(rows), 'items': [{'id': r['id'], 'name': r['title'], 'source': r['source'], 'uploaded_at': r.get('uploaded_at'), 'image_url': '/media/images/'+r['id']+'.webp'} for r in rows[offset:offset+limit]]}
+
+
+def _upload_guard(request, count):
     if not config.UPLOAD_ENABLED:
         raise HTTPException(404, 'Document uploads are disabled')
     if state.get('models') is None or state.get('index_error'):
         raise HTTPException(503, 'Local search model is unavailable')
-    if not 1 <= len(files) <= 10:
+    if not 1 <= count <= 10:
         raise HTTPException(422, 'Upload between 1 and 10 PDFs at a time')
-    expected_max = len(files) * (config.UPLOAD_MAX_MB * 1024 * 1024 + 4096)
+    expected_max = count * (config.UPLOAD_MAX_MB * 1024 * 1024 + 8192)
     if request.headers.get('content-length', '').isdigit() and int(request.headers['content-length']) > expected_max:
         raise HTTPException(413, 'Upload request is too large')
     host = request.client.host if request.client else 'unknown'
     queue = upload_limits[host]
     now = time.monotonic()
-    while queue and queue[0] < now - 60:
+    while queue and queue[0] < now - 3600:
         queue.popleft()
-    if len(queue) + len(files) > 10:
-        raise HTTPException(429, 'Too many document uploads; retry in a minute')
-    queue.extend([now] * len(files))
+    if len(queue) + count > config.UPLOAD_RATE_LIMIT_PER_HOUR or sum(t > now - 60 for t in queue) + count > 10:
+        raise HTTPException(429, 'Too many document uploads; please try again later')
+    queue.extend([now] * count)
+
+
+async def _process_upload(file, progress=None):
     from ingest.runtime import folders, ingest_new_document, safe_name
-    # API files are already complete; keep them out of the polling watcher's queue.
     staging = folders(config.DATA) / 'processing'
-    results = []
-    for file in files:
-        filename = safe_name(file.filename or 'document.pdf')
-        staged = staging / f'{uuid.uuid4().hex}_{filename}'
+    filename = safe_name(file.filename or 'document.pdf')
+    staged = staging / f'{uuid.uuid4().hex}_{filename}'
+    loop = asyncio.get_running_loop()
+    prepared = []
+    def observed(phase, ident=None):
+        def update():
+            if phase == 'indexing' and ident:
+                state['preparing'].add(ident)
+                prepared.append(ident)
+            if progress:
+                progress(phase, ident)
+        if not loop.is_closed():
+            loop.call_soon_threadsafe(update)
+    try:
+        content = await file.read(config.UPLOAD_MAX_MB * 1024 * 1024 + 1)
+        if len(content) > config.UPLOAD_MAX_MB * 1024 * 1024:
+            return {'filename': filename, 'status': 'rejected', 'artifact_id': None, 'reason': f'PDF exceeds {config.UPLOAD_MAX_MB} MB'}
+        staged.write_bytes(content)
+        result = await asyncio.to_thread(ingest_new_document, staged, data=config.DATA, embed=state['models'].embed, original_name=filename, progress=observed)
+        result['filename'] = filename
+        if result.get('artifact_id'):
+            await _register_uploaded(result['artifact_id'])
+        return result
+    except Exception:
+        log.exception('Upload processing failed')
+        return {'filename': filename, 'status': 'rejected', 'artifact_id': None, 'reason': 'The document could not be processed. Please try again.'}
+    finally:
+        for ident in prepared:
+            state['preparing'].discard(ident)
+        staged.unlink(missing_ok=True)
+        await file.close()
+
+
+@app.post('/api/upload')
+async def upload_documents(request: Request, files: list[UploadFile] = File(...)):
+    _upload_guard(request, len(files))
+    return {'results': [await _process_upload(file) for file in files]}
+
+
+@app.post('/api/upload-and-ask')
+async def upload_and_ask(request: Request, file: UploadFile = File(...), question: str = Form(...), allow_web: bool = Form(False)):
+    if not question.strip() or len(question) > 2000 or '\x00' in question:
+        raise HTTPException(422, 'Enter a question of 1 to 2000 characters')
+    _upload_guard(request, 1)
+    async def stream():
+        updates = asyncio.Queue()
+        task = asyncio.create_task(_process_upload(file, lambda phase, ident: updates.put_nowait((phase, ident))))
         try:
-            content = await file.read(config.UPLOAD_MAX_MB * 1024 * 1024 + 1)
-            if len(content) > config.UPLOAD_MAX_MB * 1024 * 1024:
-                results.append({'filename': filename, 'status': 'rejected', 'artifact_id': None, 'reason': f'PDF exceeds {config.UPLOAD_MAX_MB} MB'})
-                continue
-            staged.write_bytes(content)
-            result = await asyncio.to_thread(ingest_new_document, staged, data=config.DATA, embed=state['models'].embed, original_name=filename)
-            result['filename'] = filename
-            if result['status'] == 'added':
+            while not task.done() or not updates.empty():
                 try:
-                    await _register_uploaded(result['artifact_id'])
-                except Exception:
-                    log.exception('Committed upload could not be registered live: %s', result['artifact_id'])
-                    result['reason'] = 'Added, but live search refresh failed. Restart the guide to load this artifact.'
-            results.append(result)
-        except Exception as exc:
-            log.exception('Upload failed for %s', filename)
-            results.append({'filename': filename, 'status': 'rejected', 'artifact_id': None, 'reason': f'Upload failed ({type(exc).__name__})'})
+                    phase, ident = await asyncio.wait_for(updates.get(), .1)
+                    yield event('status', {'branch': 'uploading', 'phase': phase, 'artifact_id': ident})
+                except asyncio.TimeoutError:
+                    continue
+            result = await task
+            phase = 'pending_approval' if result.get('publication') == 'pending' else 'duplicate' if result['status']=='duplicate' else 'ready'
+            yield event('status', {**result, 'phase': phase})
+            if not result.get('artifact_id') or result.get('publication') != 'published':
+                yield event('error', {'message': 'This artifact is awaiting approval.' if result.get('publication')=='pending' else result.get('reason') or 'This artifact is not publicly available.'})
+                return
+            response = await chat(Chat(artifact_id=result['artifact_id'], question=question, allow_web=allow_web), request)
+            async for block in response.body_iterator:
+                yield block
         finally:
-            staged.unlink(missing_ok=True)
-            await file.close()
-    return {'results': results}
+            if not task.done():
+                # The ingestion transaction may finish after the client leaves.
+                task.add_done_callback(lambda completed: completed.exception() if not completed.cancelled() else None)
+    return StreamingResponse(stream(), media_type='text/event-stream', headers={'Cache-Control':'no-cache','X-Accel-Buffering':'no','X-Request-ID':_req_id(request)})
 
 
 @app.post('/api/decode-qr')
@@ -502,19 +624,21 @@ async def decode(file: UploadFile = File(...)):
 async def artifact(ident: str):
     if '\x00' in ident:
         raise HTTPException(400, 'Invalid artifact ID')
-    r = state['records'].get(ident)
+    r = await _resolve_artifact(ident)
     if not r:
         raise HTTPException(404, 'Artifact not found')
     return {
         'id': ident, 'name': r['title'], 'details': json.loads(r['details']), 'summary': r['summary'],
         'suggested_questions': json.loads(r['questions']), 'image_url': f'/media/images/{ident}.webp',
         'qr_url': f'/media/qrs/{ident}.png', 'confidence': r['confidence'],
+        'source': r.get('source', 'original'), 'uploaded_at': r.get('uploaded_at'),
+        'pdf_url': f'/media/documents/{r["pdf"]}',
     }
 
 
 @app.post('/api/artifacts/{ident}/warm', status_code=202)
 async def warm_artifact(ident: str):
-    r = state['records'].get(ident)
+    r = await _resolve_artifact(ident)
     if not r:
         raise HTTPException(404, 'Artifact not found')
     if not config.LLM_BASE_URL or not config.LLM_MODEL:
@@ -583,6 +707,16 @@ async def chat(body: Chat, request: Request):
         raise HTTPException(422, 'Invalid null byte in input')
     if not body.question.strip():
         raise HTTPException(422, 'Question cannot be empty')
+    try:
+        await _resolve_artifact(body.artifact_id)
+    except HTTPException as exc:
+        if exc.status_code != 409:
+            raise
+        message = exc.detail
+        async def preparing():
+            yield event('status', {'branch':'preparing','message':message})
+            yield event('error', {'message':message})
+        return StreamingResponse(preparing(), media_type='text/event-stream')
 
     trace = PipelineTrace(body.artifact_id)
     trace.data['request_id'] = rid

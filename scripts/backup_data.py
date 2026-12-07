@@ -16,7 +16,7 @@ def stage_backup(destination, include_models=False):
     with writer_lock(folders()):
         with sqlite3.connect(config.DATA / 'museum.db') as source, sqlite3.connect(destination / 'museum.db') as target:
             source.backup(target)
-        names = ['vectors', 'images', 'qrs', 'qr_overrides.json', 'scorer_calibration.json',
+        names = ['vectors', 'images', 'qrs', 'documents', 'qr_overrides.json', 'scorer_calibration.json',
                  'web_quota.json', 'Modelfile', 'eval_dataset.jsonl', 'web_eval_dataset.jsonl']
         if include_models:
             names.extend(['models', 'tokenizers', 'ov_model'])

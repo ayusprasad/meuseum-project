@@ -41,6 +41,8 @@ def pdf_bytes(title, special='sapphire lantern'):
 @pytest.fixture
 def upload_env(tmp_path, monkeypatch):
     source = main.config.DATA
+    monkeypatch.setenv('DATASET_DIR', str(tmp_path))
+    monkeypatch.setattr(main.config, 'UPLOAD_REQUIRE_ADMIN_APPROVAL', False)
     (tmp_path / 'vectors').mkdir()
     shutil.copy2(source / 'museum.db', tmp_path / 'museum.db')
     shutil.copy2(source / 'vectors' / 'manifest.json', tmp_path / 'vectors' / 'manifest.json')
@@ -99,12 +101,12 @@ def test_helpers_and_qr_last_page(upload_env):
 
 def test_near_duplicate_checks_text_and_embedding():
     with sqlite3.connect(':memory:') as db:
-        db.executescript("CREATE TABLE uploads(text_hash TEXT, status TEXT); CREATE TABLE artifacts(id TEXT); CREATE TABLE chunks(artifact_id TEXT, text TEXT);")
+        db.executescript("CREATE TABLE uploads(text_hash TEXT, status TEXT, artifact_id TEXT); CREATE TABLE artifacts(id TEXT); CREATE TABLE chunks(artifact_id TEXT, text TEXT);")
         db.execute("INSERT INTO artifacts VALUES ('A')")
         db.execute("INSERT INTO chunks VALUES ('A','A museum bronze object with a recorded maker')")
         text = 'The museum describes a different bronze object.'
         digest = hashlib.sha256(normalized_text(text).encode()).hexdigest()
-        db.execute("INSERT INTO uploads VALUES (?,'added')", (digest,))
+        db.execute("INSERT INTO uploads VALUES (?,'added','A')", (digest,))
         assert 'normalized' in _near_duplicate(db, text, FakeEmbed())[1]
         db.execute('DELETE FROM uploads')
         class SameEmbed:

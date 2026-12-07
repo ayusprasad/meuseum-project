@@ -1,5 +1,7 @@
 import logging
+import ipaddress
 import os
+from urllib.parse import urlsplit
 from pathlib import Path
 from .env_loader import load_environment
 
@@ -46,6 +48,8 @@ MAX_CONCURRENT_LLM=max(1,int(os.getenv('MAX_CONCURRENT_LLM','2')))
 MAX_LLM_QUEUE=max(1,int(os.getenv('MAX_LLM_QUEUE','8')))
 WEB_DAILY_QUOTA=max(1,int(os.getenv('WEB_DAILY_QUOTA','80')))
 UPLOAD_ENABLED=os.getenv('UPLOAD_ENABLED','true').lower()=='true'
+UPLOAD_REQUIRE_ADMIN_APPROVAL=os.getenv('UPLOAD_REQUIRE_ADMIN_APPROVAL','false').lower()=='true'
+UPLOAD_RATE_LIMIT_PER_HOUR=max(1,int(os.getenv('UPLOAD_RATE_LIMIT_PER_HOUR','30')))
 UPLOAD_MAX_MB=max(1,int(os.getenv('UPLOAD_MAX_MB','25')))
 UPLOAD_MAX_PAGES=max(1,int(os.getenv('UPLOAD_MAX_PAGES','40')))
 UPLOAD_MIN_WORDS=max(1,int(os.getenv('UPLOAD_MIN_WORDS','20')))
@@ -65,8 +69,15 @@ def validate_config():
         raise ValueError('DUP_SIM_THRESHOLD must be between 0.75 and 1.')
     if not UPLOAD_RELEVANCE_TERMS:
         raise ValueError('UPLOAD_RELEVANCE_TERMS must contain at least one term.')
-    if not UPLOAD_QR_BASE_URL.startswith(('http://localhost:', 'http://127.0.0.1:', 'https://')):
-        raise ValueError('UPLOAD_QR_BASE_URL must be a localhost URL or HTTPS URL.')
+    qr_origin = urlsplit(UPLOAD_QR_BASE_URL)
+    local_host = qr_origin.hostname == 'localhost'
+    try:
+        address = ipaddress.ip_address(qr_origin.hostname or '')
+        local_host = address.is_private and not address.is_unspecified and not address.is_multicast
+    except ValueError:
+        pass
+    if not qr_origin.hostname or qr_origin.username or qr_origin.password or qr_origin.scheme not in ('http','https') or (qr_origin.scheme=='http' and not local_host):
+        raise ValueError('UPLOAD_QR_BASE_URL must be HTTPS or a local/LAN origin.')
     if not (0.0 <= T_VERY_LOW < T_LOW < T_HIGH <= 1.0):
         raise ValueError(f'Invalid CRAG thresholds: require 0 <= T_VERY_LOW ({T_VERY_LOW}) < T_LOW ({T_LOW}) < T_HIGH ({T_HIGH}) <= 1.')
     if CONTEXT_BUDGET <= 0 or BROAD_CONTEXT_BUDGET < CONTEXT_BUDGET:

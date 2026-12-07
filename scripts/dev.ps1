@@ -179,6 +179,11 @@ foreach ($model in @($settings['LLM_MODEL'], $settings['LLM_FAST_MODEL']) | Sele
 }
 
 # 5. Start backend and frontend with rotated logs
+$qrScheme = if ($Https) { 'https' } else { 'http' }
+if (-not $settings['UPLOAD_QR_BASE_URL'] -or $settings['UPLOAD_QR_BASE_URL'] -match '^https?://(localhost|127\.0\.0\.1)(:\d+)?/?$') {
+    $qrHost = if ($Lan -or $Https) { Get-LanIpAddress } else { 'localhost' }
+    $env:UPLOAD_QR_BASE_URL = "$qrScheme`://$qrHost`:$Port"
+}
 $bOut = Join-Path $logDir 'backend.log'
 $bErr = Join-Path $logDir 'backend-error.log'
 $fOut = Join-Path $logDir 'frontend.log'

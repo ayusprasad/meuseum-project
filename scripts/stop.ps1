@@ -11,8 +11,12 @@ if ($pidState) {
         if ($p -and [int]$p -gt 0) {
             $proc = Get-Process -Id ([int]$p) -ErrorAction SilentlyContinue
             if ($proc) {
-                Stop-ProcessTreeSafe -TargetPid ([int]$p)
-                $stopped += "$field ($p)"
+                $ownedPorts = @(Get-NetTCPConnection -OwningProcess ([int]$p) -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty LocalPort)
+                $expectedPort = if ($field -eq 'frontend_pid') { $pidState.frontend_port } else { $pidState.backend_port }
+                if ($expectedPort -and $ownedPorts -contains $expectedPort) {
+                    Stop-ProcessTreeSafe -TargetPid ([int]$p)
+                    $stopped += "$field ($p)"
+                }
             }
         }
     }
@@ -29,7 +33,8 @@ foreach ($p in $procs) {
     if ($isBackend -or $isFrontend) {
         # Confirm it is using this project's ports or directory
         $ports = Get-NetTCPConnection -OwningProcess $p.ProcessId -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty LocalPort
-        if ($isBackend -or ($ports -contains 5173) -or ($cmd -match $escapedRoot)) {
+        $trackedPort = $pidState -and (($ports -contains $pidState.backend_port) -or ($ports -contains $pidState.frontend_port))
+        if ($trackedPort -or ($cmd -match $escapedRoot)) {
             Stop-ProcessTreeSafe -TargetPid ([int]$p.ProcessId)
             $stopped += "$($p.Name) ($($p.ProcessId))"
         }

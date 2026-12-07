@@ -19,6 +19,7 @@ from PIL import Image
 
 from backend.app import config
 from backend.app.db.sqlite_util import atomic_write_json, atomic_write_text, connect_db
+from backend.app.db.catalog import ARTIFACT_COLUMNS, bm25_document, migrate_catalog
 from backend.app.qr.util import normalize
 from backend.app.rag.spans import materialize_spans
 from .document import page_chunks, parse_profile
@@ -54,11 +55,7 @@ def fresh_id(ids):
 
 
 def init_uploads(db, data=None):
-    db.execute('''CREATE TABLE IF NOT EXISTS uploads (
-        id INTEGER PRIMARY KEY AUTOINCREMENT, sha256 TEXT, artifact_id TEXT,
-        status TEXT NOT NULL, text_hash TEXT, title TEXT, filename TEXT,
-        created_at REAL NOT NULL, reason TEXT)''')
-    db.execute('CREATE INDEX IF NOT EXISTS uploads_sha ON uploads(sha256,status)')
+    migrate_catalog(db)
     # Backfill the original bytes, not only the artifact hash (which may include a QR override).
     source = Path(os.getenv('DATASET_DIR', ''))
     for ident, filename, digest, title in db.execute('SELECT id,pdf,hash,title FROM artifacts'):
@@ -68,6 +65,7 @@ def init_uploads(db, data=None):
         original_hash = hashlib.sha256(candidate.read_bytes()).hexdigest() if candidate and candidate.is_file() else digest
         db.execute('INSERT INTO uploads (sha256,artifact_id,status,title,filename,created_at) VALUES (?,?,?,?,?,?)',
                    (original_hash, ident, 'base', title, filename, time.time()))
+        db.execute("UPDATE artifacts SET original_sha256=? WHERE id=? AND source='original'", (original_hash, ident))
     db.commit()
 
 
@@ -93,16 +91,21 @@ def writer_lock(root):
                 msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
 
 
-def _reject(db, root, path, filename, digest, status, reason):
+def _reject(db, root, path, filename, digest, status, reason, artifact_id=None):
     # Keep rejection paths short; Windows sandbox/temp roots can be very deep.
     destination = root / 'rejected' / f'{uuid.uuid4().hex[:12]}.pdf'
     os.replace(path, destination)
     atomic_write_json(destination.with_name(destination.name + '.reason.json'),
                       {'filename': filename, 'status': status, 'reason': reason, 'sha256': digest})
-    db.execute('INSERT INTO uploads (sha256,status,filename,created_at,reason) VALUES (?,?,?,?,?)',
-               (digest, status, filename, time.time(), reason))
+    db.execute('INSERT INTO uploads (sha256,status,filename,created_at,reason,artifact_id,qr_url) VALUES (?,?,?,?,?,?,(SELECT payload FROM artifacts WHERE id=?))',
+               (digest, status, filename, time.time(), reason, artifact_id, artifact_id))
     db.commit()
-    return {'filename': filename, 'status': status, 'artifact_id': None, 'reason': reason}
+    result = {'filename': filename, 'status': status, 'artifact_id': artifact_id, 'reason': reason}
+    if artifact_id:
+        row = db.execute('SELECT pdf,publication,deleted_at FROM artifacts WHERE id=?', (artifact_id,)).fetchone()
+        result.update(artifact_url=f'/artifact/{artifact_id}', pdf_url=f'/media/documents/{row[0]}',
+                      publication='unpublished' if row[2] else row[1])
+    return result
 
 
 def _parse(raw, name):
@@ -116,7 +119,9 @@ def _parse(raw, name):
             raise ValueError('Encrypted, empty, or too many pages')
         pages = [page.get_text('text') for page in doc]
         if 'MUSEUM-GUIDE-UPLOAD-QR' in pages[-1]:
-            raise ValueError('Already contains a Museum Guide QR page')
+            pages = pages[:-1]
+        if not pages:
+            raise ValueError('No museum content before the QR page')
         text = '\n'.join(pages)
         if len(text.split()) < config.UPLOAD_MIN_WORDS:
             raise ValueError(f'PDF has too little extractable text (minimum {config.UPLOAD_MIN_WORDS} words)')
@@ -141,8 +146,9 @@ def _parse(raw, name):
 
 def _near_duplicate(db, text, embed, data=None):
     digest = hashlib.sha256(normalized_text(text).encode()).hexdigest()
-    if db.execute("SELECT 1 FROM uploads WHERE text_hash=? AND status IN ('base','added')", (digest,)).fetchone():
-        return digest, 'Same normalized PDF text already exists'
+    existing = db.execute("SELECT artifact_id FROM uploads WHERE text_hash=? AND status IN ('base','added')", (digest,)).fetchone()
+    if existing:
+        return digest, 'Same normalized PDF text already exists', existing[0]
     if embed is None:
         raise RuntimeError('Local embedding model unavailable; PDF cannot be checked safely')
     previous = list(db.execute('SELECT a.id,c.text FROM chunks c JOIN artifacts a ON a.id=c.artifact_id WHERE c.rowid=(SELECT MIN(rowid) FROM chunks WHERE artifact_id=a.id)'))
@@ -161,19 +167,22 @@ def _near_duplicate(db, text, embed, data=None):
                     index = faiss.read_index(str(path))
                     reference = index.reconstruct(1 if index.ntotal > 1 else 0)
                     if float(np.asarray(reference) @ query) >= config.DUP_SIM_THRESHOLD:
-                        return digest, 'Very similar museum document already exists'
+                        return digest, 'Very similar museum document already exists', ident
                 except (OSError, RuntimeError):
                     fallback.append(passage)
         else:
             fallback = [passage for _, passage in previous]
         if fallback:
             vectors = embed.encode(fallback, normalize_embeddings=True, show_progress_bar=False)
-            if float((np.asarray(vectors) @ query).max()) >= config.DUP_SIM_THRESHOLD:
-                return digest, 'Very similar museum document already exists'
-    return digest, None
+            scores = np.asarray(vectors) @ query
+            if float(scores.max()) >= config.DUP_SIM_THRESHOLD:
+                passage = fallback[int(scores.argmax())]
+                ident = next(ident for ident, text in previous if text == passage)
+                return digest, 'Very similar museum document already exists', ident
+    return digest, None, None
 
 
-def ingest_new_document(path, *, data=None, embed=None, original_name=None):
+def ingest_new_document(path, *, data=None, embed=None, original_name=None, progress=None):
     """Claim a PDF, validate and publish one artifact; return its status and record.
 
     The caller updates the live in-memory index only after this function returns.
@@ -185,6 +194,8 @@ def ingest_new_document(path, *, data=None, embed=None, original_name=None):
     if source.parent not in ((root / 'incoming').resolve(), (root / 'processing').resolve()):
         raise ValueError('Upload must be in the incoming or processing directory')
     with writer_lock(root):
+        emit = progress or (lambda phase, ident=None: None)
+        emit('validating')
         if not source.is_file():
             raise FileNotFoundError(source)
         claimed = root / 'processing' / f'{uuid.uuid4().hex}_{filename}'
@@ -198,20 +209,20 @@ def ingest_new_document(path, *, data=None, embed=None, original_name=None):
                 return _reject(db, root, claimed, filename, digest, 'rejected', f'PDF exceeds {config.UPLOAD_MAX_MB} MB')
             raw = claimed.read_bytes()
             digest = hashlib.sha256(raw).hexdigest()
-            found = db.execute("SELECT artifact_id FROM uploads WHERE sha256=? AND status IN ('base','added')", (digest,)).fetchone()
+            emit('checking_duplicates')
+            found = db.execute('SELECT id FROM artifacts WHERE original_sha256=?', (digest,)).fetchone()
             if found:
-                return _reject(db, root, claimed, filename, digest, 'duplicate', 'Exact PDF already exists')
+                return _reject(db, root, claimed, filename, digest, 'duplicate', 'Exact PDF already exists', found[0])
             try:
                 doc, pages, title, details = _parse(raw, filename)
-                if db.execute('SELECT 1 FROM artifacts WHERE lower(title)=lower(?)', (title,)).fetchone():
-                    raise ValueError('An artifact with this title already exists')
                 accession = details.get('Accession number')
-                if accession and db.execute("SELECT 1 FROM artifacts WHERE details LIKE ?", ('%"Accession number": "' + accession + '"%',)).fetchone():
-                    raise ValueError('Accession number already exists')
-                text_hash, near = _near_duplicate(db, '\n'.join(pages), embed, data)
+                text_hash, near, near_id = _near_duplicate(db, '\n'.join(pages), embed, data)
                 if near:
-                    return _reject(db, root, claimed, filename, digest, 'duplicate', near)
+                    return _reject(db, root, claimed, filename, digest, 'duplicate', near, near_id)
+                if len(doc) != len(pages):
+                    raise ValueError('QR-stamped PDF does not match an existing artifact')
                 ident = fresh_id(r[0] for r in db.execute('SELECT id FROM artifacts'))
+                emit('indexing', ident)
                 payload = f'{config.UPLOAD_QR_BASE_URL}/artifact/{ident}'
                 chunks = list(page_chunks(pages, ident))
                 if not chunks:
@@ -250,28 +261,37 @@ def ingest_new_document(path, *, data=None, embed=None, original_name=None):
                     qr_tmp.write_bytes(qr_bytes)
                     import faiss
                     import numpy as np
-                    from backend.app.rag.local_models import details_chunk
+                    from backend.app.rag.records import details_chunk
                     texts = [details_chunk({'title': title, 'details': record[6]})['text']] + [c['text'] for c in chunks]
                     vectors = embed.encode(texts, normalize_embeddings=True, show_progress_bar=False).astype('float32')
                     index = faiss.IndexFlatIP(vectors.shape[1])
                     index.add(vectors)
                     vec_tmp = temp / f'{ident}.faiss'
                     faiss.write_index(index, str(vec_tmp))
+                    bm25_tmp = temp / f'{ident}.bm25.json'
+                    atomic_write_json(bm25_tmp, bm25_document([{'text': text} for text in texts]))
+                    documents = data / 'documents'
+                    documents.mkdir(exist_ok=True)
+                    canonical_tmp = temp / 'canonical.pdf'
+                    canonical_tmp.write_bytes(pdf_tmp.read_bytes())
                     manifest_path = data / 'vectors' / 'manifest.json'
                     manifest_bytes = manifest_path.read_text(encoding='utf8')
                     manifest = json.loads(manifest_bytes)
                     manifest[ident] = {'hash': digest, 'details_hash': hashlib.sha256(record[6].encode()).hexdigest(), 'chunks': len(texts)}
                     destinations = [(pdf_tmp, root / 'processed' / output_name), (img_tmp, data / 'images' / img_tmp.name),
-                                    (qr_tmp, data / 'qrs' / qr_tmp.name), (vec_tmp, data / 'vectors' / vec_tmp.name)]
+                                    (qr_tmp, data / 'qrs' / qr_tmp.name), (vec_tmp, data / 'vectors' / vec_tmp.name),
+                                    (canonical_tmp, documents / output_name), (bm25_tmp, data / 'vectors' / bm25_tmp.name)]
                     moved = []
                     try:
                         db.execute('BEGIN IMMEDIATE')
-                        db.execute('INSERT INTO artifacts VALUES (?,?,?,?,?,?,?,?,?,?,?)', record)
+                        publication = 'pending' if config.UPLOAD_REQUIRE_ADMIN_APPROVAL else 'published'
+                        uploaded_at = time.time()
+                        db.execute(f'INSERT INTO artifacts ({ARTIFACT_COLUMNS},source,uploaded_at,original_sha256,publication) VALUES (?,?,?,?,?,?,?,?,?,?,?,\'uploaded\',?,?,?)', (*record, uploaded_at, digest, publication))
                         db.executemany('INSERT INTO chunks VALUES (?,?,?,?)',
                                        [(c['artifact_id'],c['page'],c['section'],c['text']) for c in chunks])
                         materialize_spans(db, {ident: chunks}, commit=False)
-                        db.execute('INSERT INTO uploads (sha256,artifact_id,status,text_hash,title,filename,created_at) VALUES (?,?,?,?,?,?,?)',
-                                   (digest, ident, 'added', text_hash, title, filename, time.time()))
+                        db.execute('INSERT INTO uploads (sha256,artifact_id,status,text_hash,title,filename,created_at,qr_url) VALUES (?,?,?,?,?,?,?,?)',
+                                   (digest, ident, 'added', text_hash, title, filename, uploaded_at, payload))
                         for temporary, final in destinations:
                             os.replace(temporary, final)
                             moved.append(final)
@@ -288,7 +308,8 @@ def ingest_new_document(path, *, data=None, embed=None, original_name=None):
                 except OSError:
                     log.warning('Committed upload could not remove its processing copy')
                 result = {'filename': filename, 'status': 'added', 'artifact_id': ident, 'reason': None,
-                          'pdf_url': f'/media/uploads/{output_name}'}
+                          'pdf_url': f'/media/documents/{output_name}', 'artifact_url': f'/artifact/{ident}', 'publication': publication}
+                emit('ready' if publication == 'published' else 'pending_approval', ident)
                 return result
             except ValueError as exc:
                 return _reject(db, root, claimed, filename, digest, 'rejected', str(exc))

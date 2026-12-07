@@ -32,11 +32,13 @@ def queue_documents(source):
     return len(files)
 
 
-async def watch_forever(*, data=None, embed=None, on_added=None, once=False, stop=None):
+async def watch_forever(*, data=None, embed=None, on_added=None, on_sync=None, once=False, stop=None):
     root = folders(data)
     observed = {}
     interval = config.WATCH_INTERVAL_S
     while True:
+        if on_sync:
+            await on_sync()
         now = time.monotonic()
         files = list((root / 'incoming').glob('*.pdf'))
         for path in files:

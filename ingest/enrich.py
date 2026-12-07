@@ -44,7 +44,7 @@ def run(data:Path):
     db=sqlite3.connect(data/'museum.db');db.row_factory=sqlite3.Row
     updated=0
     with httpx.Client(timeout=60) as client:
-        for row in db.execute('SELECT * FROM artifacts').fetchall():
+        for row in db.execute("SELECT * FROM artifacts WHERE source='original'").fetchall():
             if cache.get(row['id'])==row['hash']: continue
             passages=db.execute('SELECT text FROM chunks WHERE artifact_id=? ORDER BY page',(row['id'],)).fetchall()
             source=' '.join(x[0] for x in passages)[:16000]

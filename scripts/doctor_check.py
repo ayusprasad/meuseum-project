@@ -12,6 +12,7 @@ import httpx
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from backend.app import config
+from backend.app.db.catalog import published
 from backend.app.qr.util import match
 from backend.app.rag.web_fallback import web_runtime_config
 from backend.app.voice import stt
@@ -83,7 +84,8 @@ def run_checks():
             if integ == 'ok' else check('sqlite_integrity', 'FAIL', f'integrity_check={integ}', 'Rebuild DB with `python -m ingest`')
         )
         arts = [dict(r) for r in db.execute('SELECT * FROM artifacts ORDER BY id')]
-        expected_artifacts = len(arts)
+        visible = [a for a in arts if published(a)]
+        expected_artifacts = len(visible)
         chunk_counts = dict(db.execute('SELECT artifact_id, COUNT(*) FROM chunks GROUP BY artifact_id').fetchall())
         try:
             uploads = [dict(r) for r in db.execute("SELECT artifact_id,filename FROM uploads WHERE status='added'")]
@@ -111,27 +113,37 @@ def run_checks():
                     index[k] = ident
         for k in dups:
             index.pop(k, None)
-        qr_ok = sum(1 for a in arts if match(a['payload'] or '', index) == a['id'])
+        qr_ok = sum(1 for a in visible if match(a['payload'] or '', index) == a['id'])
+        originals = sum(a.get('source', 'original') == 'original' for a in arts)
+        community = sum(a.get('source') == 'uploaded' for a in visible)
         results.append(
-            check('artifacts_media', 'PASS', f'{len(arts)} artifacts, all images/QRs/details/summary/chunks present')
+            check('artifacts_media', 'PASS', f'{originals} original + {community} published uploaded; all images/QRs/details/summary/chunks present')
             if len(arts) >= 200 and not bad_art and not missing_files
             else check('artifacts_media', 'FAIL', f'artifacts={len(arts)}, missing_media={len(missing_files)}, incomplete={len(bad_art)}', 'python -m ingest')
         )
         results.append(
-            check('qr_index', 'PASS', f'{qr_ok}/{len(arts)} QR payloads resolve uniquely')
-            if qr_ok == len(arts) and len(arts) >= 200
+            check('qr_index', 'PASS', f'{qr_ok}/{len(visible)} public QR payloads resolve uniquely')
+            if qr_ok == len(visible) and len(visible) >= 200
             else check('qr_index', 'FAIL', f'{qr_ok}/{len(arts)} QR payloads resolve', 'Review data/qr_overrides.json and run `python -m ingest`')
         )
         missing_uploads = []
         for upload in uploads:
             ident = upload['artifact_id']
             record = next((a for a in arts if a['id'] == ident), None)
-            pdf = config.UPLOAD_DIR / 'processed' / record['pdf'] if record else None
-            if not record or not pdf.is_file() or not (config.DATA / 'images' / f'{ident}.webp').is_file() or not (config.DATA / 'qrs' / f'{ident}.png').is_file() or not (config.DATA / 'vectors' / f'{ident}.faiss').is_file():
+            pdf = config.DATA / 'documents' / record['pdf'] if record else None
+            if not record or not pdf.is_file() or not (config.DATA / 'images' / f'{ident}.webp').is_file() or not (config.DATA / 'qrs' / f'{ident}.png').is_file() or not (config.DATA / 'vectors' / f'{ident}.faiss').is_file() or not (config.DATA / 'vectors' / f'{ident}.bm25.json').is_file():
                 missing_uploads.append(ident)
+        registered = {a['id'] for a in arts}
+        audited = {u['artifact_id'] for u in uploads}
+        orphans = [a['id'] for a in arts if a.get('source')=='uploaded' and a['id'] not in audited]
+        for folder, pattern in [('images','UPL-*.webp'),('qrs','UPL-*.png'),('vectors','UPL-*.faiss'),('vectors','UPL-*.bm25.json')]:
+            orphans.extend(p.name for p in (config.DATA/folder).glob(pattern) if p.name.split('.')[0] not in registered)
+        known_pdfs = {a['pdf'] for a in arts}
+        orphans.extend(p.name for p in (config.DATA/'documents').glob('UPL-*.pdf') if p.name not in known_pdfs)
         results.append(check('uploaded_artifacts', 'PASS' if not missing_uploads else 'FAIL',
                              f'{len(uploads)} uploads; {len(missing_uploads)} incomplete',
                              'Inspect data/uploads and restore from backup' if missing_uploads else ''))
+        results.append(check('upload_orphans', 'FAIL' if orphans else 'PASS', f'{len(orphans)} orphan upload records or files', 'Restore a consistent backup' if orphans else ''))
 
         # Vector store alignment
         manifest_path = config.DATA / 'vectors' / 'manifest.json'
