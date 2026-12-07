@@ -19,6 +19,7 @@ foreach ($sub in @('vendor', 'vendor_stt', 'vendor_web')) {
     $p = Join-Path $projectRoot $sub
     if (Test-Path -LiteralPath $p) { $paths += $p }
 }
+if ($env:PYTHONPATH) { $paths += $env:PYTHONPATH }
 $env:PYTHONPATH = ($paths -join $sep)
 & $python scripts/verify_all.py
 exit $LASTEXITCODE

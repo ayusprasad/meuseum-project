@@ -48,6 +48,8 @@ WEB_DAILY_QUOTA=max(1,int(os.getenv('WEB_DAILY_QUOTA','80')))
 UPLOAD_ENABLED=os.getenv('UPLOAD_ENABLED','true').lower()=='true'
 UPLOAD_MAX_MB=max(1,int(os.getenv('UPLOAD_MAX_MB','25')))
 UPLOAD_MAX_PAGES=max(1,int(os.getenv('UPLOAD_MAX_PAGES','40')))
+UPLOAD_MIN_WORDS=max(1,int(os.getenv('UPLOAD_MIN_WORDS','20')))
+UPLOAD_RELEVANCE_TERMS=tuple(x.strip().lower() for x in os.getenv('UPLOAD_RELEVANCE_TERMS','museum,artifact,artefact,collection,gallery,painting,sculpture,ceramic,vessel,portrait,artwork,art,exhibit,artist,bronze,textile,manuscript,inscription').split(',') if x.strip())
 DUP_SIM_THRESHOLD=float(os.getenv('DUP_SIM_THRESHOLD','0.985'))
 WATCH_INTERVAL_S=max(1.0,float(os.getenv('WATCH_INTERVAL_S','2')))
 _upload_dir=Path(os.getenv('UPLOAD_DIR',str(DATA/'uploads')))
@@ -61,6 +63,8 @@ def validate_config():
     log = logging.getLogger('museum')
     if not (0.75 <= DUP_SIM_THRESHOLD <= 1):
         raise ValueError('DUP_SIM_THRESHOLD must be between 0.75 and 1.')
+    if not UPLOAD_RELEVANCE_TERMS:
+        raise ValueError('UPLOAD_RELEVANCE_TERMS must contain at least one term.')
     if not UPLOAD_QR_BASE_URL.startswith(('http://localhost:', 'http://127.0.0.1:', 'https://')):
         raise ValueError('UPLOAD_QR_BASE_URL must be a localhost URL or HTTPS URL.')
     if not (0.0 <= T_VERY_LOW < T_LOW < T_HIGH <= 1.0):

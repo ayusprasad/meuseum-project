@@ -149,7 +149,7 @@ def check_data_static():
     report_html = (ROOT / 'data' / 'ingest_report.html').read_text(encoding='utf8')
     articles = re.findall(r'<article>.*?</article>', report_html, re.S)
     flagged = [art for art in articles if not art.endswith('</pre><p></p></article>')]
-    return len(arts) == 200 and not missing_media and not bad_records and not flagged, payloads, len(flagged)
+    return len(arts) >= 200 and not missing_media and not bad_records and not flagged, payloads, len(flagged)
 
 
 def match_payloads(client, payloads):
@@ -164,14 +164,14 @@ def match_payloads(client, payloads):
     return matched
 
 
-def check_services(client):
+def check_services(client, expected_artifacts=200):
     tags = client.get('http://127.0.0.1:11434/api/tags', timeout=5).json()
     models = [m.get('name') for m in tags.get('models', [])]
     health = client.get('http://127.0.0.1:5173/api/health', timeout=5).json()
     voice_cfg = client.get('http://127.0.0.1:5173/api/voice/config', timeout=5).json()
     web_rows = [json.loads(x) for x in (ROOT / 'docs' / 'web_samples.jsonl').read_text(encoding='utf8').splitlines()] if (ROOT / 'docs' / 'web_samples.jsonl').exists() else []
     online_failures = [x for x in web_rows if x.get('case') == 'online']
-    ok = ('museum-guide:1.5b' in models and health.get('llm_state') == 'warm' and health.get('artifacts') == 200 and voice_cfg.get('server_available') is True)
+    ok = ('museum-guide:1.5b' in models and health.get('llm_state') == 'warm' and health.get('artifacts') == expected_artifacts and voice_cfg.get('server_available') is True)
     ev = (
         f"Ollama models={len(models)} (museum-guide:1.5b present); /api/health llm_state={health.get('llm_state')}, "
         f"artifacts={health.get('artifacts')}; /api/voice/config stt={voice_cfg.get('stt_backend')}, server={voice_cfg.get('server_available')}; "
@@ -251,7 +251,9 @@ def run_playwright_suites():
         env['NODE_PATH'] = node_path
     results = []
     all_ok = True
-    for script in ('e2e_voice.cjs', 'e2e_scores.cjs', 'e2e_web.cjs', 'e2e.cjs'):
+    for script in ('e2e_voice.cjs', 'e2e_scores.cjs', 'e2e_web.cjs', 'e2e.cjs', 'e2e_upload.cjs'):
+        if script == 'e2e_upload.cjs':
+            env['BASE_URL'] = 'http://127.0.0.1:5173/'
         proc = subprocess.run([node_exe, str(ROOT / 'scripts' / script)], cwd=ROOT, env=env, capture_output=True, text=True)
         passes = re.findall(r'^PASS\s+(.+)$', proc.stdout, re.M)
         ok = proc.returncode == 0
@@ -323,7 +325,7 @@ def check_security(client):
     return ok, ev
 
 
-def check_reproducibility(node_exe, client):
+def check_reproducibility(node_exe, client, expected_artifacts=200):
     tmp = Path(tempfile.mkdtemp(prefix='museum-clean-'))
     preview = None
     try:
@@ -342,13 +344,13 @@ def check_reproducibility(node_exe, client):
             try:
                 r1 = client.get('http://127.0.0.1:4173/artifact/CMA-101358', timeout=2)
                 r2 = client.get('http://127.0.0.1:4173/api/health', timeout=2)
-                if r1.status_code == 200 and '<!doctype html>' in r1.text.lower() and r2.status_code == 200 and r2.json().get('artifacts') == 200:
+                if r1.status_code == 200 and '<!doctype html>' in r1.text.lower() and r2.status_code == 200 and r2.json().get('artifacts') == expected_artifacts:
                     p_ok = True
                     break
             except httpx.HTTPError:
                 time.sleep(0.25)
         ok = (not clean_has_data) and readme_ok and p_ok
-        ev = f"clean clone created without data/.env; tracked README/.env.example/requirements.txt/dev.ps1 present; production vite build + vite preview proxy on :4173 returned 200 OK (artifacts={200 if p_ok else '?'}); note fresh checkout requires `pip install -r requirements.txt`, `npm install`, `python -m ingest`, and Whisper/Ollama downloads"
+        ev = f"clean clone created without data/.env; tracked README/.env.example/requirements.txt/dev.ps1 present; production vite build + vite preview proxy on :4173 returned 200 OK (artifacts={expected_artifacts if p_ok else '?'}); note fresh checkout requires `pip install -r requirements.txt`, `npm install`, `python -m ingest`, and Whisper/Ollama downloads"
         return ok, ev
     finally:
         if preview:
@@ -374,17 +376,18 @@ def main():
         t_batch2 = time.monotonic()
         m2 = match_payloads(client, payloads[100:])
         matched_total = m1 + m2
-        c1 = (data_static_ok and matched_total == 200, f'200/200 artifacts, 200/200 images & QRs, {matched_total}/200 /api/match, {flagged_count} ingest report flags')
+        expected_artifacts = len(payloads)
+        c1 = (data_static_ok and matched_total == expected_artifacts, f'{expected_artifacts}/{expected_artifacts} artifacts, images & QRs; {matched_total}/{expected_artifacts} /api/match; {flagged_count} ingest report flags')
         rem2 = 62.0 - (time.monotonic() - t_batch2)
         if rem2 > 0:
             time.sleep(rem2)
-        c2 = check_services(client)
+        c2 = check_services(client, expected_artifacts)
         c3 = check_sse_paths(client)
         c6 = run_playwright_suites()
         conc_ok, conc_rows, c_t50, c_t95, c_tot50, c_tot95, c_errs = asyncio.run(run_concurrency())
         py_mb, ol_mb, chrome_mb = measure_ram(node_exe, node_path)
         c9 = check_security(client)
-        c10 = check_reproducibility(node_exe, client)
+        c10 = check_reproducibility(node_exe, client, expected_artifacts)
 
     # Latency summary from Part 2 interleaved & Part 5 held-out
     part2 = [json.loads(x) for x in (ROOT / 'docs' / 'part2_interleaved.jsonl').read_text(encoding='utf8').splitlines()]

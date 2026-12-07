@@ -1,5 +1,18 @@
 # Shared operational helpers for Museum Artifact Guide scripts.
 
+function Get-CimSafe {
+    param([string]$ClassName, [string]$Filter = '')
+    try {
+        if ($Filter) { return @(Get-CimInstance -ClassName $ClassName -Filter $Filter -ErrorAction Stop) }
+        return @(Get-CimInstance -ClassName $ClassName -ErrorAction Stop)
+    } catch { return @() }
+}
+
+function Get-AppxSafe {
+    param([string]$Name)
+    try { return @(Get-AppxPackage $Name -ErrorAction Stop) } catch { return @() }
+}
+
 function Initialize-LogDirectory {
     param([string]$ProjectRoot)
     $logDir = Join-Path $ProjectRoot 'logs'
@@ -45,14 +58,15 @@ function Get-ProjectRuntime {
     } else {
         # Check running workspace/Codex runtime or py launcher 3.12/3.11 + vendor
         $pyCandidates = @()
-        $runningPy = Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -like '*OpenAI.CodexPrimaryRuntime*' } | Select-Object -First 1
+        if ($env:MUSEUM_PYTHON -and (Test-Path -LiteralPath $env:MUSEUM_PYTHON)) { $pyCandidates += $env:MUSEUM_PYTHON }
+        $runningPy = Get-CimSafe 'Win32_Process' "Name='python.exe'" | Where-Object { $_.ExecutablePath -like '*OpenAI.CodexPrimaryRuntime*' } | Select-Object -First 1
         if ($runningPy -and $runningPy.ExecutablePath) { $pyCandidates += $runningPy.ExecutablePath }
-        $wa = Get-AppxPackage 'OpenAI.CodexPrimaryRuntime*' -ErrorAction SilentlyContinue | Sort-Object Version -Descending | Select-Object -First 1
+        $wa = Get-AppxSafe 'OpenAI.CodexPrimaryRuntime*' | Sort-Object Version -Descending | Select-Object -First 1
         if ($wa -and $wa.InstallLocation) {
             $rtPy = Join-Path $wa.InstallLocation 'dependencies\python\python.exe'
             if (Test-Path -LiteralPath $rtPy) { $pyCandidates += $rtPy }
         }
-        $runningNode = Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -like '*OpenAI.CodexPrimaryRuntime*' } | Select-Object -First 1
+        $runningNode = Get-CimSafe 'Win32_Process' "Name='node.exe'" | Where-Object { $_.ExecutablePath -like '*OpenAI.CodexPrimaryRuntime*' } | Select-Object -First 1
         if ($runningNode -and $runningNode.ExecutablePath) {
             $rtPy = Join-Path (Split-Path (Split-Path (Split-Path $runningNode.ExecutablePath))) 'python\python.exe'
             if (Test-Path -LiteralPath $rtPy) { $pyCandidates += $rtPy }
@@ -72,7 +86,13 @@ function Get-ProjectRuntime {
                     $maj = [int]$Matches[1]; $min = [int]$Matches[2]
                     if ($maj -gt 3 -or ($maj -eq 3 -and $min -ge 11)) {
                         $python = $cand
-                        $pythonPathExtra = (Join-Path $ProjectRoot 'vendor') + [IO.Path]::PathSeparator + $ProjectRoot
+                        $pathParts = @($ProjectRoot)
+                        foreach ($sub in @('vendor', 'vendor_stt', 'vendor_web')) {
+                            $candidate = Join-Path $ProjectRoot $sub
+                            if (Test-Path -LiteralPath $candidate) { $pathParts += $candidate }
+                        }
+                        if ($env:PYTHONPATH) { $pathParts += $env:PYTHONPATH }
+                        $pythonPathExtra = $pathParts -join [IO.Path]::PathSeparator
                         break
                     }
                 }
@@ -82,7 +102,7 @@ function Get-ProjectRuntime {
 
     $node = $null
     $nodeCandidates = @()
-    $runningNode2 = Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -like '*OpenAI.CodexPrimaryRuntime*' } | Select-Object -First 1
+    $runningNode2 = Get-CimSafe 'Win32_Process' "Name='node.exe'" | Where-Object { $_.ExecutablePath -like '*OpenAI.CodexPrimaryRuntime*' } | Select-Object -First 1
     if ($runningNode2 -and $runningNode2.ExecutablePath) { $nodeCandidates += $runningNode2.ExecutablePath }
     if ($python -and $python -like '*OpenAI.CodexPrimaryRuntime*') {
         $rtNode = Join-Path (Split-Path (Split-Path $python)) 'node\bin\node.exe'
@@ -90,7 +110,7 @@ function Get-ProjectRuntime {
     }
     $cmdNode = (Get-Command node -ErrorAction SilentlyContinue).Source
     if ($cmdNode) { $nodeCandidates += $cmdNode }
-    $waNodePkg = Get-AppxPackage 'OpenAI.CodexPrimaryRuntime*' -ErrorAction SilentlyContinue | Sort-Object Version -Descending | Select-Object -First 1
+    $waNodePkg = Get-AppxSafe 'OpenAI.CodexPrimaryRuntime*' | Sort-Object Version -Descending | Select-Object -First 1
     if ($waNodePkg -and $waNodePkg.InstallLocation) {
         $rtNode2 = Join-Path $waNodePkg.InstallLocation 'dependencies\node\bin\node.exe'
         if (Test-Path -LiteralPath $rtNode2) { $nodeCandidates += $rtNode2 }
@@ -116,7 +136,7 @@ function Get-PortOwner {
     $conn = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $conn) { return $null }
     $procId = [int]$conn.OwningProcess
-    $cim = Get-CimInstance Win32_Process -Filter "ProcessId=$procId" -ErrorAction SilentlyContinue
+    $cim = Get-CimSafe 'Win32_Process' "ProcessId=$procId" | Select-Object -First 1
     $cmd = if ($cim) { [string]$cim.CommandLine } else { '' }
     $name = if ($cim) { [string]$cim.Name } else { 'unknown' }
     $isThisApp = ($cmd -like '*backend.app.main*') -or ($cmd -like '*museum only dataset*vite*') -or ($cmd -like '*node_modules/vite/bin/vite.js*' -and $Port -eq 5173) -or ($cmd -like '*vite.js*--port*' -and $cmd -like '*node_modules*vite*')

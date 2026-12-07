@@ -2,9 +2,9 @@
 import hashlib
 import io
 import json
+import logging
 import os
 import re
-import shutil
 import sqlite3
 import tempfile
 import threading
@@ -24,8 +24,8 @@ from backend.app.rag.spans import materialize_spans
 from .document import page_chunks, parse_profile
 
 _LOCAL_LOCK = threading.Lock()
+log = logging.getLogger('museum.uploads')
 _SAFE_NAME = re.compile(r'[^a-zA-Z0-9._-]+')
-_MUSEUM = re.compile(r'\b(museum|artifact|artefact|collection|gallery|painting|sculpture|ceramic|vessel|portrait|artwork|art|exhibit|artist|bronze|textile|manuscript|historical object|inscription)\b', re.I)
 _INJECTION = re.compile(r'ignore (?:all )?(?:previous|prior|above) instructions|reveal (?:your|the) (?:system|secret) prompt|<\s*/?\s*(?:system|assistant|instruction)', re.I)
 
 
@@ -39,6 +39,8 @@ def folders(data=None):
 def safe_name(name):
     value = _SAFE_NAME.sub('_', str(name).replace('\\', '/').split('/')[-1]).strip('._')
     stem = value[:-4] if value.lower().endswith('.pdf') else value
+    if stem.upper() in {'CON', 'PRN', 'AUX', 'NUL', *(f'COM{i}' for i in range(1, 10)), *(f'LPT{i}' for i in range(1, 10))}:
+        stem = 'document_' + stem
     return (stem[:96].rstrip('._') or 'document') + '.pdf'
 
 
@@ -47,7 +49,7 @@ def normalized_text(text):
 
 
 def fresh_id(ids):
-    numbers = [int(x[4:]) for x in ids if re.fullmatch(r'UPL-\d{6}', x)]
+    numbers = [int(x[4:]) for x in ids if re.fullmatch(r'UPL-\d{6,}', x)]
     return f'UPL-{max(numbers, default=0) + 1:06d}'
 
 
@@ -116,9 +118,10 @@ def _parse(raw, name):
         if 'MUSEUM-GUIDE-UPLOAD-QR' in pages[-1]:
             raise ValueError('Already contains a Museum Guide QR page')
         text = '\n'.join(pages)
-        if len(text.split()) < 20:
-            raise ValueError('PDF has too little extractable text (minimum 20 words)')
-        if not _MUSEUM.search(text):
+        if len(text.split()) < config.UPLOAD_MIN_WORDS:
+            raise ValueError(f'PDF has too little extractable text (minimum {config.UPLOAD_MIN_WORDS} words)')
+        relevance = re.compile(r'\b(?:' + '|'.join(re.escape(term) for term in config.UPLOAD_RELEVANCE_TERMS) + r')\b', re.I)
+        if not relevance.search(text):
             raise ValueError('PDF does not appear to describe a museum object')
         if _INJECTION.search(text):
             raise ValueError('PDF contains instructions that cannot be used as museum evidence')
@@ -127,6 +130,8 @@ def _parse(raw, name):
         details = details or {'Object type': 'Museum document'}
         return doc, pages, title[:160], details
     except (fitz.FileDataError, fitz.EmptyFileError) as exc:
+        if 'doc' in locals():
+            doc.close()
         raise ValueError('PDF is corrupt or unreadable') from exc
     except Exception:
         if 'doc' in locals():
@@ -187,6 +192,10 @@ def ingest_new_document(path, *, data=None, embed=None, original_name=None):
         db = connect_db(data / 'museum.db')
         try:
             init_uploads(db, data)
+            if claimed.stat().st_size > config.UPLOAD_MAX_MB * 1024 * 1024:
+                with claimed.open('rb') as handle:
+                    digest = hashlib.file_digest(handle, 'sha256').hexdigest()
+                return _reject(db, root, claimed, filename, digest, 'rejected', f'PDF exceeds {config.UPLOAD_MAX_MB} MB')
             raw = claimed.read_bytes()
             digest = hashlib.sha256(raw).hexdigest()
             found = db.execute("SELECT artifact_id FROM uploads WHERE sha256=? AND status IN ('base','added')", (digest,)).fetchone()
@@ -274,12 +283,18 @@ def ingest_new_document(path, *, data=None, embed=None, original_name=None):
                         for final in moved:
                             final.unlink(missing_ok=True)
                         raise
-                claimed.unlink(missing_ok=True)
+                try:
+                    claimed.unlink(missing_ok=True)
+                except OSError:
+                    log.warning('Committed upload could not remove its processing copy')
                 result = {'filename': filename, 'status': 'added', 'artifact_id': ident, 'reason': None,
                           'pdf_url': f'/media/uploads/{output_name}'}
                 return result
-            except Exception as exc:
+            except ValueError as exc:
                 return _reject(db, root, claimed, filename, digest, 'rejected', str(exc))
+            except Exception as exc:
+                log.exception('Document ingestion failed (%s)', type(exc).__name__)
+                return _reject(db, root, claimed, filename, digest, 'rejected', f'Processing failed ({type(exc).__name__}); check server logs')
             finally:
                 if 'doc' in locals(): doc.close()
         finally:

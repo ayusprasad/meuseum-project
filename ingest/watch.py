@@ -2,12 +2,34 @@
 import argparse
 import asyncio
 import logging
+import os
+import shutil
 import time
+import uuid
+from pathlib import Path
 
 from backend.app import config
-from .runtime import folders, ingest_new_document
+from .runtime import folders, ingest_new_document, safe_name
 
 log = logging.getLogger('museum.uploads')
+
+
+def queue_documents(source):
+    """Copy a manual import into the configured queue, publishing complete files."""
+    source = Path(source).resolve(strict=True)
+    files = sorted(source.glob('*.pdf')) if source.is_dir() else [source]
+    incoming = folders() / 'incoming'
+    for path in files:
+        if path.suffix.lower() != '.pdf':
+            raise ValueError('Only PDF files are accepted')
+        target = incoming / f'{uuid.uuid4().hex[:12]}_{safe_name(path.name)}'
+        temporary = target.with_suffix('.part')
+        try:
+            shutil.copyfile(path, temporary)
+            os.replace(temporary, target)
+        finally:
+            temporary.unlink(missing_ok=True)
+    return len(files)
 
 
 async def watch_forever(*, data=None, embed=None, on_added=None, once=False, stop=None):
@@ -49,7 +71,15 @@ async def watch_forever(*, data=None, embed=None, on_added=None, once=False, sto
 def main():
     parser = argparse.ArgumentParser(description='Ingest stable PDFs from data/uploads/incoming')
     parser.add_argument('--once', action='store_true')
+    parser.add_argument('--add', help='Queue a file or folder using UPLOAD_DIR')
+    parser.add_argument('--queue-only', action='store_true')
     args = parser.parse_args()
+    if not config.UPLOAD_ENABLED:
+        raise SystemExit('Document uploads are disabled')
+    if args.add:
+        print(f'Queued {queue_documents(args.add)} PDF(s)', flush=True)
+    if args.queue_only:
+        return
     if not config.ENABLE_LOCAL_MODELS:
         raise SystemExit('ENABLE_LOCAL_MODELS=true is required for upload ingestion')
     logging.basicConfig(level=logging.INFO, format='%(levelname)s %(message)s')

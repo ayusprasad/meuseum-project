@@ -22,7 +22,7 @@ $powerOut = (& powercfg /getactivescheme 2>$null) -join ' '
 if ($powerOut -and $powerOut -notmatch 'High performance|Ultimate Performance') {
     Write-Warning 'Windows power plan is not High performance (CPU throttling can slow local LLM/retrieval). Switch: powercfg /setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a3c635c'
 }
-$battery = Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1
+$battery = Get-CimSafe 'Win32_Battery' | Select-Object -First 1
 if ($battery -and $battery.BatteryStatus -eq 1) {
     Write-Warning "Running on battery ($($battery.EstimatedChargeRemaining)%). Plug in AC power for consistent local LLM speed."
 }
@@ -80,13 +80,13 @@ if (-not $dbOk) {
 }
 
 $driveLetter = (Get-Item -LiteralPath $projectRoot).PSDrive.Name
-$disk = Get-PSDrive -Name $driveLetter -ErrorAction SilentlyContinue
-if ($disk -and $disk.Free -lt 500MB) {
-    throw "Low free disk space ($([math]::Round($disk.Free/1MB, 0)) MB). Free at least 500 MB and retry."
-} elseif ($disk -and $disk.Free -lt 2GB) {
-    Write-Warning "Low free disk space ($([math]::Round($disk.Free/1GB, 2)) GB free)."
+$freeBytes = try { [System.IO.DriveInfo]::new("$driveLetter`:\").AvailableFreeSpace } catch { $null }
+if ($null -ne $freeBytes -and $freeBytes -lt 500MB) {
+    throw "Low free disk space ($([math]::Round($freeBytes/1MB, 0)) MB). Free at least 500 MB and retry."
+} elseif ($null -ne $freeBytes -and $freeBytes -lt 2GB) {
+    Write-Warning "Low free disk space ($([math]::Round($freeBytes/1GB, 2)) GB free)."
 }
-$os = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
+$os = Get-CimSafe 'Win32_OperatingSystem' | Select-Object -First 1
 if ($os -and $os.FreePhysicalMemory -lt 1500000) {
     Write-Warning "Low free RAM ($([math]::Round($os.FreePhysicalMemory/1024, 0)) MB free). Local models + Ollama perform best with >= 1.5 GB free."
 }
@@ -246,6 +246,7 @@ try {
 
     Write-Host "Guide: $scheme`://localhost:$Port/"
     Write-Host "API:   http://127.0.0.1:$BackendPort/api/health (llm_state=$($health.llm_state), artifacts=$($health.artifacts))"
+    if ($health.upload_watcher_running) { Write-Host 'Document watcher: active (drop PDFs into data\uploads\incoming or use Add document).' }
     if ($Lan -or $Https) {
         $lanIp = Get-LanIpAddress
         Write-Host "Phone: $scheme`://$lanIp`:$Port/"

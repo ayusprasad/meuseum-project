@@ -265,7 +265,7 @@ async def media_file(folder: str, filename: str, request: Request):
     if not target.is_relative_to(base_dir):
         return _error_json(400, 'invalid_media_path', 'Invalid media path', rid)
     if target.is_file():
-        if folder == 'uploads' and (target.suffix.lower() != '.pdf' or not re.fullmatch(r'UPL-\d{6}_[\w.-]+\.pdf', filename)):
+        if folder == 'uploads' and (target.suffix.lower() != '.pdf' or not re.fullmatch(r'UPL-\d{6,}_[\w.-]+\.pdf', filename)):
             return _error_json(400, 'invalid_media_path', 'Invalid media path', rid)
         return FileResponse(target, headers={'Cache-Control': 'public, max-age=86400'}, filename=filename if folder == 'uploads' else None)
     if folder == 'uploads':
@@ -365,6 +365,7 @@ async def speech_to_text(request: Request):
 @app.get('/api/metrics')
 async def metrics():
     data = state.get('metrics', {}).copy()
+    data.update(artifacts=len(state.get('records', {})), uploaded_artifacts=state.get('uploaded_artifacts', 0))
     eligible = data.get('cache_eligible', 0)
     data['cache_hit_rate'] = data.get('cache_hits', 0) / eligible if eligible else None
     return data
@@ -449,11 +450,12 @@ async def upload_documents(request: Request, files: list[UploadFile] = File(...)
         raise HTTPException(429, 'Too many document uploads; retry in a minute')
     queue.extend([now] * len(files))
     from ingest.runtime import folders, ingest_new_document, safe_name
-    incoming = folders(config.DATA) / 'incoming'
+    # API files are already complete; keep them out of the polling watcher's queue.
+    staging = folders(config.DATA) / 'processing'
     results = []
     for file in files:
         filename = safe_name(file.filename or 'document.pdf')
-        staged = incoming / f'{uuid.uuid4().hex}_{filename}'
+        staged = staging / f'{uuid.uuid4().hex}_{filename}'
         try:
             content = await file.read(config.UPLOAD_MAX_MB * 1024 * 1024 + 1)
             if len(content) > config.UPLOAD_MAX_MB * 1024 * 1024:

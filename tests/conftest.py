@@ -1,4 +1,8 @@
 import pytest
+import numpy as np  # noqa: F401
+
+# Windows FAISS native DLL must initialize on the test runner's main thread.
+import faiss  # noqa: F401
 
 @pytest.fixture
 def traced_plan(monkeypatch):

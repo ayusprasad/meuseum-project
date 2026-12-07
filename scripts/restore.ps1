@@ -54,6 +54,12 @@ try {
     Move-Item -LiteralPath $dataDir -Destination $prevDir
   }
   Move-Item -LiteralPath $stageDir -Destination $dataDir
+  # Backups normalize custom UPLOAD_DIR contents to uploads/ in the archive.
+  $rt = Get-ProjectRuntime -ProjectRoot $root
+  if (-not $rt.Python) { throw 'Python runtime not found.' }
+  if ($rt.PythonPath) { $env:PYTHONPATH = $rt.PythonPath }
+  & $rt.Python (Join-Path $PSScriptRoot 'backup_data.py') (Join-Path $dataDir 'uploads') --restore-uploads
+  if ($LASTEXITCODE -ne 0) { throw 'Could not restore the configured upload directory.' }
   Write-Host "Restored data/ from $zipFull (previous data saved to $prevDir)."
 } catch {
   if ((-not (Test-Path -LiteralPath $dataDir)) -and (Test-Path -LiteralPath $prevDir)) {

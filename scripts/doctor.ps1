@@ -1,3 +1,4 @@
+param([int]$BackendPort = 8000, [int]$FrontendPort = 5173)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $projectRoot
@@ -48,7 +49,7 @@ if ($powerOut -match 'High performance|Ultimate Performance') {
     Report 'WARN' 'power_plan' "Active scheme is not High performance ($($powerOut.Trim()))" 'powercfg /setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a3c635c'
 }
 
-$battery = Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1
+$battery = Get-CimSafe 'Win32_Battery' | Select-Object -First 1
 if ($battery -and $battery.BatteryStatus -eq 1) {
     Report 'WARN' 'ac_power' "Running on battery ($($battery.EstimatedChargeRemaining)%)" 'Plug in AC power adapter'
 } else {
@@ -56,22 +57,24 @@ if ($battery -and $battery.BatteryStatus -eq 1) {
 }
 
 $driveLetter = (Get-Item -LiteralPath $projectRoot).PSDrive.Name
-$disk = Get-PSDrive -Name $driveLetter -ErrorAction SilentlyContinue
-if ($disk) {
-    $gb = [math]::Round($disk.Free / 1GB, 2)
-    if ($disk.Free -lt 500MB) { Report 'FAIL' 'disk_space' "$gb GB free (<500 MB)" 'Free at least 500 MB on drive' }
-    elseif ($disk.Free -lt 2GB) { Report 'WARN' 'disk_space' "$gb GB free (<2 GB)" 'Free disk space for logs and caches' }
+$freeBytes = try { [System.IO.DriveInfo]::new("$driveLetter`:\").AvailableFreeSpace } catch { $null }
+if ($null -ne $freeBytes) {
+    $gb = [math]::Round($freeBytes / 1GB, 2)
+    if ($freeBytes -lt 500MB) { Report 'FAIL' 'disk_space' "$gb GB free (<500 MB)" 'Free at least 500 MB on drive' }
+    elseif ($freeBytes -lt 2GB) { Report 'WARN' 'disk_space' "$gb GB free (<2 GB)" 'Free disk space for logs and caches' }
     else { Report 'PASS' 'disk_space' "$gb GB free" }
+} else {
+    Report 'WARN' 'disk_space' 'Free space could not be measured'
 }
 
-$os = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
+$os = Get-CimSafe 'Win32_OperatingSystem' | Select-Object -First 1
 if ($os) {
     $mb = [math]::Round($os.FreePhysicalMemory / 1024, 0)
     if ($os.FreePhysicalMemory -lt 1500000) { Report 'WARN' 'free_ram' "$mb MB free (<1500 MB)" 'Close heavy background apps for local LLM inference' }
     else { Report 'PASS' 'free_ram' "$mb MB free" }
 }
 
-foreach ($port in @(8000, 5173)) {
+foreach ($port in @($BackendPort, $FrontendPort)) {
     $owner = Get-PortOwner -Port $port
     if ($owner) {
         if ($owner.IsThisApp) { Report 'PASS' "port_$port" "Listening by this app ($($owner.Name), PID $($owner.Pid))" }
@@ -83,6 +86,7 @@ foreach ($port in @(8000, 5173)) {
 
 if ($rt.Python) {
     if ($rt.PythonPath) { $env:PYTHONPATH = $rt.PythonPath }
+    $env:DOCTOR_BACKEND_PORT = [string]$BackendPort
     $jsonOut = & $rt.Python (Join-Path $PSScriptRoot 'doctor_check.py')
     if ($LASTEXITCODE -ne 0) {
         Report 'FAIL' 'python_checks' 'doctor_check.py failed to execute' 'Check Python dependencies and data/museum.db'

@@ -1,6 +1,7 @@
 """Python diagnostic checks for scripts/doctor.ps1 (never prints secret values)."""
 import hashlib
 import json
+import os
 import re
 import sqlite3
 import sys
@@ -72,6 +73,7 @@ def run_checks():
         results.append(check('sqlite_db', 'FAIL', 'data/museum.db missing', 'python -m ingest'))
         return results
 
+    expected_artifacts = None
     try:
         db = sqlite3.connect(f'{db_path.as_uri()}?mode=ro', uri=True)
         db.row_factory = sqlite3.Row
@@ -81,7 +83,12 @@ def run_checks():
             if integ == 'ok' else check('sqlite_integrity', 'FAIL', f'integrity_check={integ}', 'Rebuild DB with `python -m ingest`')
         )
         arts = [dict(r) for r in db.execute('SELECT * FROM artifacts ORDER BY id')]
+        expected_artifacts = len(arts)
         chunk_counts = dict(db.execute('SELECT artifact_id, COUNT(*) FROM chunks GROUP BY artifact_id').fetchall())
+        try:
+            uploads = [dict(r) for r in db.execute("SELECT artifact_id,filename FROM uploads WHERE status='added'")]
+        except sqlite3.OperationalError:
+            uploads = []
         db.close()
 
         bad_art = []
@@ -115,6 +122,16 @@ def run_checks():
             if qr_ok == len(arts) and len(arts) >= 200
             else check('qr_index', 'FAIL', f'{qr_ok}/{len(arts)} QR payloads resolve', 'Review data/qr_overrides.json and run `python -m ingest`')
         )
+        missing_uploads = []
+        for upload in uploads:
+            ident = upload['artifact_id']
+            record = next((a for a in arts if a['id'] == ident), None)
+            pdf = config.UPLOAD_DIR / 'processed' / record['pdf'] if record else None
+            if not record or not pdf.is_file() or not (config.DATA / 'images' / f'{ident}.webp').is_file() or not (config.DATA / 'qrs' / f'{ident}.png').is_file() or not (config.DATA / 'vectors' / f'{ident}.faiss').is_file():
+                missing_uploads.append(ident)
+        results.append(check('uploaded_artifacts', 'PASS' if not missing_uploads else 'FAIL',
+                             f'{len(uploads)} uploads; {len(missing_uploads)} incomplete',
+                             'Inspect data/uploads and restore from backup' if missing_uploads else ''))
 
         # Vector store alignment
         manifest_path = config.DATA / 'vectors' / 'manifest.json'
@@ -163,12 +180,13 @@ def run_checks():
     )
 
     try:
-        hr = httpx.get('http://127.0.0.1:8000/api/health', timeout=2)
+        backend_port = int(os.getenv('DOCTOR_BACKEND_PORT', '8000'))
+        hr = httpx.get(f'http://127.0.0.1:{backend_port}/api/health', timeout=2)
         h = hr.json()
-        if h.get('status') == 'ok' and h.get('llm_state') == 'warm':
+        if h.get('status') == 'ok' and h.get('llm_state') == 'warm' and h.get('artifacts') == expected_artifacts:
             results.append(check('backend_health', 'PASS', f"/api/health ok (warm, artifacts={h.get('artifacts')})"))
         else:
-            results.append(check('backend_health', 'WARN', f"/api/health status={h.get('status')}, llm_state={h.get('llm_state')}", r'.\scripts\stop.ps1; .\scripts\dev.ps1'))
+            results.append(check('backend_health', 'WARN', f"/api/health status={h.get('status')}, llm_state={h.get('llm_state')}, artifacts={h.get('artifacts')}, expected={expected_artifacts}", r'.\scripts\stop.ps1; .\scripts\dev.ps1'))
     except Exception:
         results.append(check('backend_health', 'WARN', 'Backend not currently running on 127.0.0.1:8000', r'.\scripts\dev.ps1'))
 
