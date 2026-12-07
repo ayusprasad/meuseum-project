@@ -25,6 +25,7 @@ from scripts.eval_part5 import (
 def main_run():
     p = argparse.ArgumentParser()
     p.add_argument('--tag', default='baseline', choices=['baseline', 'after'])
+    p.add_argument('--output', type=Path, help='Optional JSON output path (preserves the historical baseline files).')
     args = p.parse_args()
 
     all_rows = [json.loads(x) for x in (ROOT / 'data' / 'eval_dataset.jsonl').read_text(encoding='utf8').splitlines()]
@@ -132,7 +133,7 @@ def main_run():
         'off_topic_llm_calls': sum(r['llm_calls'] for r in off),
         'off_topic_web_calls': sum(int(r['web_used']) for r in off),
     }
-    out = ROOT / 'docs' / f'regression_60_{args.tag}.json'
+    out = args.output or ROOT / 'docs' / f'regression_60_{args.tag}.json'
     out.write_text(json.dumps({'summary': summary, 'rows': rows}, indent=2) + '\n', encoding='utf8')
     print(json.dumps(summary, indent=2))
 

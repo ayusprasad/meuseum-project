@@ -89,4 +89,6 @@ def test_config_validation_rules(monkeypatch, caplog):
     monkeypatch.setattr(cfg, 'WEB_SEARCH_API_KEY', '')
     with caplog.at_level(logging.WARNING):
         cfg.validate_config()
-    assert cfg.WEB_SEARCH_PROVIDER == 'ddgs'
+    # A missing key now degrades through the keyless Wikipedia provider first,
+    # with DDGS retained as its final fallback.
+    assert cfg.WEB_SEARCH_PROVIDER == 'tavily'

@@ -25,14 +25,19 @@ CONTEXT_BUDGET=int(os.getenv('CONTEXT_BUDGET','350'))
 BROAD_CONTEXT_BUDGET=int(os.getenv('BROAD_CONTEXT_BUDGET','500'))
 ENABLE_ANSWER_CACHE=os.getenv('ENABLE_ANSWER_CACHE','true').lower()=='true'
 ENABLE_WEB_FALLBACK=os.getenv('ENABLE_WEB_FALLBACK','true').lower()=='true'
-WEB_SEARCH_PROVIDER=os.getenv('WEB_SEARCH_PROVIDER','ddgs').lower()
+WEB_SEARCH_PROVIDER=os.getenv('WEB_SEARCH_PROVIDER','auto').lower()
+WEB_USER_AGENT=os.getenv('WEB_USER_AGENT','MuseumArtifactGuide/1.0 (local-first museum research; configure WEB_USER_AGENT with maintainer contact)')
+WIKIPEDIA_REQUEST_INTERVAL_S=1.0
 WEB_TOTAL_BUDGET_S=float(os.getenv('WEB_TOTAL_BUDGET_S','5'))
 WEB_FETCH_TIMEOUT_S=float(os.getenv('WEB_FETCH_TIMEOUT_S','3'))
 WEB_MAX_BYTES=int(os.getenv('WEB_MAX_BYTES','1000000'))
 WEB_TOP_RESULTS=min(5,max(1,int(os.getenv('WEB_TOP_RESULTS','5'))))
-WEB_ALLOW_DOMAINS=tuple(x.strip().lower().lstrip('*.') for x in os.getenv('WEB_ALLOW_DOMAINS','wikipedia.org,britannica.com,edu,gov,artmuseum.org,museum.org,clevelandart.org,metmuseum.org,si.edu,nga.gov').split(',') if x.strip())
+WEB_ALLOW_DOMAINS=tuple(x.strip().lower().lstrip('*.') for x in os.getenv('WEB_ALLOW_DOMAINS','wikipedia.org,wikimedia.org,britannica.com,edu,gov,artmuseum.org,museum.org,clevelandart.org,metmuseum.org,si.edu,nga.gov').split(',') if x.strip())
 WEB_BLOCK_DOMAINS=tuple(x.strip().lower().lstrip('*.') for x in os.getenv('WEB_BLOCK_DOMAINS','facebook.com,instagram.com,reddit.com,tiktok.com,x.com,twitter.com,quora.com,pinterest.com,stackoverflow.com,stackexchange.com,ehow.com,answers.com,buzzfeed.com').split(',') if x.strip())
 WEB_SEARCH_API_KEY=os.getenv('WEB_SEARCH_API_KEY','')
+OPENAI_API_KEY=os.getenv('OPENAI_API_KEY','')
+OPENAI_WEB_MODEL=os.getenv('OPENAI_WEB_MODEL','gpt-6.1-terra')
+OPENAI_WEB_TIMEOUT_S=float(os.getenv('OPENAI_WEB_TIMEOUT_S','18'))
 CORS_ORIGINS=[x.strip() for x in os.getenv('CORS_ORIGINS','http://localhost:5173,http://127.0.0.1:5173').split(',') if x.strip()]
 
 STT_BACKEND=os.getenv('STT_BACKEND','auto').lower()
@@ -56,10 +61,13 @@ def validate_config():
         raise ValueError(f'Invalid context budgets: CONTEXT_BUDGET={CONTEXT_BUDGET}, BROAD_CONTEXT_BUDGET={BROAD_CONTEXT_BUDGET}.')
     if WEB_TOTAL_BUDGET_S <= 0 or WEB_FETCH_TIMEOUT_S <= 0 or WEB_MAX_BYTES <= 0:
         raise ValueError('WEB_TOTAL_BUDGET_S, WEB_FETCH_TIMEOUT_S, and WEB_MAX_BYTES must be positive.')
+    if OPENAI_WEB_TIMEOUT_S <= 0:
+        raise ValueError('OPENAI_WEB_TIMEOUT_S must be positive.')
     if STT_BACKEND not in ('auto', 'browser', 'server'):
         raise ValueError(f"Invalid STT_BACKEND '{STT_BACKEND}'; expected auto, browser, or server.")
-    if WEB_SEARCH_PROVIDER not in ('ddgs', 'tavily', 'brave'):
-        raise ValueError(f"Invalid WEB_SEARCH_PROVIDER '{WEB_SEARCH_PROVIDER}'; expected ddgs, tavily, or brave.")
-    if ENABLE_WEB_FALLBACK and WEB_SEARCH_PROVIDER in ('tavily', 'brave') and not WEB_SEARCH_API_KEY:
-        log.warning("WEB_SEARCH_PROVIDER='%s' configured without WEB_SEARCH_API_KEY; degrading to 'ddgs'", WEB_SEARCH_PROVIDER)
-        WEB_SEARCH_PROVIDER = 'ddgs'
+    if WEB_SEARCH_PROVIDER not in ('auto', 'ddgs', 'wikipedia', 'tavily', 'brave', 'openai'):
+        raise ValueError(f"Invalid WEB_SEARCH_PROVIDER '{WEB_SEARCH_PROVIDER}'; expected auto, ddgs, wikipedia, tavily, or brave, or openai.")
+    if WEB_SEARCH_PROVIDER == 'tavily' and not WEB_SEARCH_API_KEY:
+        log.warning("WEB_SEARCH_PROVIDER='tavily' has no API key; using Wikipedia (keyless) then ddgs")
+    if WEB_SEARCH_PROVIDER == 'brave' and not WEB_SEARCH_API_KEY:
+        log.warning("WEB_SEARCH_PROVIDER='brave' has no API key; using Wikipedia (keyless) then ddgs")

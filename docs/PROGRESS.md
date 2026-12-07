@@ -1,5 +1,11 @@
 # Progress
 
+## OpenAI search — prepared; secure activation BLOCKED (2026-12-07)
+
+- Added Responses API web-search URL discovery and an OpenAI → Wikipedia → DDGS chain, retaining actual-page fetching, integrity gates, citations, visitor consent and per-answer scores. OpenAI key remains backend-only; no pasted key was stored or used.
+- 34 targeted tests passed and the frontend builds. Tests include `/api/chat` with test doubles; actual OpenAI usage is unverified.
+- Both secure OpenAI Platform setup tools require account reauthentication. Account-owner sign-in and replacement of the exposed chat key are required before secure activation; the existing local app remains running. Details: `docs/openai_search.md`.
+
 ## Per-answer evaluation line (2026-12-07)
 
 - Every completed question response shows a single horizontal evaluation line from its own SSE scores: faithfulness, estimated accuracy, supported sentences, unsupported sentences, integrity and the automatic hallucination-check flag. The line scrolls on narrow screens; source badges and detailed checks remain available.

@@ -205,6 +205,12 @@ try {
     } while (-not $health -and (Get-Date) -lt $deadline)
     if (-not $health) { throw "Backend did not become healthy within 180s. Inspect $bErr" }
     if ($health.llm_state -ne 'warm') { Write-Warning "Backend started with llm_state='$($health.llm_state)'. Check Ollama and $bErr" }
+    if ($health.web) {
+        if ($health.web.message) { Write-Host $health.web.message }
+        else { Write-Host "Internet fallback provider: $($health.web.provider)" }
+        if ($health.web.provider_chain.Count -gt 0) { Write-Host "Provider fallback chain: $($health.web.provider_chain -join ' -> ')" }
+        Write-Host "Allow internet search default: $($health.web.allow_web_default); daily quota remaining: $($health.web.quota_remaining)/$($health.web.quota_daily_limit); timeout: $($health.web.total_budget_s)s total / $($health.web.fetch_timeout_s)s per fetch"
+    }
 
     $viteHost = if ($Lan -or $Https) { '0.0.0.0' } else { '127.0.0.1' }
     $viteEntry = Join-Path $projectRoot 'frontend\node_modules\vite\bin\vite.js'

@@ -19,7 +19,7 @@ from .rag.integrity import pre_generation_gate
 from .rag.spans import materialize_spans
 from .rag.structured import structured_answer
 from .rag.trace import PipelineTrace, append_trace, find_trace
-from .rag.web_fallback import OFF_TOPIC, init_registry, on_topic, search_web, tier2_plan
+from .rag.web_fallback import OFF_TOPIC, init_registry, on_topic, search_web, tier2_plan, web_runtime_config, web_search_budget_s
 from .scoring.scorer import METHOD as SCORING_METHOD, score_answer
 from .scoring.worker import ScoringWorker
 from .voice import stt
@@ -279,7 +279,7 @@ async def health():
     idx_err = state.get('index_error')
     llm_st = state.get('llm_state', 'starting')
     overall = 'degraded' if (idx_err or llm_st == 'unavailable') else 'ok'
-    result = {'status': overall, 'artifacts': len(state.get('records', {})), 'llm_configured': bool(config.LLM_BASE_URL and config.LLM_MODEL), 'llm_state': llm_st}
+    result = {'status': overall, 'artifacts': len(state.get('records', {})), 'llm_configured': bool(config.LLM_BASE_URL and config.LLM_MODEL), 'llm_state': llm_st, 'web': web_runtime_config()}
     if idx_err:
         result['index_error'] = 'Local search index unavailable; run scripts/doctor.ps1'
     if config.DEBUG_TRACE:
@@ -474,6 +474,12 @@ async def chat(body: Chat, request: Request):
 
     trace = PipelineTrace(body.artifact_id)
     trace.data['request_id'] = rid
+    web_status = web_runtime_config()
+    trace.data['web'].update(provider=web_status['provider'], provider_message=web_status['message'])
+    if not config.ENABLE_WEB_FALLBACK:
+        trace.data['web']['blocked_reason'] = 'feature_disabled'
+    elif not body.allow_web:
+        trace.data['web']['blocked_reason'] = 'visitor_disabled'
     if body.artifact_id not in state['records']:
         trace.data['path'] = 'refusal_no_llm'
         trace.data['integrity'] = {'passed': False, 'checks': [{'name': 'artifact_exists', 'ok': False}]}
@@ -633,14 +639,21 @@ async def chat(body: Chat, request: Request):
                             result = retry
                             context, pages, selected = select_verified_context(body.artifact_id, question, result['ranked'], budget, trace, state['spans'])
                             web_eligible = False
+                        else:
+                            tier2 = await asyncio.to_thread(tier2_plan, visitor_question, chunks, state['models'], trace)
+                            t['tier2_reranker_scores'] = tier2.get('tier2_reranker_scores', [])
+                            if tier2['branch'] == 'CORRECT':
+                                result = tier2
+                                context, pages, selected = select_verified_context(body.artifact_id, question, result['ranked'], max(50, budget // 3), trace, state['spans'])
+                                web_eligible = False
                     if web_eligible:
                         rewritten = locals().get('rewritten', visitor_question)
                         yield status('searching_web', pages, message='Searching the web...')
                         if original_branch == 'AMBIGUOUS':
                             try:
-                                web_result, tier2 = await asyncio.wait_for(asyncio.gather(search_web(r, rewritten, body.artifact_id, t['request_id'], state['models'], budget=web_budget, blocked_urls=state['qr_urls']), asyncio.to_thread(tier2_plan, visitor_question, chunks, state['models'], trace)), timeout=config.WEB_TOTAL_BUDGET_S)
+                                web_result, tier2 = await asyncio.wait_for(asyncio.gather(search_web(r, rewritten, body.artifact_id, t['request_id'], state['models'], budget=web_budget, blocked_urls=state['qr_urls']), asyncio.to_thread(tier2_plan, visitor_question, chunks, state['models'], trace)), timeout=web_search_budget_s())
                             except asyncio.TimeoutError:
-                                web_result = {'status': 'web_unreachable', 'provider': config.WEB_SEARCH_PROVIDER, 'provider_calls': None}
+                                web_result = {'status': 'web_unreachable', 'provider': web_runtime_config()['provider'], 'provider_calls': None, 'provider_attempts': []}
                                 tier2 = {'branch': 'AMBIGUOUS', 'ranked': []}
                             t['tier2_reranker_scores'] = tier2.get('tier2_reranker_scores', [])
                             if tier2['branch'] == 'CORRECT':
@@ -654,12 +667,13 @@ async def chat(body: Chat, request: Request):
                             labels = {u: 'W' + str(i + 1) for i, u in enumerate(urls)}
                             web_context = '\n'.join('<web_source id="' + labels[x['url']] + '">' + x['text'] + '</web_source>' for x in web_docs)
                             context = context + '\n' + web_context
-                            t['web'] = {'used': True, 'urls': urls, 'provider': web_result['provider'], 'query': web_result['query'], 'cache_hit': web_result.get('cache_hit', False), 'provider_calls': web_result.get('provider_calls', 0), 'attempted': True, 'passages': [{k: v for k, v in x.items() if k != 'text'} for x in web_docs]}
+                            t['web'] = {'used': True, 'urls': urls, 'provider': web_result['provider'], 'provider_message': 'No API key set - using Wikipedia (keyless)' if web_result['provider'] == 'wikipedia' and not config.WEB_SEARCH_API_KEY else None, 'provider_attempts': web_result.get('provider_attempts', []), 'cache_hit': web_result.get('cache_hit', False), 'provider_calls': web_result.get('provider_calls', 0), 'attempted': True, 'passages': [{k: v for k, v in x.items() if k != 'text'} for x in web_docs]}
                             if web_result.get('original_request_id'):
                                 t['web']['original_request_id'] = web_result['original_request_id']
                         else:
                             web_failure = None if original_branch == 'AMBIGUOUS' and result['branch'] == 'CORRECT' else web_result.get('status', 'web_unreachable')
-                            t['web'].update(attempted=True, provider=web_result.get('provider', config.WEB_SEARCH_PROVIDER), query=web_result.get('query'), provider_calls=web_result.get('provider_calls', 0), failure=web_result.get('status'))
+                            failed_provider = web_result.get('provider', web_status['provider'])
+                            t['web'].update(attempted=True, provider=failed_provider, provider_message='No API key set - using Wikipedia (keyless)' if failed_provider == 'wikipedia' and not config.WEB_SEARCH_API_KEY else None, provider_attempts=web_result.get('provider_attempts', []), provider_calls=web_result.get('provider_calls', 0), failure=web_result.get('status'))
                 gate_ok = True
                 if configured and not off_topic:
                     messages = build_messages(visitor_question, context, artifact_prefix(r), [x.model_dump() for x in body.history[-8:]])
@@ -819,7 +833,18 @@ async def chat(body: Chat, request: Request):
             if t['path'] is None:
                 t['path'] = 'refusal_with_llm' if stats['llm_calls'] else 'refusal_no_llm'
             if t['path'] in ('refusal_no_llm', 'refusal_with_llm'):
-                t['refusal_reason'] = 'off_topic' if off_topic else (web_failure if web_failure else ('low_confidence' if corrective in ('integrity gate refused', 'off-topic or very low confidence') else 'not_in_records'))
+                if off_topic:
+                    t['refusal_reason'] = 'off_topic'
+                elif web_failure:
+                    t['refusal_reason'] = web_failure
+                elif t['web'].get('blocked_reason') == 'visitor_disabled' and on_topic(visitor_question, r):
+                    t['refusal_reason'] = 'allow_web_disabled'
+                elif t['web'].get('blocked_reason') == 'feature_disabled' and on_topic(visitor_question, r):
+                    t['refusal_reason'] = 'web_fallback_disabled'
+                elif corrective in ('integrity gate refused', 'off-topic or very low confidence'):
+                    t['refusal_reason'] = 'low_confidence'
+                else:
+                    t['refusal_reason'] = 'not_in_records'
             t['scoring'] = {'method': SCORING_METHOD, 'calibrated': False}
             if not error and not disconnected and cache_key is not None:
                 with state['cache_lock']:

@@ -213,17 +213,19 @@ async function run() {
       await ctx.close();
     }
 
-    // 5. Upload guard (SVG / PDF rejected client-side) & MediaStream camera track cleanup on navigation
+    // 5. Upload guard (SVG / PDF rejected client-side) & click-only MediaStream cleanup on navigation
     {
       const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
       const page = await ctx.newPage();
       await page.addInitScript(() => {
+        window.__cameraCalls = 0;
         window.__stoppedTracks = 0;
         const orig = navigator.mediaDevices && navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
         if (orig) {
           Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
             configurable: true,
             value: async (constraints) => {
+              window.__cameraCalls += 1;
               const stream = await orig(constraints);
               for (const t of stream.getTracks()) {
                 const origStop = t.stop.bind(t);
@@ -238,7 +240,7 @@ async function run() {
         }
       });
       await page.goto(`${BASE_URL}/`, { waitUntil: 'networkidle' });
-      await page.waitForSelector('text=Point your camera');
+      assert.strictEqual(await page.evaluate(() => window.__cameraCalls), 0, 'Camera must remain closed on page load');
       const input = page.locator('input[type="file"]');
       await input.setInputFiles({
         name: 'bad.svg',
@@ -252,6 +254,10 @@ async function run() {
         buffer: Buffer.from('%PDF-1.4'),
       });
       await page.waitForSelector('text=SVG and PDF are not supported');
+      assert.strictEqual(await page.evaluate(() => window.__cameraCalls), 0, 'Rejected uploads must not open the camera');
+      await page.getByRole('button', { name: 'Scan QR code' }).click();
+      await page.waitForSelector('text=Point your camera at an artifact');
+      assert.strictEqual(await page.evaluate(() => window.__cameraCalls), 1, 'Camera should open after the explicit button click');
 
       // Upload valid raster image (mock decode-qr -> triggers client-side navigate('/artifact/CMA-101358')) -> ScanPage unmounts & stops track
       await page.route('**/api/decode-qr', (route) =>

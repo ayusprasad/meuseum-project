@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from backend.app import config
 from backend.app.qr.util import match
+from backend.app.rag.web_fallback import web_runtime_config
 from backend.app.voice import stt
 
 
@@ -43,10 +44,17 @@ def run_checks():
         check('thresholds', 'PASS', 'T_VERY_LOW < T_LOW < T_HIGH')
         if thresh_ok else check('thresholds', 'FAIL', 'CRAG thresholds out of order', 'Fix T_VERY_LOW < T_LOW < T_HIGH in .env')
     )
-    if config.ENABLE_WEB_FALLBACK and config.WEB_SEARCH_PROVIDER in ('tavily', 'brave') and not config.WEB_SEARCH_API_KEY:
-        results.append(check('web_provider', 'WARN', f'{config.WEB_SEARCH_PROVIDER} selected without WEB_SEARCH_API_KEY (degrades to ddgs)', 'Set WEB_SEARCH_API_KEY or WEB_SEARCH_PROVIDER=ddgs in .env'))
+    web = web_runtime_config()
+    if web['message']:
+        provider_detail = web['message']
     else:
-        results.append(check('web_provider', 'PASS', f'provider={config.WEB_SEARCH_PROVIDER}, enabled={config.ENABLE_WEB_FALLBACK}'))
+        provider_detail = f"provider={web['provider']}"
+    provider_detail += f"; chain={' -> '.join(web['provider_chain']) or 'none'}"
+    provider_detail += f"; key_set={str(web['api_key_set']).lower()}"
+    provider_detail += f"; allow_web_default={str(web['allow_web_default']).lower()}"
+    provider_detail += f"; quota_remaining={web['quota_remaining']}/{web['quota_daily_limit']}"
+    provider_detail += f"; timeout={web['total_budget_s']}s total/{web['fetch_timeout_s']}s per fetch"
+    results.append(check('web_provider', 'PASS' if web['enabled'] else 'WARN', provider_detail))
 
     quota_path = config.DATA / 'web_quota.json'
     if quota_path.is_file():

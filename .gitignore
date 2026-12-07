@@ -6,6 +6,7 @@ frontend/dist/
 __pycache__/
 .pytest_cache/
 data/*.db*
+data/web_quota.json
 data/images/
 data/qrs/
 data/vectors/

@@ -25,10 +25,12 @@ def site(monkeypatch,traced_plan,successful_generation,tmp_path):
  monkeypatch.setattr(main.config,'LLM_BASE_URL','http://provider.invalid/v1')
  monkeypatch.setattr(main.config,'LLM_MODEL','mock')
  monkeypatch.setattr(main.config,'WEB_SEARCH_PROVIDER','ddgs')
+ monkeypatch.setattr(main.config,'WEB_ALLOW_DOMAINS',('museum.example',))
  with TestClient(main.app) as client:
   shutil.copy2(main.config.DATA/'museum.db',tmp_path/'museum.db')
   monkeypatch.setattr(main.config,'DATA',tmp_path)
   main.state['models']=Model();main.limits.clear();traced_plan('INCORRECT')
+  monkeypatch.setattr(main,'tier2_plan',lambda *args:{'branch':'INCORRECT','score':0.0,'ranked':[]})
   async def answer(*args,**kwargs):
    calls=successful_generation;calls.append('generate');stats=request_stats.get();stats['llm_calls']+=1;stats['generation_calls']=1;stats['response_model']='mock';stats['usage']={'prompt_tokens':30,'completion_tokens':12}
    trace=kwargs['trace'];trace.data['generation']['prompt_sha256']='test';trace.data['generation']['chunk_ids']=list(trace.data['refinement']['selected_chunk_ids']);trace.data['generation']['evidence']=list(trace.data['refinement']['selected_chunks'])
@@ -36,7 +38,7 @@ def site(monkeypatch,traced_plan,successful_generation,tmp_path):
   monkeypatch.setattr(main,'stream_answer',answer)
   provider=MockProvider();monkeypatch.setattr(web,'make_provider',lambda:provider)
   async def fetch(url,blocked_urls=()):
-   return url,b'<html><body><article><h1>Historical context</h1><p>The ceremonial portrait was exhibited in the museum collection during the twentieth century.</p><p>This artifact belongs to the historical tradition of portrait painting.</p></article></body></html>'
+   return url,b'<html><body><article><h1>Historical context</h1><p>Shah Jahan and the ceremonial portrait were exhibited in the museum collection during the twentieth century.</p><p>This Shah Jahan artifact belongs to the historical tradition of portrait painting.</p></article></body></html>'
   monkeypatch.setattr(web,'fetch',fetch)
   yield client,provider,successful_generation
 
@@ -66,11 +68,19 @@ def test_web_answer_sse_scores_and_cache_provenance(site,monkeypatch):
 
 def test_web_switches_and_offtopic_zero_provider_calls(site,monkeypatch,traced_plan):
  client,provider,calls=site
+ health=client.get('/api/health').json()['web']
+ assert health['enabled'] is True and health['provider']=='ddgs' and health['allow_web_default'] is True
+ assert health['quota_daily_limit']==main.config.WEB_DAILY_QUOTA and health['total_budget_s']==main.config.WEB_TOTAL_BUDGET_S
  for kw in ({'q':'What is the weather today?'},{'q':'Write a python program for me'}):
   out=ask(client,**kw);assert out['done'][0]['pipeline']['llm']['used'] is False
- ask(client,allow_web=False)
+ disabled_by_visitor=ask(client,allow_web=False)
+ assert disabled_by_visitor['done'][0]['pipeline']['web']['blocked_reason']=='visitor_disabled'
+ assert disabled_by_visitor['scores'][0]['refusal']['reason_code']=='allow_web_disabled'
  assert not provider.calls
- monkeypatch.setattr(main.config,'ENABLE_WEB_FALLBACK',False);ask(client);assert not provider.calls
+ monkeypatch.setattr(main.config,'ENABLE_WEB_FALLBACK',False);disabled_by_config=ask(client)
+ assert disabled_by_config['done'][0]['pipeline']['web']['blocked_reason']=='feature_disabled'
+ assert disabled_by_config['scores'][0]['refusal']['reason_code']=='web_fallback_disabled'
+ assert not provider.calls
  monkeypatch.setattr(main.config,'ENABLE_WEB_FALLBACK',True);traced_plan('CORRECT');ask(client);assert not provider.calls
 
 def test_network_error_refuses_without_generation(site,monkeypatch):
@@ -114,6 +124,7 @@ def test_prompt_injection_fixture_stripped():
 
 def test_redirect_to_private_ip_blocked(monkeypatch):
  import httpx
+ monkeypatch.setattr(web.config,'WEB_ALLOW_DOMAINS',('public.example',))
  calls=[];original=httpx.AsyncClient
  async def handler(request):
   calls.append(str(request.url));return httpx.Response(302,headers={'location':'http://127.0.0.1/admin'})
@@ -131,6 +142,19 @@ def test_ambiguous_local_and_web_run_concurrently(site,monkeypatch,traced_plan):
   reached.set();return {'branch':'AMBIGUOUS','score':0.5,'ranked':[(1,chunks[1])]}
  monkeypatch.setattr(provider,'search',concurrent);monkeypatch.setattr(main,'tier2_plan',tier2)
  out=ask(client);assert out['done'][0]['pipeline']['path']=='corrective_rag_web' and len(provider.calls)==1 and len(calls)==1
+
+def test_incorrect_rewrite_runs_tier2_before_web(site,monkeypatch,traced_plan):
+ client,provider,calls=site;traced_plan('INCORRECT');seen=[]
+ def tier2(question,chunks,models,trace):
+  seen.append(question)
+  return {'branch':'CORRECT','score':0.9,'ranked':[(0.9,chunks[1])]}
+ monkeypatch.setattr(main,'tier2_plan',tier2)
+ out=ask(client)
+ pipe=out['done'][0]['pipeline']
+ assert seen and not provider.calls and calls==['generate']
+ assert pipe['path']=='corrective_rag_local' and pipe['web']['used'] is False
+ assert not any(x['branch']=='searching_web' for x in out['status'])
+
 
 def test_invalid_web_citation_reports_error(site,monkeypatch):
  client,provider,calls=site
@@ -187,10 +211,57 @@ def test_keyed_provider_interfaces(monkeypatch,name):
   if name=='brave':return httpx.Response(200,json={'web':{'results':[{'url':'https://museum.example/one'}]}})
   return httpx.Response(200,json={'results':[{'url':'https://museum.example/one'}]})
  monkeypatch.setattr(main.config,'WEB_SEARCH_API_KEY','test-only-key')
- monkeypatch.setattr(web.httpx,'AsyncClient',lambda **kw:original(transport=httpx.MockTransport(handler)))
+ monkeypatch.setattr(web.httpx,'AsyncClient',lambda **kw:original(transport=httpx.MockTransport(handler),timeout=kw.get('timeout'),follow_redirects=kw.get('follow_redirects',False),headers=kw.get('headers')))
  result=asyncio.run(web.APIProvider(name).search('museum question'))
  assert result==['https://museum.example/one'] and len(calls)==1
  assert calls[0].headers.get('x-subscription-token' if name=='brave' else 'authorization')
+
+
+def test_wikipedia_uses_action_search_and_plaintext_extract(monkeypatch):
+ import httpx
+ from urllib.parse import parse_qs, urlsplit
+ requests=[];original=httpx.AsyncClient
+ async def handler(request):
+  params=parse_qs(urlsplit(str(request.url)).query);requests.append((request,params))
+  if params.get('list')==['search']:
+   return httpx.Response(200,json={'query':{'search':[{'pageid':42,'title':'Shah Jahan'}]}})
+  assert params.get('prop')==['extracts'] and params.get('explaintext')==['1']
+  return httpx.Response(200,json={'query':{'pages':{'42':{'pageid':42,'title':'Shah Jahan','extract':'Shah Jahan was the fifth Mughal emperor and commissioned several major buildings.'}}}})
+ monkeypatch.setattr(web,'_pace_wikipedia_request',lambda:None)
+ monkeypatch.setattr(web.httpx,'AsyncClient',lambda **kw:original(transport=httpx.MockTransport(handler),timeout=kw.get('timeout'),follow_redirects=kw.get('follow_redirects',False),headers=kw.get('headers')))
+ result=asyncio.run(web.WikipediaProvider().search('Shah Jahan history'))
+ assert len(requests)==2 and result[0]['url']=='https://en.wikipedia.org/wiki/Shah_Jahan'
+ assert 'Mughal emperor' in result[0]['text']
+ assert all(x[0].headers['user-agent']==main.config.WEB_USER_AGENT for x in requests)
+
+
+def test_wikipedia_query_uses_record_identity_without_full_visitor_question():
+ record={'id':'CMA-123','title':'Portrait of Phagmo Drupa Dorje Gyalpo (1110-1170)','details':json.dumps({'Culture or place':'Central Tibet','Maker':'A known artist'})}
+ query=web.query_for(record,'What later artistic movements or artists were influenced by this artwork or its tradition?')
+ assert query=='phagmo drupa dorje gyalpo central tibet'
+ assert 'movements' not in query and 'tradition' not in query
+
+
+def test_tavily_keyless_mode_is_not_selectable_after_live_source_validation(monkeypatch):
+ monkeypatch.setattr(main.config,'WEB_SEARCH_PROVIDER','auto')
+ monkeypatch.setattr(main.config,'WEB_SEARCH_API_KEY','')
+ assert web.provider_chain_names()==['wikipedia','ddgs']
+ monkeypatch.setattr(main.config,'WEB_SEARCH_PROVIDER','tavily_keyless')
+ with pytest.raises(ValueError,match='expected auto, ddgs, wikipedia, tavily, or brave'):
+  main.config.validate_config()
+
+
+def test_provider_chain_uses_next_provider_after_failure():
+ class Failing(web.SearchProvider):
+  name='tavily'
+  async def search(self,query):self.call_count+=1;raise web.SearchFailure('offline')
+ class Ready(web.SearchProvider):
+  name='wikipedia'
+  async def search(self,query):self.call_count+=2;return ['https://en.wikipedia.org/wiki/Shah_Jahan']
+ chain=web.ProviderChain([Failing(),Ready()])
+ assert asyncio.run(chain.search('Shah Jahan'))==['https://en.wikipedia.org/wiki/Shah_Jahan']
+ assert chain.active_provider=='wikipedia' and chain.call_count==3
+ assert [x['result'] for x in chain.provider_attempts]==['failed','ok']
 
 
 def test_web_sse_event_order(site):
@@ -249,3 +320,19 @@ def test_web_prefix_does_not_mask_provider_error_text(site,monkeypatch):
  monkeypatch.setattr(main,'stream_answer',error_answer)
  out=ask(client);assert out.get('error') and out['done'][0]['error']
  assert {'name':'answer_valid','ok':False} in out['done'][0]['pipeline']['integrity']['checks']
+
+
+def test_openai_search_through_chat_keeps_gate_scores_and_zero_call_guards(site,monkeypatch):
+ from backend.app.rag import openai_search
+ client,_,calls=site;queries=[]
+ monkeypatch.setattr(main.config,'OPENAI_API_KEY','test-only-not-a-real-key')
+ monkeypatch.setattr(web,'make_provider',lambda:web.OpenAIProvider())
+ async def discover(query):queries.append(query);return ['https://museum.example/story']
+ monkeypatch.setattr(openai_search,'discover_urls',discover)
+ ask(client,q='What is the weather?');ask(client,allow_web=False)
+ assert not queries and not calls
+ result=ask(client)
+ assert len(queries)==1 and len(calls)==1
+ assert result['done'][0]['pipeline']['web']['provider']=='openai'
+ assert result['done'][0]['pipeline']['integrity']['passed'] is True
+ assert result['scores'][0]['sources']['web']==['https://museum.example/story']

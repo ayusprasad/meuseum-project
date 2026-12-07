@@ -219,6 +219,9 @@ def test_concurrent_6_sessions_no_cache_or_trace_races(monkeypatch, tmp_path):
     import shutil
     shutil.copy2(main.config.DATA / 'museum.db', tmp_path / 'museum.db')
     monkeypatch.setattr(main.config, 'DATA', tmp_path)
+    # This test exercises request concurrency and trace/cache writes, not the
+    # optional FAISS/transformer indexes. Keep its temporary DB self-contained.
+    monkeypatch.setattr(main.config, 'ENABLE_LOCAL_MODELS', False)
     monkeypatch.setattr(main.config, 'MAX_CONCURRENT_LLM', 3)
     monkeypatch.setattr(main.config, 'MAX_LLM_QUEUE', 12)
 

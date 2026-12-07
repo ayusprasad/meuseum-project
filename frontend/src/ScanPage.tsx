@@ -19,11 +19,141 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
   const fileRef = useRef<HTMLInputElement>(null);
   const busy = useRef(false);
   const lastScan = useRef<{ payload: string; at: number }>({ payload: '', at: 0 });
-  const [status, setStatus] = useState('Starting your camera…');
+  const streamRef = useRef<MediaStream | null>(null);
+  const frameRef = useRef(0);
+  const attemptRef = useRef(0);
+  const startingRef = useRef(false);
+  const mountedRef = useRef(false);
+  const [status, setStatus] = useState('Camera is off. Choose Scan QR code when you are ready.');
   const [camera, setCamera] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [cameraError, setCameraError] = useState('');
+  const [resumeRequired, setResumeRequired] = useState(false);
   const [drag, setDrag] = useState(false);
 
+  function stopCamera(updateUi = true, nextStatus?: string) {
+    attemptRef.current += 1;
+    startingRef.current = false;
+    cancelAnimationFrame(frameRef.current);
+    frameRef.current = 0;
+    const stream = streamRef.current;
+    streamRef.current = null;
+    stream?.getTracks().forEach((track) => {
+      track.onended = null;
+      track.stop();
+    });
+    if (video.current) video.current.srcObject = null;
+    if (updateUi) {
+      setCamera(false);
+      setStarting(false);
+      if (nextStatus !== undefined) setStatus(nextStatus);
+    }
+  }
+
+  function cameraErrorMessage(error: unknown) {
+    const name = error instanceof DOMException ? error.name : '';
+    if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+      return 'Camera permission was denied. Re-enable camera access in this site’s browser settings, then try again.';
+    }
+    if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+      return 'No camera was found on this device. Connect or enable a camera, then try again.';
+    }
+    if (name === 'NotReadableError') {
+      return 'The camera is in use by another app or tab. Close it, then try again.';
+    }
+    return 'We couldn’t start the camera. Check your browser and try again.';
+  }
+
+  async function startCamera() {
+    if (startingRef.current || streamRef.current) return;
+    startingRef.current = true;
+    const attempt = ++attemptRef.current;
+    setStarting(true);
+    setCameraError('');
+    setResumeRequired(false);
+    setStatus('Requesting camera access…');
+    if (!window.isSecureContext && !['localhost', '127.0.0.1', '::1', '[::1]'].includes(window.location.hostname)) {
+      setCameraError('Camera access requires localhost or HTTPS. Open this guide on localhost or a trusted HTTPS address, then try again.');
+      setStarting(false);
+      startingRef.current = false;
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCameraError('Camera access is not supported in this browser. Upload or paste a QR image instead.');
+      setStarting(false);
+      startingRef.current = false;
+      return;
+    }
+
+    let stream: MediaStream | null = null;
+    try {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+      } catch (error) {
+        if (!(error instanceof DOMException) || error.name !== 'OverconstrainedError') throw error;
+        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      }
+      if (!mountedRef.current || attempt !== attemptRef.current || document.hidden) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      streamRef.current = stream;
+      stream.getVideoTracks().forEach((track) => {
+        track.onended = () => {
+          if (streamRef.current !== stream) return;
+          stopCamera();
+          setCameraError('The camera stopped unexpectedly. Check the device and try again.');
+        };
+      });
+      void loadJsQR().catch(() => {});
+      if (!video.current) throw new Error('Camera preview is unavailable.');
+      video.current.srcObject = stream;
+      await video.current.play();
+      if (!mountedRef.current || attempt !== attemptRef.current || document.hidden) {
+        stopCamera(false);
+        return;
+      }
+      setCamera(true);
+      setStatus('Point your camera at an artifact’s QR code.');
+
+      const tick = () => {
+        if (!mountedRef.current || attempt !== attemptRef.current || document.hidden || streamRef.current !== stream) return;
+        const element = video.current;
+        if (element && element.readyState >= 2 && !busy.current && element.videoWidth && element.videoHeight) {
+          const canvas = document.createElement('canvas');
+          canvas.width = element.videoWidth;
+          canvas.height = element.videoHeight;
+          const context = canvas.getContext('2d');
+          if (context && jsQRMod) {
+            context.drawImage(element, 0, 0);
+            const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+            const qr = jsQRMod(pixels.data, canvas.width, canvas.height, { inversionAttempts: 'dontInvert' });
+            if (qr) {
+              stopCamera();
+              void matched(qr.data);
+              return;
+            }
+          }
+        }
+        frameRef.current = requestAnimationFrame(tick);
+      };
+      frameRef.current = requestAnimationFrame(tick);
+    } catch (error) {
+      stream?.getTracks().forEach((track) => track.stop());
+      if (attempt !== attemptRef.current || !mountedRef.current) return;
+      stopCamera();
+      setCameraError(cameraErrorMessage(error));
+      setStatus('');
+    } finally {
+      if (attempt === attemptRef.current) {
+        startingRef.current = false;
+        setStarting(false);
+      }
+    }
+  }
+
   async function matched(payload: string) {
+    stopCamera();
     const now = Date.now();
     if (busy.current) return;
     if (lastScan.current.payload === payload && now - lastScan.current.at < DEBOUNCE_MS) return;
@@ -122,103 +252,36 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
   }
 
   useEffect(() => {
-    let stream: MediaStream | undefined;
-    let frame = 0;
-    let active = true;
-
-    const stopStream = () => {
-      cancelAnimationFrame(frame);
-      frame = 0;
-      stream?.getTracks().forEach((t) => {
-        t.onended = null;
-        t.stop();
-      });
-      stream = undefined;
-      if (video.current) video.current.srcObject = null;
-      setCamera(false);
-    };
-
-    const tick = () => {
-      if (!active || document.hidden) return;
-      const v = video.current;
-      if (v && v.readyState >= 2 && !busy.current && v.videoWidth && v.videoHeight) {
-        const c = document.createElement('canvas');
-        c.width = v.videoWidth;
-        c.height = v.videoHeight;
-        const ctx = c.getContext('2d');
-        if (ctx && jsQRMod) {
-          ctx.drawImage(v, 0, 0);
-          const image = ctx.getImageData(0, 0, c.width, c.height);
-          const qr = jsQRMod(image.data, c.width, c.height, { inversionAttempts: 'dontInvert' });
-          if (qr) void matched(qr.data);
-        }
-      }
-      frame = requestAnimationFrame(tick);
-    };
-
-    const startCamera = () => {
-      if (!active || document.hidden || stream) return;
-      if (!navigator.mediaDevices?.getUserMedia) {
-        setStatus('Camera unavailable. Upload or paste a QR image instead.');
-        return;
-      }
-      navigator.mediaDevices
-        .getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false })
-        .then((s) => {
-          if (!active || document.hidden) {
-            s.getTracks().forEach((t) => t.stop());
-            return;
-          }
-          stream = s;
-          void loadJsQR().catch(() => {});
-          s.getVideoTracks?.().forEach((t) => {
-            t.onended = () => {
-              if (!active) return;
-              stopStream();
-              setStatus('Camera unavailable. Upload or paste a QR image instead.');
-            };
-          });
-          if (video.current) {
-            video.current.srcObject = s;
-            void video.current.play().catch(() => {});
-          }
-          setCamera(true);
-          setStatus('Point your camera at an artifact’s QR code.');
-          frame = requestAnimationFrame(tick);
-        })
-        .catch((err) => {
-          if (!active) return;
-          const name = err instanceof DOMException ? err.name : '';
-          if (name === 'NotReadableError' || name === 'AbortError') {
-            setStatus('Camera unavailable (in use by another tab or app). Upload or paste a QR image instead.');
-          } else {
-            setStatus('Camera unavailable. Upload or paste a QR image instead.');
-          }
-        });
-    };
-
+    mountedRef.current = true;
     const onVisibility = () => {
-      if (document.hidden) {
-        stopStream();
-      } else if (active) {
-        startCamera();
-      }
+      if (!document.hidden || (!streamRef.current && !startingRef.current)) return;
+      stopCamera();
+      setResumeRequired(true);
+      setStatus('Camera paused while this tab was hidden. Tap to resume scanning.');
     };
-
+    const onPageHide = () => {
+      if (!streamRef.current && !startingRef.current) return;
+      stopCamera();
+      setResumeRequired(true);
+      setStatus('Camera paused. Tap to resume scanning.');
+    };
     const paste = (e: ClipboardEvent) => {
       const image = Array.from(e.clipboardData?.files || []).find((f) => f.type.startsWith('image/'));
       if (image) void decodeFile(image);
     };
 
-    startCamera();
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('paste', paste);
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('beforeunload', onPageHide);
 
     return () => {
-      active = false;
+      mountedRef.current = false;
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('paste', paste);
-      stopStream();
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('beforeunload', onPageHide);
+      stopCamera(false);
     };
   }, []);
 
@@ -233,7 +296,7 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
           <br />
           <em>has a story.</em>
         </h1>
-        <p>Look closer, discover more. Scan the QR code beside an artifact to uncover its story and ask your own questions.</p>
+        <p>Look closer, discover more. Tap Scan QR code to open the camera, or upload or paste a QR image to uncover an artifact’s story.</p>
         <div className="steps">
           <div>
             <b>01</b>
@@ -241,7 +304,7 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
           </div>
           <div>
             <b>02</b>
-            <span>Scan to explore</span>
+            <span>Tap Scan QR code</span>
           </div>
           <div>
             <b>03</b>
@@ -270,7 +333,7 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
           <span className="scan-symbol" aria-hidden="true">⌗</span>
         </div>
         <div className={'viewfinder ' + (drag ? 'drag' : '')}>
-          <video ref={video} muted playsInline aria-label="Camera preview" />
+          <video id="camera-preview" ref={video} muted playsInline aria-label="Camera preview" />
           <div className="corners" aria-hidden="true">
             <i />
             <i />
@@ -285,10 +348,37 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
           )}
           <div className="scan-line" aria-hidden="true" />
         </div>
-        <p className="scan-status" role="status">
+        <p className="scan-status" role={cameraError ? 'alert' : 'status'} aria-live="polite">
           <span className={'status-dot ' + (camera ? 'on' : '')} />
-          {status}
+          {cameraError || status}
         </p>
+        <button
+          type="button"
+          className="button dark camera-action"
+          aria-label={camera ? 'Stop scanning' : cameraError ? 'Try again' : resumeRequired ? 'Tap to resume scanning' : 'Scan QR code'}
+          aria-controls="camera-preview"
+          disabled={starting}
+          onClick={() => {
+            if (camera) {
+              stopCamera(true, 'Scanning stopped. Tap to resume scanning.');
+              setResumeRequired(true);
+            } else {
+              void startCamera();
+            }
+          }}
+        >
+          {camera ? (
+            <><span aria-hidden="true">■</span> Stop scanning</>
+          ) : starting ? (
+            <>Starting camera…</>
+          ) : cameraError ? (
+            <>Try again</>
+          ) : resumeRequired ? (
+            <><CameraIcon /> Tap to resume scanning</>
+          ) : (
+            <><CameraIcon /> Scan QR code</>
+          )}
+        </button>
         <button type="button" className="button dark" onClick={() => fileRef.current?.click()}>
           <span aria-hidden="true">↥</span> Upload a QR image
         </button>
@@ -309,5 +399,14 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
         <span>TAKE YOUR TIME ↗</span>
       </div>
     </div>
+  );
+}
+
+function CameraIcon() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4 7h3l1.5-2h7L17 7h3v12H4z" />
+      <circle cx="12" cy="13" r="4" />
+    </svg>
   );
 }

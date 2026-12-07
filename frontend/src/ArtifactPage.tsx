@@ -25,7 +25,15 @@ export type Pipeline = {
   source?: string | null;
   vector_db: { queried: boolean; chunk_ids: string[]; pages: number[] };
   llm: { used: boolean; model: string | null; prompt_tokens: number | null; output_tokens: number | null };
-  web: { used: boolean; urls: string[] };
+  web: {
+    used: boolean;
+    urls: string[];
+    provider?: string | null;
+    provider_message?: string | null;
+    provider_attempts?: { provider: string; result: string }[];
+    provider_calls?: number;
+    attempted?: boolean;
+  };
   integrity: { passed: boolean | null; checks: { name: string; ok: boolean }[] };
 };
 
@@ -93,6 +101,20 @@ function sourceDomain(raw: string) {
   }
 }
 
+function providerLabel(provider: string) {
+  const labels: Record<string, string> = {
+    openai: 'OpenAI web search',
+    tavily: 'Tavily Search',
+    tavily_keyless: 'Tavily keyless search',
+    wikipedia: 'Wikipedia (keyless)',
+    ddgs: 'DuckDuckGo search',
+    brave: 'Brave Search',
+    cache: 'cached web source',
+    disabled: 'disabled',
+  };
+  return labels[provider] || provider;
+}
+
 function ScorePanel({ message }: { message: Message }) {
   const scores = message.scores;
   if (message.error || message.stopped || !scores || scores.status === 'unavailable') return <EvaluationLine message={message} />;
@@ -133,6 +155,11 @@ function ScorePanel({ message }: { message: Message }) {
             {scores.calibrated ? 'Estimated accuracy is calibrated on the held-out/calibration split.' : 'Estimated accuracy is uncalibrated.'}
           </p>
           {message.pipeline && <p>Path: {message.pipeline.path.replace(/_/g, ' ')}</p>}
+          {message.pipeline?.web.provider && (
+            <p>
+              {message.pipeline.web.provider_message || `Internet provider: ${providerLabel(message.pipeline.web.provider)}`}
+            </p>
+          )}
           {(scores.sentence_support || []).map((s, i) => (
             <div className="sentence-check" key={i}>
               <b>{s.supported ? '✓ Supported' : '✕ Not supported'}</b>

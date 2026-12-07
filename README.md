@@ -68,9 +68,9 @@ flowchart LR
 | `scripts\dev.ps1 cannot be loaded because running scripts is disabled` | Windows PowerShell `CurrentUser` execution policy is `Restricted`/`Undefined` | Run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once, or launch with `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\dev.ps1` |
 | `Ollama did not respond at ... within 30s` | `localhost` resolved IPv6 `::1` first (2s timeout per probe) or Ollama binary not started | Fixed in `scripts/dev.ps1` (probes `127.0.0.1:11434`). Run `ollama serve` manually if headless PATH is missing it |
 | Slow CPU LLM TTFT (`> 4 s`) or warning on startup | Laptop running on battery or `Balanced` Windows power plan throttling CPU | Plug in AC power and run `powercfg /setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a3c635c` (High performance) |
-| `Camera unavailable (in use by another tab or app)` (`NotReadableError`) | Another tab/app owns the webcam | Close the other webcam app or drag/drop/paste a QR PNG onto the dropzone |
+| Camera reports `in use by another app or tab` (`NotReadableError`) | The browser reported the camera is busy after the visitor clicked Scan QR code | Close the other webcam app/tab and choose **Try again**, or upload/paste a QR image |
 | `Please choose a raster image... SVG and PDF are not supported` | Non-raster upload (`.svg`, `.pdf`, >8 MB, animated bomb) rejected client/server-side | Upload a PNG, JPEG, or WebP image `<= 8 MB` |
-| Web fallback shows `web search unavailable` (`web_unreachable`) | Network blocked, `ddgs` rate-limited/empty, or daily `WEB_DAILY_QUOTA` (`80`) hit | Normal offline fallback behavior; configure `WEB_SEARCH_PROVIDER=tavily` or `brave` + `WEB_SEARCH_API_KEY` in `.env` on an open network |
+| Web fallback shows `web search unavailable` (`web_unreachable`) | Network blocked, providers return no usable results, or daily `WEB_DAILY_QUOTA` (`80`) hit | Keyless Wikipedia is the default verified provider on this PC; keyed Tavily/Brave can be configured in `.env` |
 | `Audio decoder is not installed on this server` (`503`) | Missing PyAV (`av`) or Whisper `tiny.en` cache when `STT_BACKEND=server` | Install deps from `requirements.lock` and download `Systran/faster-whisper-tiny.en` into `data/models`, or use `STT_BACKEND=browser` |
 | Port `8000` or `5173` already in use | Stale instance running from a prior terminal | Run `.\scripts\stop.ps1` (stops only this app's tracked PIDs) |
 
@@ -80,6 +80,15 @@ flowchart LR
 
 - **Environment variables** ([.env.example](.env.example)): `DATASET_DIR`, `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`, `LLM_FAST_MODEL`, `T_HIGH`, `T_LOW`, `T_VERY_LOW`, `ENABLE_LOCAL_MODELS`, `ENRICH_WITH_LLM`, `MODEL_CPU_THREADS`, `RERANK_TOP_N`, `CONTEXT_BUDGET`, `BROAD_CONTEXT_BUDGET`, `ENABLE_ANSWER_CACHE`, `ENABLE_WEB_FALLBACK`, `WEB_SEARCH_PROVIDER`, `WEB_SEARCH_API_KEY`, `WEB_TOTAL_BUDGET_S`, `WEB_FETCH_TIMEOUT_S`, `WEB_MAX_BYTES`, `WEB_TOP_RESULTS`, `WEB_DAILY_QUOTA`, `WEB_ALLOW_DOMAINS`, `WEB_BLOCK_DOMAINS`, `CORS_ORIGINS`, `SERVE_FRONTEND`, `REQUEST_TIMEOUT_S`, `FIRST_TOKEN_TIMEOUT_S`, `MAX_CONCURRENT_LLM`, `MAX_LLM_QUEUE`, `DEBUG`, `DEBUG_TRACE`, `STT_BACKEND`, `STT_MODEL`.
 - **HTTP & SSE Endpoints**: `GET /api/health`, `POST /api/match`, `POST /api/decode-qr`, `GET /api/artifacts/{id}`, `POST /api/artifacts/{id}/warm`, `POST /api/chat` (SSE events: `status`, `token`, `sources`, `done`, `scores`, plus `trace` only when `DEBUG_TRACE=true`), `GET /api/voice/config`, `POST /api/stt`, `GET /api/metrics`, `GET /api/trace/{request_id}` (`DEBUG=true` only), `GET /media/{folder}/{filename}`.
+
+### Scanning and Internet fallback
+
+
+- The scan page does not request the camera on load. Choose **Scan QR code** to start. The scanner prefers the rear camera and stops its tracks on Stop, a successful match, navigation, or when the tab is hidden. Upload, drag/drop, and Ctrl+V paste work without opening the camera.
+- `/api/health` reports the active provider and fallback chain. With no key and `WEB_SEARCH_PROVIDER=auto`, it reports **“No API key set - using Wikipedia (keyless)”**; Wikipedia's official MediaWiki Action API uses plain-text extracts and a descriptive `WEB_USER_AGENT`. The configured chain is Wikipedia then DDGS. A configured Tavily/Brave key is tried first.
+- Visitors can turn **Allow internet search** off in the chat. Off-topic questions do not invoke the LLM or web provider. Web answers show an Internet source badge and links; the faithfulness score is an automatic lexical/entity check and not a guarantee.
+- Live proof on this PC reached the Wikipedia-backed web path. The held-out sample has serious answer-quality problems: see [docs/web_proof.md](docs/web_proof.md) for the ten responses, source pages, and flags. A working provider does not mean its answer is reliable.
+- The scan card and live web-answer screenshots are in [docs/screenshots](docs/screenshots). The provider audit and live health configuration are in [docs/web_audit.md](docs/web_audit.md).
 
 ---
 
@@ -96,6 +105,7 @@ flowchart LR
   1. **Small 1.5B generation limits**: Struggles with multi-sentence narrative synthesis (`36.6%` false refusal on the harder 60-question stratified subset; complex relations/attributions between two entities in the same record can be swapped, which `lexical_entity_v1` detects **0/20** times).
   2. **Non-English queries disabled**: Hindi (`hi-IN`) and Bengali (`bn-IN`) voice modes remain disabled (`0/12` on non-English/typo retrieval probes).
   3. **Privacy notice for browser mic**: Chrome's built-in Web Speech API may transmit audio to browser vendor servers; set `STT_BACKEND=server` in `.env` and turn off **Allow internet search** for strictly offline local sessions.
-  4. **Unverified physical/external items**: Live `ddgs`/Tavily/Brave web answers, real physical mic/speaker playback, LAN `-Https` mobile scanning, Firefox/WebKit, and Lighthouse CLI audits remain unverified on this host ([RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md)).
+  4. **Web answer quality**: The live keyless Wikipedia path returned sources, but manual review flagged **9/10** held-out web answers as vague or wrong; the automatic faithfulness score was below 72 on **8/10**. See [docs/web_proof.md](docs/web_proof.md). Do not treat the web fallback as dependable museum scholarship yet.
+  5. **Unverified physical/external items**: The real webcam LED, a physical phone camera over LAN HTTPS, real mic/speaker playback, Firefox/WebKit, keyed Tavily/Brave providers, and Lighthouse CLI audits were not checked on this host ([RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md)).
 
 - **English voice quality:** auto mode prefers local Whisper `small.en` with beam search. Microphone recording requests mono audio, noise suppression, echo cancellation and automatic gain control. Press the square Stop button after speaking to transcribe; the stronger model takes longer than `tiny.en`. Install `Systran/faster-whisper-small.en` into the project model cache when setting up a fresh machine. See [docs/voice_report.md](docs/voice_report.md) for the measured synthetic comparison and remaining real-microphone checks.

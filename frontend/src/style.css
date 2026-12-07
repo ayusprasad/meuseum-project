@@ -132,6 +132,9 @@ em { color: var(--accent); font-weight: 500; }
 .button { border: 0; width: 100%; padding: 15px; font-size: 13px; font-weight: 700; min-height: 48px; }
 .button span { font-size: 18px; margin-right: 8px; }
 .button.dark { background: #233b31; color: #fff; }
+.camera-action { display: flex; align-items: center; justify-content: center; gap: 10px; margin-bottom: 10px; min-height: 52px; }
+.camera-action svg { flex: none; }
+.camera-action:disabled { cursor: progress; opacity: .78; }
 .upload-hint { text-align: center; color: var(--muted); font-size: 11px; margin-top: 14px; }
 .scan-bottom { grid-column: 1 / -1; display: flex; justify-content: space-between; color: var(--muted); margin-top: 5px; gap: 12px; }
 

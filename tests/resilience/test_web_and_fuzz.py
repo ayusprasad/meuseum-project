@@ -47,6 +47,8 @@ def test_web_circuit_breaker_and_persistent_quota(monkeypatch, tmp_path):
 
 def test_hostile_web_pages_bounded_and_dropped(monkeypatch):
     orig = httpx.AsyncClient
+    # Public.example is deliberately used as a mock endpoint in this test.
+    monkeypatch.setattr(main.config, 'WEB_ALLOW_DOMAINS', ('public.example',))
 
     # 1. Gzip-compressed response blocked
     async def gzip_handler(req):

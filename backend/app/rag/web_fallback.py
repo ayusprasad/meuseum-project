@@ -1,7 +1,7 @@
 """Web search, public-address-pinned fetching, circuit breaker, persistent quota, and passage registry."""
 import asyncio, datetime, hashlib, ipaddress, json, logging, math, re, socket, sqlite3, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
-from urllib.parse import parse_qsl, urljoin, urlsplit
+from urllib.parse import parse_qsl, quote, urljoin, urlsplit
 import httpx
 from httpcore._backends.auto import AutoBackend
 from .. import config
@@ -22,6 +22,9 @@ SLOTS = threading.BoundedSemaphore(2)
 _QUOTA_LOCK = threading.Lock()
 _CB_LOCK = threading.Lock()
 _CB_STATE = {'failures': 0, 'opened_at': 0.0}
+_CB_PROVIDERS = {}
+_WIKI_RATE_LOCK = threading.Lock()
+_WIKI_LAST_REQUEST = 0.0
 CB_THRESHOLD = 3
 CB_COOLDOWN_S = 120.0
 
@@ -39,6 +42,11 @@ class UnsafeURL(Exception):
 
 
 class SearchProvider:
+    name = 'provider'
+
+    def __init__(self):
+        self.call_count = 0
+
     async def search(self, query):
         raise NotImplementedError
 
@@ -86,34 +94,39 @@ def increment_quota():
         return True
 
 
-def circuit_open():
+def circuit_open(provider=None):
     with _CB_LOCK:
-        if _CB_STATE['failures'] < CB_THRESHOLD:
+        state = _CB_STATE if provider is None else _CB_PROVIDERS.setdefault(provider, {'failures': 0, 'opened_at': 0.0})
+        if state['failures'] < CB_THRESHOLD:
             return False
-        if time.monotonic() - _CB_STATE['opened_at'] >= CB_COOLDOWN_S:
-            _CB_STATE['failures'] = 0
-            _CB_STATE['opened_at'] = 0.0
+        if time.monotonic() - state['opened_at'] >= CB_COOLDOWN_S:
+            state['failures'] = 0
+            state['opened_at'] = 0.0
             return False
         return True
 
 
-def record_provider_outcome(ok):
+def record_provider_outcome(ok, provider=None):
     with _CB_LOCK:
+        state = _CB_STATE if provider is None else _CB_PROVIDERS.setdefault(provider, {'failures': 0, 'opened_at': 0.0})
         if ok:
-            _CB_STATE['failures'] = 0
-            _CB_STATE['opened_at'] = 0.0
+            state['failures'] = 0
+            state['opened_at'] = 0.0
         else:
-            _CB_STATE['failures'] += 1
-            if _CB_STATE['failures'] >= CB_THRESHOLD:
-                _CB_STATE['opened_at'] = time.monotonic()
+            state['failures'] += 1
+            if state['failures'] >= CB_THRESHOLD:
+                state['opened_at'] = time.monotonic()
 
 
 class DDGSProvider(SearchProvider):
+    name = 'ddgs'
+
     async def search(self, query):
         try:
             from ddgs import DDGS
             if not SLOTS.acquire(blocking=False):
                 raise SearchFailure('search busy')
+            self.call_count += 1
 
             def run():
                 try:
@@ -134,12 +147,14 @@ class DDGSProvider(SearchProvider):
 
 class APIProvider(SearchProvider):
     def __init__(self, name):
+        super().__init__()
         self.name = name
 
     async def search(self, query):
         if not config.WEB_SEARCH_API_KEY:
             raise SearchFailure('provider key missing')
         try:
+            self.call_count += 1
             async with httpx.AsyncClient(timeout=config.WEB_FETCH_TIMEOUT_S, trust_env=True, follow_redirects=False) as client:
                 if self.name == 'brave':
                     r = await client.get('https://api.search.brave.com/res/v1/web/search', params={'q': query, 'count': config.WEB_TOP_RESULTS, 'safesearch': 'moderate'}, headers={'X-Subscription-Token': config.WEB_SEARCH_API_KEY})
@@ -150,6 +165,84 @@ class APIProvider(SearchProvider):
                 return [x.get('url', '') for x in r.json().get('results', [])]
         except (httpx.HTTPError, ValueError, TypeError, AttributeError) as exc:
             raise SearchFailure('search unavailable') from exc
+
+
+class OpenAIProvider(SearchProvider):
+    name = 'openai'
+
+    async def search(self, query):
+        if not config.OPENAI_API_KEY:
+            raise SearchFailure('OpenAI key missing')
+        self.call_count += 1
+        try:
+            from .openai_search import discover_urls
+            return await discover_urls(query)
+        except (httpx.HTTPError, ValueError, TypeError, AttributeError, KeyError):
+            # Never propagate provider response bodies or credentials to logs/UI.
+            raise SearchFailure('OpenAI web search unavailable') from None
+
+
+def _pace_wikipedia_request():
+    global _WIKI_LAST_REQUEST
+    with _WIKI_RATE_LOCK:
+        wait = config.WIKIPEDIA_REQUEST_INTERVAL_S - (time.monotonic() - _WIKI_LAST_REQUEST)
+        if wait > 0:
+            time.sleep(wait)
+        _WIKI_LAST_REQUEST = time.monotonic()
+
+
+class WikipediaProvider(SearchProvider):
+    """Official MediaWiki Action API search + plain-text extracts; no HTML scraping."""
+    name = 'wikipedia'
+    api_url = 'https://en.wikipedia.org/w/api.php'
+
+    async def search(self, query):
+        transport = httpx.AsyncHTTPTransport(trust_env=False, retries=0)
+        transport._pool._network_backend = PublicBackend()
+        try:
+            async with httpx.AsyncClient(
+                transport=transport,
+                timeout=config.WEB_FETCH_TIMEOUT_S,
+                follow_redirects=False,
+                headers={'User-Agent': config.WEB_USER_AGENT, 'Accept': 'application/json', 'Accept-Encoding': 'identity'},
+            ) as client:
+                await asyncio.to_thread(_pace_wikipedia_request)
+                self.call_count += 1
+                search_response = await client.get(self.api_url, params={
+                    'action': 'query', 'list': 'search', 'srsearch': query,
+                    'srlimit': config.WEB_TOP_RESULTS, 'srnamespace': 0, 'format': 'json',
+                })
+                search_response.raise_for_status()
+                found = search_response.json().get('query', {}).get('search', [])
+                if not found:
+                    return []
+                page_ids = '|'.join(str(item['pageid']) for item in found if item.get('pageid'))
+                if not page_ids:
+                    return []
+                await asyncio.to_thread(_pace_wikipedia_request)
+                self.call_count += 1
+                extract_response = await client.get(self.api_url, params={
+                    'action': 'query', 'pageids': page_ids, 'prop': 'extracts',
+                    'explaintext': 1, 'exchars': 5000, 'format': 'json',
+                })
+                extract_response.raise_for_status()
+                pages = extract_response.json().get('query', {}).get('pages', {})
+                by_id = {str(key): value for key, value in pages.items()} if isinstance(pages, dict) else {str(item.get('pageid')): item for item in pages}
+                results = []
+                for item in found:
+                    page = by_id.get(str(item.get('pageid')), {})
+                    title = str(page.get('title') or item.get('title') or '').strip()
+                    extract = str(page.get('extract') or '').strip()
+                    if not title or not extract:
+                        continue
+                    results.append({
+                        'url': 'https://en.wikipedia.org/wiki/' + quote(title.replace(' ', '_')),
+                        'title': title,
+                        'text': extract,
+                    })
+                return results
+        except (httpx.HTTPError, ValueError, TypeError, AttributeError, KeyError) as exc:
+            raise SearchFailure('Wikipedia search unavailable') from exc
 
 
 class FallbackProvider(SearchProvider):
@@ -171,14 +264,89 @@ class FallbackProvider(SearchProvider):
         return await DDGSProvider().search(query)
 
 
+class ProviderChain(SearchProvider):
+    def __init__(self, providers):
+        super().__init__()
+        self.providers = providers
+        self.name = 'provider_chain'
+        self.active_provider = None
+        self.provider_attempts = []
+
+    async def search(self, query):
+        for provider in self.providers:
+            if circuit_open(provider.name):
+                self.provider_attempts.append({'provider': provider.name, 'result': 'circuit_open'})
+                continue
+            try:
+                results = await provider.search(query)
+                self.call_count += provider.call_count
+                if results:
+                    record_provider_outcome(True, provider.name)
+                    self.active_provider = provider.name
+                    self.provider_attempts.append({'provider': provider.name, 'result': 'ok'})
+                    return results
+                record_provider_outcome(False, provider.name)
+                self.provider_attempts.append({'provider': provider.name, 'result': 'empty'})
+            except SearchFailure:
+                self.call_count += provider.call_count
+                record_provider_outcome(False, provider.name)
+                self.provider_attempts.append({'provider': provider.name, 'result': 'failed'})
+                log.warning('Search provider %s failed; trying the next configured provider', provider.name)
+        raise SearchFailure('all configured search providers failed or returned no results')
+
+
+def provider_chain_names():
+    selected = config.WEB_SEARCH_PROVIDER
+    if selected == 'auto':
+        if config.OPENAI_API_KEY:
+            return ['openai', 'wikipedia', 'ddgs']
+        return ['tavily', 'wikipedia', 'ddgs'] if config.WEB_SEARCH_API_KEY else ['wikipedia', 'ddgs']
+    if selected == 'openai':
+        return ['openai', 'wikipedia', 'ddgs'] if config.OPENAI_API_KEY else ['wikipedia', 'ddgs']
+    if selected == 'tavily':
+        return ['tavily', 'wikipedia', 'ddgs'] if config.WEB_SEARCH_API_KEY else ['wikipedia', 'ddgs']
+    if selected == 'brave':
+        return ['brave', 'wikipedia', 'ddgs'] if config.WEB_SEARCH_API_KEY else ['wikipedia', 'ddgs']
+    if selected == 'wikipedia':
+        return ['wikipedia', 'ddgs']
+    return ['ddgs']
+
+
+def web_search_budget_s():
+    return max(config.WEB_TOTAL_BUDGET_S, config.OPENAI_WEB_TIMEOUT_S + config.WEB_FETCH_TIMEOUT_S + 2) if 'openai' in provider_chain_names() else config.WEB_TOTAL_BUDGET_S
+
+
+def web_runtime_config():
+    chain = provider_chain_names()
+    active = chain[0] if config.ENABLE_WEB_FALLBACK and chain else 'disabled'
+    message = None
+    if active == 'wikipedia' and not config.WEB_SEARCH_API_KEY and not config.OPENAI_API_KEY:
+        message = 'No API key set - using Wikipedia (keyless)'
+    return {
+        'enabled': config.ENABLE_WEB_FALLBACK,
+        'configured_provider': config.WEB_SEARCH_PROVIDER,
+        'provider': active,
+        'provider_chain': chain if config.ENABLE_WEB_FALLBACK else [],
+        'api_key_set': bool(config.OPENAI_API_KEY) if active == 'openai' else bool(config.WEB_SEARCH_API_KEY),
+        'message': message,
+        'allow_web_default': True,
+        'quota_remaining': quota_remaining(),
+        'quota_daily_limit': config.WEB_DAILY_QUOTA,
+        'total_budget_s': web_search_budget_s(),
+        'fetch_timeout_s': config.WEB_FETCH_TIMEOUT_S,
+        'max_results': config.WEB_TOP_RESULTS,
+    }
+
+
 def make_provider():
-    if config.WEB_SEARCH_PROVIDER == 'ddgs':
-        return DDGSProvider()
-    if config.WEB_SEARCH_PROVIDER in ('brave', 'tavily'):
-        if not config.WEB_SEARCH_API_KEY:
-            return DDGSProvider()
-        return FallbackProvider(APIProvider(config.WEB_SEARCH_PROVIDER))
-    raise SearchFailure('unknown provider')
+    factories = {
+        'openai': OpenAIProvider,
+        'tavily': lambda: APIProvider('tavily'),
+        'brave': lambda: APIProvider('brave'),
+        'wikipedia': WikipediaProvider,
+        'ddgs': DDGSProvider,
+    }
+    return ProviderChain([factories[name]() for name in provider_chain_names()])
 
 
 def on_topic(question, record):
@@ -205,7 +373,9 @@ def valid_url(url):
                 return False
         except ValueError:
             pass
-        return not any(host == d or host.endswith('.' + d) for d in config.WEB_BLOCK_DOMAINS)
+        if any(host == d or host.endswith('.' + d) for d in config.WEB_BLOCK_DOMAINS):
+            return False
+        return any(host == d or host.endswith('.' + d) for d in config.WEB_ALLOW_DOMAINS)
     except (ValueError, TypeError):
         return False
 
@@ -293,9 +463,31 @@ def init_registry(db):
 
 def query_for(record, question):
     details = json.loads(record['details'])
-    name = record['title'].replace('"', ' ')
-    origin = ' '.join(str(details.get(k, '')) for k in ('Culture or place', 'Date'))
-    return ('"' + name + '" ' + origin + ' ' + question).strip()[:600]
+    generic = {'artifact', 'artwork', 'painting', 'portrait', 'sculpture', 'museum', 'collection', 'object', 'work', 'head', 'period'}
+    words = []
+    for value in (record.get('title', ''), details.get('Culture or place', '')):
+        for word in terms(str(value)):
+            if word in generic or re.fullmatch(r'\d{2,}s?', word) or word in words:
+                continue
+            words.append(word)
+    # Search by the artifact and its recorded culture. The full visitor question
+    # often over-constrains MediaWiki; the reranker still scores passages against it.
+    return ' '.join(words[:10])[:240]
+
+
+def wrong_entity_guard(record, title, text, url):
+    """Reject passages that do not mention a distinctive artifact/title or record entity."""
+    generic = {'artifact', 'artwork', 'painting', 'portrait', 'sculpture', 'museum', 'collection', 'object', 'work', 'head'}
+    anchors = {x for x in terms(record.get('title', '')) if len(x) >= 3 and x not in generic}
+    try:
+        details = json.loads(record.get('details') or '{}')
+    except (TypeError, ValueError):
+        details = {}
+    for key, value in details.items():
+        if any(word in str(key).casefold() for word in ('culture', 'place', 'creator', 'artist', 'maker', 'period')):
+            anchors.update(x for x in terms(str(value)) if len(x) >= 3 and x not in generic)
+    candidate = set(terms(' '.join((title or '', text or '', url or ''))))
+    return not bool(anchors and anchors.intersection(candidate))
 
 
 def query_hash(query):
@@ -388,39 +580,57 @@ async def search_web(record, question, ident, request_id, models, provider=None,
             if token_count(' '.join(x['text'] for x in chosen + [item])) <= limit:
                 chosen.append(item)
         if chosen:
-            return {'status': 'ok', 'query': query, 'provider': 'cache', 'provider_calls': 0, 'cache_hit': True, 'original_request_id': cached['original_request_id'], 'passages': chosen}
+            return {'status': 'ok', 'query': query, 'provider': 'cache', 'provider_calls': 0, 'provider_attempts': [], 'cache_hit': True, 'original_request_id': cached['original_request_id'], 'passages': chosen}
     if not increment_quota():
         log.warning('Daily web search quota exhausted')
-        return {'status': 'web_unreachable', 'query': query, 'provider': config.WEB_SEARCH_PROVIDER, 'provider_calls': 0}
-    called = False
+        return {'status': 'web_unreachable', 'query': query, 'provider': web_runtime_config()['provider'], 'provider_calls': 0, 'provider_attempts': []}
+    search_provider = provider or make_provider()
+    provider_name = getattr(search_provider, 'active_provider', None) or web_runtime_config()['provider']
     try:
-        provider = provider or make_provider()
-        async with asyncio.timeout(config.WEB_TOTAL_BUDGET_S):
-            called = True
-            urls = await provider.search(query)
-            urls = [u for u in dict.fromkeys(urls) if valid_url(u) and normalize(u) not in blocked_urls]
+        async with asyncio.timeout(web_search_budget_s()):
+            results = await search_provider.search(query)
+            provider_name = getattr(search_provider, 'active_provider', None) or getattr(search_provider, 'name', provider_name)
+            provider_attempts = list(getattr(search_provider, 'provider_attempts', []))
+            provider_calls = int(getattr(search_provider, 'call_count', 1))
+            direct_text = bool(results and isinstance(results[0], dict))
+            if direct_text:
+                url_items = [(item.get('url', ''), item.get('title', ''), item.get('text', '')) for item in results]
+            else:
+                url_items = [(url, '', '') for url in dict.fromkeys(results)]
+            url_items = [(u, title, text) for u, title, text in url_items if valid_url(u) and normalize(u) not in blocked_urls]
+            urls = [item[0] for item in url_items]
             urls.sort(key=lambda u: 0 if any((urlsplit(u).hostname or '') == d or (urlsplit(u).hostname or '').endswith('.' + d) for d in config.WEB_ALLOW_DOMAINS) else 1)
             if not urls:
-                return {'status': 'no_web_results', 'query': query, 'provider': config.WEB_SEARCH_PROVIDER, 'provider_calls': int(called)}
-            responses = await asyncio.gather(*(fetch(u, blocked_urls) for u in urls[:config.WEB_TOP_RESULTS]), return_exceptions=True)
+                return {'status': 'no_web_results', 'query': query, 'provider': provider_name, 'provider_calls': provider_calls, 'provider_attempts': provider_attempts}
             candidates = []
             successful = 0
-            for response in responses:
-                if isinstance(response, BaseException):
-                    continue
-                url, html = response
-                successful += 1
-                try:
-                    contents = await asyncio.to_thread(extract, html)
-                except Exception:
-                    continue
-                candidates.extend((url, p) for p in passages(contents))
+            if direct_text:
+                for url, title, text in url_items[:config.WEB_TOP_RESULTS]:
+                    successful += 1
+                    if wrong_entity_guard(record, title, text, url):
+                        continue
+                    candidates.extend((url, passage) for passage in passages(text))
+            else:
+                responses = await asyncio.gather(*(fetch(u, blocked_urls) for u in urls[:config.WEB_TOP_RESULTS]), return_exceptions=True)
+                titles = {u: title for u, title, _ in url_items}
+                for response in responses:
+                    if isinstance(response, BaseException):
+                        continue
+                    url, html = response
+                    successful += 1
+                    try:
+                        contents = await asyncio.to_thread(extract, html)
+                    except Exception:
+                        continue
+                    if wrong_entity_guard(record, titles.get(url, ''), contents, url):
+                        continue
+                    candidates.extend((url, p) for p in passages(contents))
             if not candidates:
-                return {'status': 'no_web_results' if successful else 'web_unreachable', 'query': query, 'provider': config.WEB_SEARCH_PROVIDER, 'provider_calls': int(called)}
+                return {'status': 'no_web_results' if successful else 'web_unreachable', 'query': query, 'provider': provider_name, 'provider_calls': provider_calls, 'provider_attempts': provider_attempts}
             chosen = await asyncio.to_thread(rerank, question, candidates[:80], models, budget if budget is not None else config.CONTEXT_BUDGET)
             if not chosen:
-                return {'status': 'no_web_results', 'query': query, 'provider': config.WEB_SEARCH_PROVIDER, 'provider_calls': int(called)}
+                return {'status': 'no_web_results', 'query': query, 'provider': provider_name, 'provider_calls': provider_calls, 'provider_attempts': provider_attempts}
             docs = await asyncio.to_thread(registry_save, config.DATA / 'museum.db', ident, query, request_id, chosen)
-            return {'status': 'ok', 'query': query, 'provider': config.WEB_SEARCH_PROVIDER, 'provider_calls': 1, 'cache_hit': False, 'passages': docs}
+            return {'status': 'ok', 'query': query, 'provider': provider_name, 'provider_calls': provider_calls, 'provider_attempts': provider_attempts, 'cache_hit': False, 'passages': docs}
     except (TimeoutError, SearchFailure, httpx.HTTPError, OSError, ImportError):
-        return {'status': 'web_unreachable', 'query': query, 'provider': config.WEB_SEARCH_PROVIDER, 'provider_calls': int(called)}
+        return {'status': 'web_unreachable', 'query': query, 'provider': provider_name, 'provider_calls': int(getattr(search_provider, 'call_count', 0)), 'provider_attempts': list(getattr(search_provider, 'provider_attempts', []))}
