@@ -1,5 +1,14 @@
 # Progress
 
+## V2 runtime document uploads — DONE (local verification, 2026-12-07)
+
+- The separate `v2-dev` worktree adds `/api/upload` and a stable-size folder watcher. Both call `ingest_new_document`. Accepted PDFs receive a `UPL-` ID, QR final page, SQLite evidence, image, QR and per-artifact FAISS index, then become available to match and chat without a restart. Rejected and duplicate files retain reason files. The v1 tag and running checkout were not edited.
+- The Add document page supports multi-file drag/drop, progress, results and artifact/PDF/chat links. The Windows import, doctor, backup and launcher scripts were updated. See `docs/UPLOAD_FLOW.md`.
+- Real isolated smoke: two PDFs imported through the watcher; a third imported from the mobile UI. The second import took 24.87 seconds including cold local model startup and the 2-second stable-file wait. The v2 API on port 8001 answered a new document's unique question from page 1 using `corrective_rag_local`, with integrity passed and scores ready. Doctor reported 203/203 QR matches, 203/203 indexes, 895 vectors, 3 complete uploads and 0 FAIL (3 host warnings). v1 remained healthy at 8000/5173 with 200 artifacts.
+- Final full suite: **133 passed in 56.75 seconds** (124 existing plus 9 upload tests), with `ENABLE_LOCAL_MODELS=false` and upload model doubles; real local-model smoke checks are documented separately. TypeScript and the Vite production build pass. Mocked and live mobile Playwright upload flows pass; the live screenshot was inspected at `docs/screenshots/v2-upload-mobile.png`. Concurrency, publication rollback, configurable upload folders, and consistent backups are covered. Uploaded PDFs and credentials are ignored by Git.
+- The normal developer launcher serves v2 at localhost:5174 with an independent dependency/model cache. The 200 base records, 689 base chunks and 600 media/index files match v1. Three original structured answers match. See `docs/V2_VERIFICATION.md` and its JSON evidence.
+- The 24.87-second observation is one cold standalone import, not p95. The 30-request sequential matching comparison was 2.702/3.804 ms p50/p95 on v1 and 3.066/7.422 ms on v2; it does not prove no latency regression. The held-out answer evaluation, sustained upload load and abrupt power-loss recovery remain unverified.
+
 ## OpenAI search — local key file ready (2026-12-07)
 
 - Added Responses API web-search URL discovery and an OpenAI → Wikipedia → DDGS chain, retaining actual-page fetching, integrity gates, citations, visitor consent and per-answer scores. OpenAI key remains backend-only; no pasted key was stored or used.

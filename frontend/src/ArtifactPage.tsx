@@ -638,7 +638,7 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
         <p>{item.summary}</p>
       </section>
 
-      <section className="chat">
+      <section className="chat" id="chat">
         <div className="chat-intro">
           <div className="eyebrow small">CURIOUS ABOUT THIS OBJECT?</div>
           <h2>

@@ -1,6 +1,6 @@
 # Museum Artifact Guide
 
-Local-first QR artifact scanner and RAG museum guide serving 200 collection objects (`SQLite WAL` + per-artifact `FAISS` `BGE-small` + `BM25` + `MiniLM` cross-encoder reranker + local Ollama `museum-guide:1.5b`), with deterministic provenance gates, calibrated confidence scores, voice input/readback, and SSRF-hardened web fallback.
+Local-first QR artifact scanner and RAG museum guide serving 200 original collection objects plus uploaded museum PDFs (`SQLite WAL` + per-artifact `FAISS` `BGE-small` + `BM25` + `MiniLM` cross-encoder reranker + local Ollama `museum-guide:1.5b`), with deterministic provenance gates, calibrated confidence scores, voice input/readback, and SSRF-hardened web fallback.
 
 ---
 
@@ -11,10 +11,16 @@ From the project folder in Windows PowerShell (`Run as normal user`; add `-Execu
 ```powershell
 Copy-Item .env.example .env    # Verify DATASET_DIR points to your PDF collection folder
 .\scripts\dev.ps1              # Runs preflight checks, starts Ollama + API (:8000) + UI (:5173)
-.\scripts\doctor.ps1           # Confirms 200 artifacts, QRs, vectors, and Ollama health
+.\scripts\doctor.ps1           # Confirms 200 base artifacts plus uploads, QRs, vectors, and Ollama health
 ```
 
 Open **[http://localhost:5173](http://localhost:5173)** (or directly test an artifact at **[http://localhost:5173/artifact/CMA-101358](http://localhost:5173/artifact/CMA-101358)**). Print **[docs/demo_qr_sheet.html](docs/demo_qr_sheet.html)** and follow **[docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md)** for a guided walkthrough.
+
+### Add your own document (v2)
+
+Start the guide with `.\scripts\dev.ps1`, then open **Add document** or drop museum-related PDFs into `data\uploads\incoming\`. The server waits for a complete file, checks its PDF signature, size, page count, relevance and duplicates, then assigns a `UPL-` ID. It appends a QR page, builds only that document's vectors, and makes the new artifact available to matching and chat without a restart. A rejected PDF and its reason appear in `data\uploads\rejected\`; accepted stamped PDFs are in `data\uploads\processed\`.
+
+For a manual or bulk import, use `.\scripts\add_docs.ps1 -Path "C:\path\to\files"`. If the API watcher is off, run `python -m ingest.watch --once`. Check the collection with `.\scripts\doctor.ps1` and the full project with `.\scripts\verify_all.ps1`. Uploads require `ENABLE_LOCAL_MODELS=true` and the existing local embedding model. The default is fast, source-derived summaries (`ENRICH_WITH_LLM=false`); set it to `true` for optional single-document enrichment. Configure the QR URL with `UPLOAD_QR_BASE_URL` when using a nondefault host or port. See [upload flow](docs/UPLOAD_FLOW.md).
 
 ### OpenAI key for internet search
 
@@ -43,8 +49,8 @@ configuration, not a successful API authentication. See [OpenAI search details](
 | `.\scripts\dev.ps1 [-Https] [-Lan] [-NonInteractive]` | Preflight validation, auto-starts Ollama, verifies/builds `museum-guide:1.5b`, launches rotated-log backend + frontend |
 | `.\scripts\start_prod.ps1 [-Port 8000]` | Builds `frontend/dist/` (`SERVE_FRONTEND=true`) and serves gzip + immutable assets directly from FastAPI |
 | `.\scripts\stop.ps1 [-StopOllama]` | Stops only this app's tracked backend/frontend PIDs (`logs/pids.json`) |
-| `.\scripts\doctor.ps1 [-Ingest]` | Audits Python/Node, `.env`, disk/RAM, SQLite `PRAGMA integrity_check`, 200 artifacts/images/QRs, and 889 vectors |
-| `.\scripts\backup.ps1` / `.\scripts\restore.ps1 -BackupZip <zip>` | Online SQLite backup + `vectors/`/`images/`/`qrs/` archive (`backups/`), staged restore + `doctor.ps1` check |
+| `.\scripts\doctor.ps1 [-BackendPort 8000] [-FrontendPort 5173]` | Audits Python/Node, `.env`, disk/RAM, SQLite integrity, base artifacts plus uploads, images/QRs, and vectors |
+| `.\scripts\backup.ps1` / `.\scripts\restore.ps1 -BackupZip <zip>` | Online SQLite backup plus vectors, images, QRs and uploads (`backups/`), staged restore + `doctor.ps1` check |
 | `.\scripts\verify_all.ps1` | Runs live end-to-end verification across backend, scoring, Playwright E2E, concurrency, and security -> [docs/verification_report.md](docs/verification_report.md) |
 
 ### Fresh Clean-Clone Installation

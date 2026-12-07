@@ -7,6 +7,7 @@ import './style.css';
 import ScanPage from './ScanPage';
 
 const ArtifactPage = lazy(() => import('./ArtifactPage'));
+const AddDocumentPage = lazy(() => import('./AddDocumentPage'));
 
 function NotFound() {
   return (
@@ -78,6 +79,7 @@ function App() {
           </span>
         </Link>
         <span className="top-note">A CLOSER LOOK AT THE COLLECTION</span>
+        <Link className="add-document-link" to="/add-document">Add document</Link>
         <button
           type="button"
           className="theme"
@@ -110,6 +112,7 @@ function App() {
             <Routes>
               <Route path="/" element={<ScanPage onBackendState={setBackendOk} />} />
               <Route path="/artifact/:id" element={<ArtifactPage onBackendState={setBackendOk} />} />
+              <Route path="/add-document" element={<AddDocumentPage />} />
               <Route path="*" element={<NotFound />} />
             </Routes>
           </Suspense>

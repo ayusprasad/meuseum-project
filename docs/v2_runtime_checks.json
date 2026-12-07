@@ -1,0 +1,24 @@
+{
+  "v1": {
+    "n": 30,
+    "match_p50_ms": 2.702,
+    "match_p95_ms": 3.804
+  },
+  "v2": {
+    "n": 30,
+    "match_p50_ms": 3.066,
+    "match_p95_ms": 7.422
+  },
+  "original_structured_answers_identical": 3,
+  "new_document_chat": {
+    "path": "corrective_rag_local",
+    "integrity_passed": true,
+    "sources": [
+      [
+        1
+      ]
+    ],
+    "scores_status": "ready",
+    "answer": "According to the catalogue record, the V2 Sapphire Compass features thirteen tiny gold dots on its black stone dial."
+  }
+}
