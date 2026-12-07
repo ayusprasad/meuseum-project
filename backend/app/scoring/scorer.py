@@ -74,7 +74,7 @@ def context_from_trace(db_path,artifact_id,trace,record_prefix,structured_contex
 def score_answer(db_path,artifact_id,question,answer,trace,record_prefix,structured_context,reason=None,reranker=None):
     path=trace['path'];refused=path in ('refusal_no_llm','refusal_with_llm')
     source=trace.get('original_provenance',trace) if path=='cache_hit' else trace
-    sources={'museum': sorted({x['page'] for x in source.get('generation',{}).get('evidence',[])}) if path in ('corrective_rag_local','corrective_rag_web','cache_hit') else [],
+    sources={'museum': sorted({x['page'] for x in source.get('generation',{}).get('evidence',[])}) if path in ('corrective_rag_local','cache_hit') else [],
              'web':trace.get('web',{}).get('urls',[]),'structured':path=='structured_fast_path'}
     if refused:
         return {'status':'ready','method':METHOD,'calibrated':False,'faithfulness':100,'estimated_accuracy':None,

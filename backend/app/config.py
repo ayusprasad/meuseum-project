@@ -1,15 +1,11 @@
 import logging
 import os
 from pathlib import Path
+from .env_loader import load_environment
 
 ROOT=Path(__file__).resolve().parents[2]
 DATA=ROOT/'data'
-env_file=ROOT/'.env'
-if env_file.exists():
-    for line in env_file.read_text(encoding='utf8').splitlines():
-        if '=' in line and not line.lstrip().startswith('#'):
-            key,value=line.split('=',1)
-            os.environ.setdefault(key.strip(),value.strip().strip('"').strip("'"))
+load_environment(ROOT)
 
 LLM_BASE_URL=os.getenv('LLM_BASE_URL','').rstrip('/')
 LLM_API_KEY=os.getenv('LLM_API_KEY','')

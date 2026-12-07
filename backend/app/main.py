@@ -789,7 +789,7 @@ async def chat(body: Chat, request: Request):
                 if t['path'] not in ('corrective_rag_local', 'corrective_rag_web'):
                     mark_first()
                     yield event('token', answer)
-                yield event('sources', pages if t['path'] in ('corrective_rag_local', 'corrective_rag_web', 'cache_hit') else [])
+                yield event('sources', pages if t['path'] in ('corrective_rag_local', 'cache_hit') else [])
             check = await asyncio.to_thread(groundedness, answer, context + ' ' + artifact_prefix(r) + ' ' + ' '.join(map(str, pages))) if answer else {'ok': True}
         except (asyncio.CancelledError, GeneratorExit):
             disconnected = True

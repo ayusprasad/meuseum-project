@@ -1,10 +1,11 @@
 # Progress
 
-## OpenAI search — prepared; secure activation BLOCKED (2026-12-07)
+## OpenAI search — local key file ready (2026-12-07)
 
 - Added Responses API web-search URL discovery and an OpenAI → Wikipedia → DDGS chain, retaining actual-page fetching, integrity gates, citations, visitor consent and per-answer scores. OpenAI key remains backend-only; no pasted key was stored or used.
-- 34 targeted tests passed and the frontend builds. Tests include `/api/chat` with test doubles; actual OpenAI usage is unverified.
-- Both secure OpenAI Platform setup tools require account reauthentication. Account-owner sign-in and replacement of the exposed chat key are required before secure activation; the existing local app remains running. Details: `docs/openai_search.md`.
+- Added ignored `openai.local.env` for the owner to paste a replacement key. Backend loads it before `.env`, preserves process-environment overrides, handles Windows BOM/CRLF and quotes/comments, and ignores unrelated settings. A blank local key preserves an existing `.env` key. Vite denies serving the key file, verified with a real HTTP 403 even with the project directory allowed.
+- Full backend suite: **124 passed**, one existing optional urllib3 SOCKS warning, with `ENABLE_LOCAL_MODELS=false`. Frontend TypeScript/Vite build passed. `/api/chat` tests cover file-loaded credentials through mocked OpenAI HTTP search, integrity/scores/citations, consent and off-topic guards, and clean refusals for 401/429/500/timeouts.
+- Local key is blank; actual OpenAI authentication, billing/model access, latency and search quality remain unverified. Save a new key and restart with `scripts/stop.ps1` then `scripts/dev.ps1`. The file method does not require Codex connector authentication. Changes were kept local for this request. Details: `docs/openai_search.md`.
 
 ## Per-answer evaluation line (2026-12-07)
 

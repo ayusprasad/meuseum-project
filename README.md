@@ -16,6 +16,26 @@ Copy-Item .env.example .env    # Verify DATASET_DIR points to your PDF collectio
 
 Open **[http://localhost:5173](http://localhost:5173)** (or directly test an artifact at **[http://localhost:5173/artifact/CMA-101358](http://localhost:5173/artifact/CMA-101358)**). Print **[docs/demo_qr_sheet.html](docs/demo_qr_sheet.html)** and follow **[docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md)** for a guided walkthrough.
 
+### OpenAI key for internet search
+
+Open `openai.local.env` in the project root and paste your new OpenAI API key
+after `OPENAI_API_KEY=`. Save it, run `.\scripts\stop.ps1`, then
+`.\scripts\dev.ps1` to reload the configuration. On a fresh clone, copy
+`openai.local.env.example` to `openai.local.env` first. Keep **Allow internet
+search** checked in the chat.
+
+Corrective RAG tries OpenAI web search when museum evidence is insufficient for
+an eligible question. Sources still go through the integrity gate and answers
+keep their evaluation line. Ollama still writes the final answer. A blank key
+uses keyless search; unavailable OpenAI requests fall back safely. A valid key,
+model access and API credits are needed for live OpenAI search.
+
+The key file is backend-only and ignored by Git. Do not put a real key in the
+example or any `VITE_` variable. Configuration priority is process environment,
+then nonempty `openai.local.env` settings, then `.env`. `/api/health` reports
+`web.provider` and `web.api_key_set` without revealing the key; this reports
+configuration, not a successful API authentication. See [OpenAI search details](docs/openai_search.md).
+
 ### Operational Scripts
 
 | Command | Purpose |

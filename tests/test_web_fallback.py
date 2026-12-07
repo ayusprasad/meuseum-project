@@ -58,6 +58,7 @@ def test_web_answer_sse_scores_and_cache_provenance(site,monkeypatch):
  assert done['pipeline']['path']=='corrective_rag_web' and done['pipeline']['integrity']['passed']
  assert first['status'][-1]['branch']=='searching_web' and first['token'][0].startswith("This isn't in the museum's records;")
  assert '[W1]' in ''.join(first['token']) and scores['sources']['web']==['https://museum.example/story']
+ assert scores['sources']['museum']==[] and first['sources']==[[]]
  assert scores['status']=='ready' and len(calls)==1 and len(provider.calls)==1
  trace=client.get('/api/trace/'+done['request_id']).json()
  assert trace['llm_calls']==1 and trace['web']['passages'] and trace['generation']['prompt_sha256']
@@ -245,6 +246,7 @@ def test_wikipedia_query_uses_record_identity_without_full_visitor_question():
 def test_tavily_keyless_mode_is_not_selectable_after_live_source_validation(monkeypatch):
  monkeypatch.setattr(main.config,'WEB_SEARCH_PROVIDER','auto')
  monkeypatch.setattr(main.config,'WEB_SEARCH_API_KEY','')
+ monkeypatch.setattr(main.config,'OPENAI_API_KEY','')
  assert web.provider_chain_names()==['wikipedia','ddgs']
  monkeypatch.setattr(main.config,'WEB_SEARCH_PROVIDER','tavily_keyless')
  with pytest.raises(ValueError,match='expected auto, ddgs, wikipedia, tavily, or brave'):
@@ -322,13 +324,24 @@ def test_web_prefix_does_not_mask_provider_error_text(site,monkeypatch):
  assert {'name':'answer_valid','ok':False} in out['done'][0]['pipeline']['integrity']['checks']
 
 
-def test_openai_search_through_chat_keeps_gate_scores_and_zero_call_guards(site,monkeypatch):
- from backend.app.rag import openai_search
+def test_openai_search_through_chat_keeps_gate_scores_and_zero_call_guards(site,monkeypatch,tmp_path):
+ import httpx
+ from backend.app.env_loader import load_environment
  client,_,calls=site;queries=[]
- monkeypatch.setattr(main.config,'OPENAI_API_KEY','test-only-not-a-real-key')
+ (tmp_path/'openai.local.env').write_text('OPENAI_API_KEY=test-only-not-a-real-key\nWEB_SEARCH_PROVIDER=auto\n',encoding='utf8')
+ settings={};load_environment(tmp_path,settings)
+ for key,value in settings.items():monkeypatch.setattr(main.config,key,value)
  monkeypatch.setattr(web,'make_provider',lambda:web.OpenAIProvider())
- async def discover(query):queries.append(query);return ['https://museum.example/story']
- monkeypatch.setattr(openai_search,'discover_urls',discover)
+ def handler(req):
+  assert str(req.url)=='https://api.openai.com/v1/responses'
+  assert req.headers['authorization']=='Bearer test-only-not-a-real-key'
+  body=json.loads(req.content);queries.append(body['input'])
+  assert body['tool_choice']=='required' and body['tools'][0]['type']=='web_search'
+  return httpx.Response(200,json={'status':'completed','output':[{'type':'web_search_call','status':'completed','action':{'sources':[{'url':'https://museum.example/story'}]}}]})
+ original=httpx.AsyncClient
+ monkeypatch.setattr(httpx,'AsyncClient',lambda **kw:original(transport=httpx.MockTransport(handler),**kw))
+ health=client.get('/api/health')
+ assert health.json()['web']['provider']=='openai' and 'test-only-not-a-real-key' not in health.text
  ask(client,q='What is the weather?');ask(client,allow_web=False)
  assert not queries and not calls
  result=ask(client)
@@ -336,3 +349,23 @@ def test_openai_search_through_chat_keeps_gate_scores_and_zero_call_guards(site,
  assert result['done'][0]['pipeline']['web']['provider']=='openai'
  assert result['done'][0]['pipeline']['integrity']['passed'] is True
  assert result['scores'][0]['sources']['web']==['https://museum.example/story']
+
+
+@pytest.mark.parametrize('failure',[401,429,500,'timeout'])
+def test_openai_errors_through_chat_refuse_cleanly(site,monkeypatch,failure):
+ import httpx
+ client,_,calls=site;requests=[]
+ monkeypatch.setattr(main.config,'OPENAI_API_KEY','test-only-not-a-real-key')
+ monkeypatch.setattr(web,'make_provider',lambda:web.OpenAIProvider())
+ def handler(req):
+  requests.append(req)
+  if failure=='timeout':raise httpx.ReadTimeout('private-provider-detail',request=req)
+  return httpx.Response(failure,json={'error':'private-provider-detail'})
+ original=httpx.AsyncClient
+ monkeypatch.setattr(httpx,'AsyncClient',lambda **kw:original(transport=httpx.MockTransport(handler),**kw))
+ result=ask(client)
+ assert len(requests)==1 and not calls
+ assert result['done'][0]['pipeline']['path']=='refusal_no_llm'
+ assert result['scores'][0]['refusal']['reason_code']=='web_unreachable'
+ assert 'private-provider-detail' not in json.dumps(result)
+ assert 'test-only-not-a-real-key' not in json.dumps(result)

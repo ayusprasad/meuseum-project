@@ -1,4 +1,8 @@
 .env
+# Local OpenAI credentials and editor backup copies (example is safe to track).
+openai.local.env
+openai.local.env.*
+!openai.local.env.example
 .venv/
 vendor/
 node_modules/

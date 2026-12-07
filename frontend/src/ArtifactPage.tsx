@@ -115,9 +115,29 @@ function providerLabel(provider: string) {
   return labels[provider] || provider;
 }
 
+function WebSourceLinks({ urls }: { urls: string[] }) {
+  const unique = [...new Set(urls)];
+  if (!unique.length) return null;
+  return (
+    <div className="web-source-list" aria-label="Websites used for this answer">
+      <span>Websites used:</span>
+      {unique.map((url) =>
+        sourceDomain(url) ? (
+          <a key={url} className="web-source-link" href={url} target="_blank" rel="noopener noreferrer" aria-label={`${sourceDomain(url)} ↗`}>
+            {url} ↗
+          </a>
+        ) : null
+      )}
+    </div>
+  );
+}
+
 function ScorePanel({ message }: { message: Message }) {
   const scores = message.scores;
-  if (message.error || message.stopped || !scores || scores.status === 'unavailable') return <EvaluationLine message={message} />;
+  const webAnswer = message.pipeline?.path === 'corrective_rag_web';
+  const webUrls = webAnswer ? (message.pipeline?.web.urls || scores?.sources?.web || []) : [];
+  if (message.error || message.stopped || !scores || scores.status === 'unavailable')
+    return <><EvaluationLine message={message} />{!message.error && !message.stopped && <WebSourceLinks urls={webUrls} />}</>;
   const declined = scores.refusal?.refused;
   const reason: Record<string, string> = {
     not_in_records: 'not found in museum records',
@@ -131,18 +151,19 @@ function ScorePanel({ message }: { message: Message }) {
       <EvaluationLine message={message} />
       {declined && <div className="declined">Declined: {reason[scores.refusal?.reason_code || ''] || 'not found in museum records'}</div>}
       <div className="score-sources" aria-label="Answer sources">
-        {Boolean(scores.sources?.web.length) && (
+        {Boolean(webUrls.length) && (
           <span className="source-badge internet-badge">
-            Internet · {scores.sources?.web.length} {scores.sources?.web.length === 1 ? 'source' : 'sources'}
+            Internet · {webUrls.length} {webUrls.length === 1 ? 'source' : 'sources'}
           </span>
         )}
         {scores.sources?.structured && <span className="source-badge">Structured record</span>}
-        {scores.sources?.museum.map((p) => (
+        {!webAnswer && scores.sources?.museum.map((p) => (
           <span className="source-badge" key={p}>
             Museum records p.{p}
           </span>
         ))}
       </div>
+      <WebSourceLinks urls={webUrls} />
       {!declined && scores.faithfulness !== undefined && scores.faithfulness < 72 && (
         <div className="verify-note">Verify with museum staff</div>
       )}
@@ -166,15 +187,6 @@ function ScorePanel({ message }: { message: Message }) {
               <span>{s.sentence}</span>
             </div>
           ))}
-          {scores.sources?.web.map((url, i) =>
-            sourceDomain(url) ? (
-              <p key={i}>
-                <a className="web-source-link" href={url} target="_blank" rel="noopener noreferrer">
-                  {sourceDomain(url)} ↗
-                </a>
-              </p>
-            ) : null
-          )}
           {(message.pipeline?.integrity.checks || []).map((c, i) => (
             <div className="pipeline-check" key={i}>
               {c.ok ? '✓ Passed' : '✕ Failed'}: {c.name.replace(/_/g, ' ')}
@@ -673,7 +685,7 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
                 ) : (
                   <span className="typing">{m.statusText || <>Thinking<span>...</span></>}</span>
                 )}
-                {m.pages?.length && !m.scores ? (
+                {m.pages?.length && !m.scores && m.pipeline?.path !== 'corrective_rag_web' && m.statusText !== 'Searching the web...' ? (
                   <div className="sources">
                     {m.pages.map((p) => (
                       <span key={p}>Found it on p.{p}</span>
