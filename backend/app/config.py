@@ -45,12 +45,24 @@ FIRST_TOKEN_TIMEOUT_S=float(os.getenv('FIRST_TOKEN_TIMEOUT_S','35'))
 MAX_CONCURRENT_LLM=max(1,int(os.getenv('MAX_CONCURRENT_LLM','2')))
 MAX_LLM_QUEUE=max(1,int(os.getenv('MAX_LLM_QUEUE','8')))
 WEB_DAILY_QUOTA=max(1,int(os.getenv('WEB_DAILY_QUOTA','80')))
+UPLOAD_ENABLED=os.getenv('UPLOAD_ENABLED','true').lower()=='true'
+UPLOAD_MAX_MB=max(1,int(os.getenv('UPLOAD_MAX_MB','25')))
+UPLOAD_MAX_PAGES=max(1,int(os.getenv('UPLOAD_MAX_PAGES','40')))
+DUP_SIM_THRESHOLD=float(os.getenv('DUP_SIM_THRESHOLD','0.985'))
+WATCH_INTERVAL_S=max(1.0,float(os.getenv('WATCH_INTERVAL_S','2')))
+_upload_dir=Path(os.getenv('UPLOAD_DIR',str(DATA/'uploads')))
+UPLOAD_DIR=(_upload_dir if _upload_dir.is_absolute() else ROOT/_upload_dir).resolve()
+UPLOAD_QR_BASE_URL=os.getenv('UPLOAD_QR_BASE_URL','http://localhost:5173').rstrip('/')
 
 
 def validate_config():
     """Validate configuration ranges and degrade misconfigured optional keys safely."""
     global WEB_SEARCH_PROVIDER
     log = logging.getLogger('museum')
+    if not (0.75 <= DUP_SIM_THRESHOLD <= 1):
+        raise ValueError('DUP_SIM_THRESHOLD must be between 0.75 and 1.')
+    if not UPLOAD_QR_BASE_URL.startswith(('http://localhost:', 'http://127.0.0.1:', 'https://')):
+        raise ValueError('UPLOAD_QR_BASE_URL must be a localhost URL or HTTPS URL.')
     if not (0.0 <= T_VERY_LOW < T_LOW < T_HIGH <= 1.0):
         raise ValueError(f'Invalid CRAG thresholds: require 0 <= T_VERY_LOW ({T_VERY_LOW}) < T_LOW ({T_LOW}) < T_HIGH ({T_HIGH}) <= 1.')
     if CONTEXT_BUDGET <= 0 or BROAD_CONTEXT_BUDGET < CONTEXT_BUDGET:

@@ -5,29 +5,10 @@ import pymupdf as fitz
 from PIL import Image
 from backend.app import config  # Loads the optional project .env before reading settings.
 from backend.app.qr.util import decode_image, normalize
+from .document import parse_profile, page_chunks
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / 'data'
-LABELS = {'ACCESSION NUMBER':'Accession number', 'DATE':'Date', 'MAKER':'Maker', 'CULTURE OR PLACE':'Culture or place', 'MATERIALS AND TECHNIQUE':'Materials and technique', 'DIMENSIONS':'Dimensions', 'OBJECT TYPE':'Object type', 'COLLECTION':'Collection', 'MEDIUM':'Medium'}
-
-def parse_profile(text, ident):
-    lines = [x.strip() for x in text.splitlines() if x.strip()]
-    try:
-        i = next(i for i,x in enumerate(lines) if re.fullmatch(r'Page\s+1',x,re.I)) + 1
-        j = next(j for j in range(i,len(lines)) if lines[j] in ('The Cleveland Museum of Art','The Walters Art Museum'))
-        title = ' '.join(lines[i:j])
-    except StopIteration:
-        title = ident
-    details = {}
-    for i, line in enumerate(lines):
-        if line in LABELS:
-            values = []
-            for v in lines[i+1:]:
-                if v in LABELS or v in {'About the work','Curator’s note','Curator\'s note','Other catalogue details','About the maker','Description'}: break
-                values.append(v)
-            if values: details[LABELS[line]] = ' '.join(values)
-    return title, details
-
 def main():
     source = Path(os.environ.get('DATASET_DIR',''))
     if not os.environ.get('DATASET_DIR') or not source.is_dir():
@@ -82,13 +63,8 @@ def main():
         else: summary+='Explore its catalogue record below.'
         questions=['What materials were used?', 'When and where was it made?', 'What does the museum say about this work?']
         db.execute('DELETE FROM chunks WHERE artifact_id=?',(ident,))
-        for page_num,page in enumerate(doc):
-            if page_num==len(doc)-1: continue
-            text=' '.join(page.get_text('text').split())
-            words=text.split()
-            for start in range(0,len(words),180):
-                chunk=' '.join(words[max(0,start-35):start+220])
-                if chunk: db.execute('INSERT INTO chunks VALUES (?,?,?,?)',(ident,page_num+1,'catalogue',chunk))
+        for chunk in page_chunks((page.get_text('text') for page in list(doc)[:-1]), ident):
+            db.execute('INSERT INTO chunks VALUES (?,?,?,?)',tuple(chunk[k] for k in ('artifact_id','page','section','text')))
         db.execute('INSERT OR REPLACE INTO artifacts VALUES (?,?,?,?,?,?,?,?,?,?,?)',(ident,path.name,digest,payload,normalize(payload),title,json.dumps(details,ensure_ascii=False),summary,json.dumps(questions), 'review' if issues else 'high','; '.join(issues)))
         db.commit(); count+=1
         if count%20==0: print('Processed',count,flush=True)

@@ -28,6 +28,7 @@ log = logging.getLogger('museum')
 state = {}
 limits = defaultdict(deque)
 stt_limits = defaultdict(deque)
+upload_limits = defaultdict(deque)
 
 _SVG_PLACEHOLDER = (
     '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240" viewBox="0 0 320 240">'
@@ -66,6 +67,9 @@ async def lifespan(app):
             chunks[row['artifact_id']].append(dict(row))
         spans = materialize_spans(db, chunks)
         init_registry(db)
+        if config.UPLOAD_ENABLED:
+            from ingest.runtime import init_uploads
+            init_uploads(db, config.DATA)
         db.close()
     except (sqlite3.Error, OSError, ValueError) as exc:
         log.error('Database initialization failed: %s', type(exc).__name__)
@@ -129,6 +133,7 @@ async def lifespan(app):
         llm_gate={'active': 0, 'queue': deque(), 'cond': asyncio.Condition()},
         metrics={'chat_requests': 0, 'cache_eligible': 0, 'cache_hits': 0},
         llm_state='not configured', chat_active=0, warm_task=None, last_warmed=None,
+        upload_task=None, uploaded_artifacts=sum(ident.startswith('UPL-') for ident in records),
     )
     if config.LLM_BASE_URL and config.LLM_MODEL:
         state['llm_state'] = 'warming'
@@ -139,7 +144,16 @@ async def lifespan(app):
         except ProviderError:
             log.warning('Language model warm-up failed; check provider status and configuration')
             state['llm_state'] = 'unavailable'
+    if config.UPLOAD_ENABLED and models is not None:
+        from ingest.watch import watch_forever
+        state['upload_task'] = asyncio.create_task(watch_forever(data=config.DATA, embed=models.embed, on_added=_register_uploaded))
     yield
+    if state.get('upload_task'):
+        state['upload_task'].cancel()
+        try:
+            await state['upload_task']
+        except asyncio.CancelledError:
+            pass
     if state.get('warm_task') and not state['warm_task'].done():
         state['warm_task'].cancel()
     state['scoring'].close()
@@ -189,9 +203,13 @@ async def guard_and_headers(request: Request, call_next):
         if len(queue) >= 120:
             return _error_json(429, 'rate_limited', 'Too many requests', rid)
         queue.append(now)
+        if request.url.path == '/api/upload':
+            length = request.headers.get('content-length', '')
+            if length.isdigit() and int(length) > 10 * (config.UPLOAD_MAX_MB * 1024 * 1024 + 4096):
+                return _error_json(413, 'upload_too_large', 'Upload request is too large', rid)
 
     try:
-        if request.url.path == '/api/chat':
+        if request.url.path in ('/api/chat', '/api/upload'):
             response = await call_next(request)
         else:
             response = await asyncio.wait_for(call_next(request), timeout=config.REQUEST_TIMEOUT_S)
@@ -240,14 +258,18 @@ async def guard_and_headers(request: Request, call_next):
 @app.get('/media/{folder}/{filename:path}')
 async def media_file(folder: str, filename: str, request: Request):
     rid = _req_id(request)
-    if folder not in ('images', 'qrs') or not filename or '\x00' in filename or '/' in filename or '\\' in filename or '..' in filename:
+    if folder not in ('images', 'qrs', 'uploads') or not filename or '\x00' in filename or '/' in filename or '\\' in filename or '..' in filename:
         return _error_json(400, 'invalid_media_path', 'Invalid media path', rid)
-    base_dir = (config.DATA / folder).resolve()
+    base_dir = ((config.UPLOAD_DIR / 'processed') if folder == 'uploads' else (config.DATA / folder)).resolve()
     target = (base_dir / filename).resolve()
     if not target.is_relative_to(base_dir):
         return _error_json(400, 'invalid_media_path', 'Invalid media path', rid)
     if target.is_file():
-        return FileResponse(target, headers={'Cache-Control': 'public, max-age=86400'})
+        if folder == 'uploads' and (target.suffix.lower() != '.pdf' or not re.fullmatch(r'UPL-\d{6}_[\w.-]+\.pdf', filename)):
+            return _error_json(400, 'invalid_media_path', 'Invalid media path', rid)
+        return FileResponse(target, headers={'Cache-Control': 'public, max-age=86400'}, filename=filename if folder == 'uploads' else None)
+    if folder == 'uploads':
+        return _error_json(404, 'file_not_found', 'Uploaded PDF not found', rid)
     if target.suffix.lower() == '.webp':
         for ext in ('.png', '.jpg', '.jpeg'):
             alt = target.with_suffix(ext)
@@ -279,7 +301,7 @@ async def health():
     idx_err = state.get('index_error')
     llm_st = state.get('llm_state', 'starting')
     overall = 'degraded' if (idx_err or llm_st == 'unavailable') else 'ok'
-    result = {'status': overall, 'artifacts': len(state.get('records', {})), 'llm_configured': bool(config.LLM_BASE_URL and config.LLM_MODEL), 'llm_state': llm_st, 'web': web_runtime_config()}
+    result = {'status': overall, 'artifacts': len(state.get('records', {})), 'uploaded_artifacts': state.get('uploaded_artifacts', 0), 'upload_watcher_running': bool(state.get('upload_task') and not state['upload_task'].done()), 'llm_configured': bool(config.LLM_BASE_URL and config.LLM_MODEL), 'llm_state': llm_st, 'web': web_runtime_config()}
     if idx_err:
         result['index_error'] = 'Local search index unavailable; run scripts/doctor.ps1'
     if config.DEBUG_TRACE:
@@ -366,6 +388,94 @@ async def match_qr(body: Match):
     if not ident:
         raise HTTPException(404, 'QR code not found in the museum records')
     return {'artifact_id': ident}
+
+
+async def _register_uploaded(ident: str):
+    """Publish a committed upload to the in-memory paths used by match and chat."""
+    import faiss
+    db = connect_db(config.DATA / 'museum.db', readonly=True)
+    db.row_factory = sqlite3.Row
+    try:
+        record = db.execute('SELECT * FROM artifacts WHERE id=?', (ident,)).fetchone()
+        if record is None:
+            raise RuntimeError('Committed upload is missing its artifact row')
+        record = dict(record)
+        chunks = [dict(row) for row in db.execute('SELECT * FROM chunks WHERE artifact_id=? ORDER BY rowid', (ident,))]
+        spans = defaultdict(list)
+        for row in db.execute('SELECT * FROM evidence_spans WHERE artifact_id=? ORDER BY sentence_index', (ident,)):
+            ref = dict(row)
+            ref['kind'] = 'span'
+            spans[ref['parent_id']].append(ref)
+    finally:
+        db.close()
+    manifest = json.loads((config.DATA / 'vectors' / 'manifest.json').read_text(encoding='utf8'))
+    index = faiss.read_index(str(config.DATA / 'vectors' / f'{ident}.faiss'))
+    if index.ntotal != len(chunks) + 1 or ident not in manifest:
+        raise RuntimeError('Committed upload has incomplete vectors')
+    if manifest[ident].get('hash') != record['hash'] or manifest[ident].get('details_hash') != hashlib.sha256(record['details'].encode()).hexdigest():
+        raise RuntimeError('Committed upload has stale vectors')
+    models = state['models']
+    models.indexes[ident] = index
+    models.manifest[ident] = manifest[ident]
+    state['chunks'][ident] = chunks
+    state['spans'].update(spans)
+    state['index'][record['normalized']] = ident
+    state['qr_urls'].add(normalize(record['payload']))
+    with state['cache_lock']:
+        for key in list(state['cache']):
+            if isinstance(key, tuple) and key[0] == ident:
+                del state['cache'][key]
+    state['records'][ident] = record
+    state['uploaded_artifacts'] = sum(x.startswith('UPL-') for x in state['records'])
+
+
+@app.post('/api/upload')
+async def upload_documents(request: Request, files: list[UploadFile] = File(...)):
+    if not config.UPLOAD_ENABLED:
+        raise HTTPException(404, 'Document uploads are disabled')
+    if state.get('models') is None or state.get('index_error'):
+        raise HTTPException(503, 'Local search model is unavailable')
+    if not 1 <= len(files) <= 10:
+        raise HTTPException(422, 'Upload between 1 and 10 PDFs at a time')
+    expected_max = len(files) * (config.UPLOAD_MAX_MB * 1024 * 1024 + 4096)
+    if request.headers.get('content-length', '').isdigit() and int(request.headers['content-length']) > expected_max:
+        raise HTTPException(413, 'Upload request is too large')
+    host = request.client.host if request.client else 'unknown'
+    queue = upload_limits[host]
+    now = time.monotonic()
+    while queue and queue[0] < now - 60:
+        queue.popleft()
+    if len(queue) + len(files) > 10:
+        raise HTTPException(429, 'Too many document uploads; retry in a minute')
+    queue.extend([now] * len(files))
+    from ingest.runtime import folders, ingest_new_document, safe_name
+    incoming = folders(config.DATA) / 'incoming'
+    results = []
+    for file in files:
+        filename = safe_name(file.filename or 'document.pdf')
+        staged = incoming / f'{uuid.uuid4().hex}_{filename}'
+        try:
+            content = await file.read(config.UPLOAD_MAX_MB * 1024 * 1024 + 1)
+            if len(content) > config.UPLOAD_MAX_MB * 1024 * 1024:
+                results.append({'filename': filename, 'status': 'rejected', 'artifact_id': None, 'reason': f'PDF exceeds {config.UPLOAD_MAX_MB} MB'})
+                continue
+            staged.write_bytes(content)
+            result = await asyncio.to_thread(ingest_new_document, staged, data=config.DATA, embed=state['models'].embed, original_name=filename)
+            result['filename'] = filename
+            if result['status'] == 'added':
+                try:
+                    await _register_uploaded(result['artifact_id'])
+                except Exception:
+                    log.exception('Committed upload could not be registered live: %s', result['artifact_id'])
+                    result['reason'] = 'Added, but live search refresh failed. Restart the guide to load this artifact.'
+            results.append(result)
+        except Exception as exc:
+            log.exception('Upload failed for %s', filename)
+            results.append({'filename': filename, 'status': 'rejected', 'artifact_id': None, 'reason': f'Upload failed ({type(exc).__name__})'})
+        finally:
+            staged.unlink(missing_ok=True)
+            await file.close()
+    return {'results': results}
 
 
 @app.post('/api/decode-qr')
