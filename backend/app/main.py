@@ -21,7 +21,7 @@ from .rag.spans import materialize_spans
 from .rag.structured import structured_answer
 from .rag.trace import PipelineTrace, append_trace, find_trace
 from .rag.web_fallback import OFF_TOPIC, init_registry, on_topic, search_web, tier2_plan, web_runtime_config, web_search_budget_s
-from .scoring.scorer import METHOD as SCORING_METHOD, score_answer
+from .scoring.scorer import METHOD as SCORING_METHOD, retain_supported_sentences, score_answer
 from .scoring.worker import ScoringWorker
 from .voice import stt
 
@@ -42,6 +42,24 @@ _SVG_PLACEHOLDER = (
 
 def _req_id(request: Request) -> str:
     return getattr(getattr(request, 'state', None), 'request_id', None) or uuid.uuid4().hex
+
+
+def _client_ip(request: Request) -> str:
+    direct = request.client.host if request.client else 'unknown'
+    if direct in ('127.0.0.1', '::1', 'localhost'):
+        forwarded = (request.headers.get('x-real-ip') or request.headers.get('x-forwarded-for') or '').split(',')[0].strip()
+        if forwarded:
+            return forwarded[7:] if forwarded.startswith('::ffff:') else forwarded
+    return direct[7:] if direct.startswith('::ffff:') else direct
+
+
+def _require_local_admin(request: Request) -> None:
+    if not config.ADMIN_LOCALHOST_ONLY:
+        return
+    ip = _client_ip(request)
+    if ip in ('127.0.0.1', '::1', 'localhost', 'testclient'):
+        return
+    raise HTTPException(403, 'Administrator endpoint is restricted to localhost')
 
 
 def _error_json(status_code: int, code: str, message: str, request_id: str, detail=None, headers=None):
@@ -92,10 +110,12 @@ async def lifespan(app):
     index.update({normalize(ident): ident for ident in records})
 
     qr_urls = set()
-    for record in records.values():
+    for ident, record in records.items():
         payload = record.get('payload') or ''
         qr_urls.add(normalize(payload))
         qr_urls.update(normalize(x.rstrip('.,;)')) for x in re.findall(r'https?://[^\s<>\"\']+', payload, re.I))
+        if config.UPLOAD_QR_BASE_URL:
+            qr_urls.add(normalize(f'{config.UPLOAD_QR_BASE_URL}/artifact/{ident}'))
 
     models = None
     if config.ENABLE_LOCAL_MODELS and index_error is None:
@@ -122,7 +142,7 @@ async def lifespan(app):
         try:
             from .scoring.relevance import OnnxRelevance
             scoring_relevance = OnnxRelevance(config.DATA)
-        except Exception:
+        except Exception as exc:
             log.info('Int8 scoring relevance model unavailable; lexical relevance will be used')
 
     from urllib.parse import urlsplit
@@ -199,7 +219,7 @@ async def guard_and_headers(request: Request, call_next):
     request.state.request_id = rid
 
     if request.url.path.startswith('/api/'):
-        host = request.client.host if request.client else 'unknown'
+        host = _client_ip(request)
         now = time.monotonic()
         queue = limits[host]
         while queue and queue[0] < now - 60:
@@ -228,6 +248,7 @@ async def guard_and_headers(request: Request, call_next):
         response.headers['X-Request-ID'] = rid
     response.headers.setdefault('X-Content-Type-Options', 'nosniff')
     response.headers.setdefault('Referrer-Policy', 'strict-origin-when-cross-origin')
+    response.headers.setdefault('Permissions-Policy', 'camera=(self), microphone=(self)')
 
     ctype = response.headers.get('content-type', '')
     if 'text/html' in ctype:
@@ -331,7 +352,7 @@ async def speech_to_text(request: Request):
         raise HTTPException(404, 'Server speech recognition is disabled')
     if not stt.available():
         raise HTTPException(503, 'Local speech recognition is unavailable')
-    host = request.client.host if request.client else 'unknown'
+    host = _client_ip(request)
     now = time.monotonic()
     queue = stt_limits[host]
     while queue and queue[0] < now - 60:
@@ -373,7 +394,8 @@ async def speech_to_text(request: Request):
 
 
 @app.get('/api/metrics')
-async def metrics():
+async def metrics(request: Request):
+    _require_local_admin(request)
     await _sync_catalog()
     data = state.get('metrics', {}).copy()
     data.update(artifacts=len(state.get('records', {})), uploaded_artifacts=state.get('uploaded_artifacts', 0))
@@ -383,7 +405,8 @@ async def metrics():
 
 
 @app.get('/api/trace/{request_id}')
-async def get_trace(request_id: str):
+async def get_trace(request_id: str, request: Request):
+    _require_local_admin(request)
     if not config.DEBUG:
         raise HTTPException(404, 'Not found')
     result = await asyncio.to_thread(find_trace, config.DATA, request_id)
@@ -397,10 +420,11 @@ async def match_qr(body: Match):
     if '\x00' in body.payload:
         raise HTTPException(422, 'Invalid QR payload')
     ident = match(body.payload, state['index'])
-    candidate = re.search(r'(?:^|/artifact/)(UPL-\d+)(?:[/?#]|$)', body.payload, re.I)
-    if not ident and candidate:
-        record = await _resolve_artifact(candidate[1].upper())
-        ident = record['id'] if record else None
+    if not ident:
+        candidate = re.search(r'(?:^|/(?:artifact|e)/)([A-Za-z]+-\d+)(?:[/?#]|$)', body.payload, re.I)
+        if candidate:
+            record = await _resolve_artifact(candidate[1].upper())
+            ident = record['id'] if record else None
     if ident and not await _resolve_artifact(ident):
         ident = None
     if not ident:
@@ -522,7 +546,7 @@ def _upload_guard(request, count):
     expected_max = count * (config.UPLOAD_MAX_MB * 1024 * 1024 + 8192)
     if request.headers.get('content-length', '').isdigit() and int(request.headers['content-length']) > expected_max:
         raise HTTPException(413, 'Upload request is too large')
-    host = request.client.host if request.client else 'unknown'
+    host = _client_ip(request)
     queue = upload_limits[host]
     now = time.monotonic()
     while queue and queue[0] < now - 3600:
@@ -673,10 +697,12 @@ class ResponseIntegrityError(ProviderError):
 def post_generation_check(stats, answer):
     """Provider evidence is required; an attempted request alone is not enough."""
     usage = stats.get('usage') or {}
+    native = stats.get('native_timing')
+    output_positive = (isinstance(native.get('eval_count'), int) and native['eval_count'] > 0) if isinstance(native, dict) else (isinstance(usage.get('completion_tokens'), int) and usage['completion_tokens'] > 0)
     checks = [
         {'name': 'llm_called', 'ok': stats.get('generation_calls', 0) > 0},
         {'name': 'model_matches_config', 'ok': stats.get('response_model') == config.LLM_MODEL},
-        {'name': 'output_tokens_positive', 'ok': isinstance(usage.get('completion_tokens'), int) and usage['completion_tokens'] > 0},
+        {'name': 'output_tokens_positive', 'ok': output_positive},
         {'name': 'answer_valid', 'ok': bool(answer.strip()) and not bool(re.match(r'^\s*(?:error\b|internal server error\b|the language model (?:is unavailable|timed out|returned an error))', answer, re.I))},
     ]
     return checks
@@ -765,10 +791,18 @@ async def chat(body: Chat, request: Request):
         off_topic = False
         web_docs = []
         web_failure = None
+        final_scores = None
 
         def mark_first():
             if 'ttft_ms' not in stats:
                 stats['ttft_ms'] = round((time.perf_counter() - started) * 1000, 2)
+
+        async def score_with_timing(*args):
+            scored = await asyncio.to_thread(score_answer, *args)
+            elapsed = scored.get('scoring_ms', 0.0)
+            t['scoring_ms'] = round(t.get('scoring_ms', 0.0) + elapsed, 3)
+            scored['scoring_ms'] = t['scoring_ms']
+            return scored
 
         def status(branch, source_pages, **extra):
             if 'status_ms' not in stats:
@@ -872,6 +906,7 @@ async def chat(body: Chat, request: Request):
                     disconnected = True
                     return
                 original_branch = result['branch']
+                t['initial_crag_label'] = original_branch
                 budget = config.BROAD_CONTEXT_BUDGET if is_broad(question) else config.CONTEXT_BUDGET
                 context, pages, selected = select_verified_context(body.artifact_id, question, result['ranked'], budget, trace, state['spans'])
                 yield status(original_branch, pages if original_branch != 'INCORRECT' else [], tentative=original_branch != 'CORRECT')
@@ -967,6 +1002,7 @@ async def chat(body: Chat, request: Request):
                             t['original_provenance'] = cached['provenance']
                             answer = cached['answer']
                             pages = cached['pages']
+                            final_scores = cached.get('scores')
                     else:
                         branch = 'CORRECT' if web_docs else result['branch']
                         if web_failure:
@@ -998,44 +1034,75 @@ async def chat(body: Chat, request: Request):
                                     corrective = 'rewrite; conservative refusal'
                             except ProviderError:
                                 corrective = 'rewrite failed; conservative refusal'
+                        t['crag_label'] = branch
+                        t['final_crag_label'] = branch
                         if branch != 'CORRECT' or not context:
                             t['path'] = 'refusal_with_llm' if stats['llm_calls'] else 'refusal_no_llm'
                             answer = "I don't know; the museum records available for this object don't cover that question."
                         elif configured:
                             t['path'] = 'corrective_rag_web' if web_docs else 'corrective_rag_local'
                             t['source'] = 'web and museum records' if web_docs else 'museum record'
-                            if web_docs:
-                                answer = "This isn't in the museum's records; based on web sources: " + ' '.join('[W' + str(i + 1) + ']' for i in range(len(t['web']['urls']))) + ' '
-                                mark_first()
-                                yield event('token', answer)
+                            web_prefix = ("This isn't in the museum's records; based on web sources: " + ' '.join('[W' + str(i + 1) + ']' for i in range(len(t['web']['urls']))) + ' ') if web_docs else ''
                             generated_answer = ''
-                            async for token in stream_answer(state['client'], visitor_question, context, record_prefix=artifact_prefix(r), history=[x.model_dump() for x in body.history[-8:]], trace=trace):
-                                if await request.is_disconnected():
-                                    disconnected = True
-                                    return
-                                generated_answer += token
-                                answer += token
-                                mark_first()
-                                yield event('token', token)
-                            checks = post_generation_check(stats, generated_answer)
-                            if web_docs:
-                                cited = re.findall(r'\[W([1-9]\d*)\]', answer)
-                                checks.append({'name': 'valid_web_citations', 'ok': bool(cited) and all(int(n) <= len(t['web']['urls']) for n in cited)})
-                            t['integrity']['checks'].extend(checks)
-                            t['integrity']['passed'] = t['integrity']['passed'] and all(c['ok'] for c in checks)
-                            if not t['integrity']['passed']:
-                                raise ResponseIntegrityError('The language model response could not be verified. Please retry.')
+                            attempts = 0
+                            support_model = state.get('scoring_relevance')
+                            embedder = getattr(state.get('models'), 'embed', None)
+                            while True:
+                                generated_answer = ''
+                                async for token in stream_answer(state['client'], visitor_question, context, record_prefix=artifact_prefix(r), history=[x.model_dump() for x in body.history[-8:]], trace=trace, strict=attempts > 0, temperature=0.0 if attempts else 0.1):
+                                    if await request.is_disconnected():
+                                        disconnected = True
+                                        return
+                                    generated_answer += token
+                                checks = post_generation_check(stats, generated_answer)
+                                if web_docs:
+                                    cited = re.findall(r'\[W([1-9]\d*)\]', generated_answer)
+                                    checks.append({'name': 'valid_web_citations', 'ok': bool(cited) and all(int(n) <= len(t['web']['urls']) for n in cited)})
+                                t['integrity']['checks'].extend(checks)
+                                t['integrity']['passed'] = t['integrity']['passed'] and all(c['ok'] for c in checks)
+                                if not t['integrity']['passed']:
+                                    raise ResponseIntegrityError('The language model response could not be verified. Please retry.')
+                                answer = web_prefix + generated_answer
+                                final_scores = await score_with_timing(config.DATA / 'museum.db', body.artifact_id, visitor_question, answer, copy.deepcopy(t), artifact_prefix(r), chunks_context(details), t.get('refusal_reason'), support_model, embedder)
+                                if attempts == 0 and isinstance(final_scores.get('faithfulness'), (int, float)) and final_scores['faithfulness'] < config.HALLUC_REVIEW:
+                                    attempts = 1
+                                    continue
+                                break
+                            if not final_scores.get('scored_sentence_count'):
+                                t['path'] = 'refusal_with_llm'
+                                t['refusal_reason'] = 'unsupported_generated_claims'
+                                answer = "I can't verify that from the available museum evidence. Please try another question."
+                                final_scores = await score_with_timing(config.DATA / 'museum.db', body.artifact_id, answer, answer, copy.deepcopy(t), artifact_prefix(r), chunks_context(details), 'unsupported_generated_claims', support_model, embedder)
+                            removed_count = 0
+                            if t['path'] in ('corrective_rag_local','corrective_rag_web') and config.UNSUPPORTED_POLICY == 'remove' and final_scores.get('unsupported_count', 0):
+                                filtered = retain_supported_sentences(generated_answer, final_scores)
+                                removed_count = final_scores['unsupported_count']
+                                if filtered:
+                                    generated_answer = filtered
+                                    answer = web_prefix + filtered
+                                    final_scores = await score_with_timing(config.DATA / 'museum.db', body.artifact_id, visitor_question, answer, copy.deepcopy(t), artifact_prefix(r), chunks_context(details), t.get('refusal_reason'), support_model, embedder)
+                                    final_scores['filtered_unsupported_count'] = removed_count
+                                else:
+                                    t['path'] = 'refusal_with_llm'
+                                    t['refusal_reason'] = 'unsupported_generated_claims'
+                                    answer = "I can't verify that from the available museum evidence. Please try another question."
+                                    final_scores = await asyncio.to_thread(score_answer, config.DATA / 'museum.db', body.artifact_id, answer, answer, copy.deepcopy(t), artifact_prefix(r), chunks_context(details), 'unsupported_generated_claims', support_model, embedder)
+                                    final_scores['filtered_unsupported_count'] = removed_count
+                            t['generation']['quality_control'] = {'attempts': attempts + 1, 'strict_retry_used': attempts > 0, 'filtered_unsupported_count': removed_count, 'policy': config.UNSUPPORTED_POLICY}
                             state['llm_state'] = 'warm'
                             if answer and not followup and config.ENABLE_ANSWER_CACHE and not web_docs:
                                 _cache_set(cache_key, {
                                     'answer': answer, 'pages': pages, 'request_id': t['request_id'],
-                                    'context': context, 'chunks': copy.deepcopy(selected),
+                                    'context': context, 'chunks': copy.deepcopy(selected), 'scores': copy.deepcopy(final_scores),
                                     'provenance': {'vector_db': t['vector_db'].copy(), 'generation': t['generation'].copy(), 'integrity': t['integrity'].copy()},
                                 })
                         else:
                             t['path'] = 'refusal_no_llm'
                             answer = "I can't verify the museum evidence for that answer. Please try another question."
-                if t['path'] not in ('corrective_rag_local', 'corrective_rag_web'):
+                if t['path'] in ('corrective_rag_local', 'corrective_rag_web'):
+                    mark_first()
+                    yield event('token', answer)
+                else:
                     mark_first()
                     yield event('token', answer)
                 yield event('sources', pages if t['path'] in ('corrective_rag_local', 'cache_hit') else [])
@@ -1052,12 +1119,12 @@ async def chat(body: Chat, request: Request):
             log.warning('Language model request failed')
             state['llm_state'] = 'unavailable'
             yield event('error', str(exc))
-        except Exception:
+        except Exception as exc:
             error = True
             check = {'ok': False, 'note': 'Pipeline error'}
             t['integrity']['checks'].append({'name': 'pipeline_completed', 'ok': False})
             t['integrity']['passed'] = False
-            log.error('Chat stream failed; details omitted to protect provider credentials')
+            log.exception('Chat stream failed; details omitted to protect provider credentials [%s]', type(exc).__name__)
             yield event('error', 'The answer could not be generated. Please retry.')
         finally:
             if llm_slot_held and state.get('llm_gate') is not None:
@@ -1110,7 +1177,7 @@ async def chat(body: Chat, request: Request):
         if disconnected:
             return
         job = None
-        if not error:
+        if not error and final_scores is None:
             snapshot = copy.deepcopy(t)
             prefix = artifact_prefix(r)
             fields = chunks_context(details)
@@ -1121,6 +1188,8 @@ async def chat(body: Chat, request: Request):
         yield event('done', {'request_id': t['request_id'], 'groundedness': check, 'pipeline': trace.pipeline(), **({'error': True} if error else {})})
         if error:
             scores = {'status': 'unavailable', 'reason': 'Answer unavailable'}
+        elif final_scores is not None:
+            scores = final_scores
         elif job is None:
             scores = {'status': 'unavailable', 'reason': 'Scorer busy'}
         else:
