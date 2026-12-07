@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 
 type JsQRType = typeof import('jsqr')['default'];
 let jsQRMod: JsQRType | null = null;
@@ -297,6 +297,9 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
           <em>has a story.</em>
         </h1>
         <p>Look closer, discover more. Tap Scan QR code to open the camera, or upload or paste a QR image to uncover an artifact’s story.</p>
+        <Link className="document-download" to="/collection">Browse the collection</Link>
+        <br />
+        <Link className="document-download" to="/add-document">Upload a PDF and ask</Link>
         <div className="steps">
           <div>
             <b>01</b>

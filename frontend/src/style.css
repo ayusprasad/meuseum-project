@@ -260,6 +260,17 @@ em { color: var(--accent); font-weight: 500; }
 .document-drop p { color: var(--muted); }
 .document-submit { min-height: 44px; padding: 10px 18px; background: var(--soft); color: var(--ink); border: 1px solid var(--line); cursor: pointer; }
 .document-submit:disabled { opacity: .6; cursor: wait; }
+.upload-question-label { display: block; margin: 20px 0 8px; font-weight: 600; }
+#upload-question { width: 100%; min-height: 92px; padding: 12px; color: var(--ink); background: var(--card); border: 1px solid var(--line); font: inherit; }
+.community-badge { color: var(--ink); background: var(--soft); border: 1px solid var(--line); padding: 6px 10px; width: fit-content; font-size: 13px; }
+.story .community-badge { font: 600 13px/1.5 'DM Sans', sans-serif; margin-bottom: 8px; }
+.document-download { display: inline-flex; align-items: center; min-height: 44px; text-decoration: underline; margin-bottom: 12px; }
+.upload-answer { padding: 16px; background: var(--card); border: 1px solid var(--line); }
+.collection-search { display: block; width: 100%; min-height: 44px; margin: 12px 0 24px; padding: 10px; background: var(--card); color: var(--ink); border: 1px solid var(--line); }
+.collection-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 20px; }
+.collection-grid article { padding: 16px; border: 1px solid var(--line); background: var(--card); }
+.collection-grid img { width: 100%; height: 180px; object-fit: contain; }
+.collection-grid h2 { font-size: 22px; }
 .document-error { color: #a4331b; }
 .document-results article { border: 1px solid var(--line); background: var(--card); padding: 18px; margin: 10px 0; }
 .document-status { margin-left: 12px; color: var(--accent); text-transform: capitalize; font-weight: 700; }

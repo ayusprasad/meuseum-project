@@ -1,0 +1,11 @@
+{
+  "restored_artifact_id": "UPL-000005",
+  "source": "uploaded",
+  "answer": "The geometric symbol stitched into this textile is a green triangle.",
+  "path": "corrective_rag_local",
+  "integrity_passed": true,
+  "sources": [
+    1
+  ],
+  "scores_status": "ready"
+}

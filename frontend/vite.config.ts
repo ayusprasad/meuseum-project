@@ -5,5 +5,5 @@ const https = process.env.VITE_HTTPS_KEY && process.env.VITE_HTTPS_CERT ? {key:r
 const backend = process.env.VITE_BACKEND_URL || 'http://127.0.0.1:8000';
 const proxy={'/api':backend,'/media':backend};
 // Keep the dedicated backend key file inaccessible through Vite's /@fs route.
-const fs={deny:['.env','.env.*','*.{crt,pem}','**/openai.local.env*']};
+const fs={deny:['.env','.env.*','*.{crt,pem}','**/openai.local.env*','**/data/**','**/backups/**','**/logs/**']};
 export default defineConfig({plugins:[react()],server:{https,proxy,fs},preview:{proxy}});

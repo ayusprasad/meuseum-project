@@ -8,6 +8,7 @@ import ScanPage from './ScanPage';
 
 const ArtifactPage = lazy(() => import('./ArtifactPage'));
 const AddDocumentPage = lazy(() => import('./AddDocumentPage'));
+const CollectionPage = lazy(() => import('./CollectionPage'));
 
 function NotFound() {
   return (
@@ -113,6 +114,7 @@ function App() {
               <Route path="/" element={<ScanPage onBackendState={setBackendOk} />} />
               <Route path="/artifact/:id" element={<ArtifactPage onBackendState={setBackendOk} />} />
               <Route path="/add-document" element={<AddDocumentPage />} />
+              <Route path="/collection" element={<CollectionPage />} />
               <Route path="*" element={<NotFound />} />
             </Routes>
           </Suspense>

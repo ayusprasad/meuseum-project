@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { SafeText } from './safeText';
 import { EvaluationLine } from './EvaluationLine';
 import { useSpeaker, useVoiceCapture } from './voice';
@@ -12,6 +12,9 @@ export type Artifact = {
   suggested_questions: string[];
   image_url: string;
   qr_url: string;
+  source?: 'original' | 'uploaded';
+  uploaded_at?: number;
+  pdf_url?: string;
 };
 
 export type Pipeline = {
@@ -199,6 +202,7 @@ function ScorePanel({ message }: { message: Message }) {
 }
 
 export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok: boolean) => void }) {
+  const location = useLocation();
   const { id } = useParams();
   const [item, setItem] = useState<Artifact | null>(null);
   const [error, setError] = useState('');
@@ -262,7 +266,7 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
     setItem(null);
     setError('');
     setImgBroken(false);
-    setMessages([]);
+    setMessages((location.state?.uploadConversation as Message[] | undefined) || []);
 
     const ctrl = new AbortController();
     const tid = window.setTimeout(() => ctrl.abort(), 10000);
@@ -290,7 +294,7 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
           onBackendState?.(false);
           setError('Loading timed out. Check your connection and try again.');
         } else {
-          if (!(e instanceof Error && e.message.includes('not be found'))) onBackendState?.(false);
+          if (!(e instanceof Error && (e.message.includes('not be found') || e.message.includes('still being prepared')))) onBackendState?.(false);
           setError(e instanceof Error ? e.message : 'This artifact could not be found.');
         }
       })
@@ -634,6 +638,8 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
       </section>
 
       <section className="story">
+        {item.source === 'uploaded' && <p className="community-badge">Community-added{item.uploaded_at ? ' · ' + new Date(item.uploaded_at * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' }) : ''}</p>}
+        {item.pdf_url && <a className="document-download" href={item.pdf_url} download>Download source PDF</a>}
         <div className="eyebrow small">THE STORY IN BRIEF</div>
         <p>{item.summary}</p>
       </section>
@@ -645,6 +651,7 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
             Let’s talk <em>about it.</em>
           </h2>
           <p>Ask a question and explore the museum’s record together.</p>
+          <Link className="document-download" to="/add-document">Upload a PDF and ask</Link>
           <span className="asterisk" aria-hidden="true">
             ✳
           </span>

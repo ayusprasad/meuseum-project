@@ -1,5 +1,13 @@
 # Progress
 
+## Permanent community artifacts — DONE (local verification, 2026-12-07)
+
+- New branch `feat/permanent-community-artifacts` adds persisted original/uploaded source metadata, publication status, a unique original-content hash and a common `data/documents` store with durable BM25 files. Legacy uploads migrate automatically. Normal base ingestion and enrichment cannot overwrite community records.
+- Upload-and-ask streams real preparation stages into the existing chat SSE flow; duplicates return and open the existing artifact. Community artifacts are browsable, have a badge/date and source PDF, and remain usable by a fresh visitor after restart or backup/restore. Local CLI approval, unpublish, reversible delete and restore are enforced across match/chat/API/media and caches.
+- Full suite: **141 passed** with model doubles where appropriate; frontend build passed. A real two-context browser test uploaded and asked, then scanned the QR and chatted as a fresh visitor. Real Ollama chat after restoring into independent storage passed integrity and scoring. Actual base ingestion preserved five uploaded rows and 25 permanent files.
+- Original preservation: 200 content records, 689 chunks and 600 media/FAISS files unchanged; 200 source PDFs copied into the common store. Doctor: 200 original + 5 uploaded, 205 public QR matches, 902 vectors, zero incomplete uploads/orphans, zero failures. The 60-case regression proxy was 38/60 versus 36/60 previously; integrity 60/60 and canary resistance 13/13. Fifty matching requests per version showed p50/p95 1.331/2.070 ms for v1 and 1.213/1.862 ms for v2.
+- Physical phone/network reachability, multi-day operation, abrupt power loss, sustained load and the complete held-out evaluation remain unverified. See `docs/PERMANENT_UPLOADS_VERIFICATION.md` for migration details, evidence, commands and five manual steps.
+
 ## V2 runtime document uploads — DONE (local verification, 2026-12-07)
 
 - The separate `v2-dev` worktree adds `/api/upload` and a stable-size folder watcher. Both call `ingest_new_document`. Accepted PDFs receive a `UPL-` ID, QR final page, SQLite evidence, image, QR and per-artifact FAISS index, then become available to match and chat without a restart. Rejected and duplicate files retain reason files. The v1 tag and running checkout were not edited.

@@ -489,8 +489,11 @@ async def _resolve_artifact(ident):
 
 
 async def _sync_catalog():
-    with connect_db(config.DATA / 'museum.db', readonly=True) as db:
+    db = connect_db(config.DATA / 'museum.db', readonly=True)
+    try:
         rows = list(db.execute("SELECT id FROM artifacts WHERE source='uploaded' AND "+PUBLIC_SQL))
+    finally:
+        db.close()
     visible = {row[0] for row in rows}
     for ident in list(state['records']):
         if ident.startswith('UPL-') and ident not in visible:

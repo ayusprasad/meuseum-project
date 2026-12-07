@@ -18,9 +18,15 @@ Open **[http://localhost:5173](http://localhost:5173)** (or directly test an art
 
 ### Add your own document (v2)
 
-Start the guide with `.\scripts\dev.ps1`, then open **Add document** or drop museum-related PDFs into `data\uploads\incoming\`. The server waits for a complete file, checks its PDF signature, size, page count, relevance and duplicates, then assigns a `UPL-` ID. It appends a QR page, builds only that document's vectors, and makes the new artifact available to matching and chat without a restart. A rejected PDF and its reason appear in `data\uploads\rejected\`; accepted stamped PDFs are in `data\uploads\processed\`.
+Start the guide with `.\scripts\dev.ps1`, then open **Add document** or drop museum-related PDFs into `data\uploads\incoming\`. To upload and ask in one flow, select one PDF and enter a question. Validation, duplicate checks and indexing stream status updates before the existing chat pipeline answers with sources and scores. A duplicate opens the existing artifact instead of creating another one.
+
+Community-added artifacts are permanent catalog entries, available to every visitor without cookies or the uploader's browser. Their source PDF lives in `data\documents\` alongside copies of the original collection PDFs; images, QRs, FAISS and BM25 use the common stores. They appear in **Browse the collection**, carry a Community-added badge/date, and survive restarts, base ingestion and backups. Legacy `uploads\processed\` PDFs and `/media/uploads/` links remain compatible.
 
 For a manual or bulk import, use `.\scripts\add_docs.ps1 -Path "C:\path\to\files"`. If the API watcher is off, run `python -m ingest.watch --once`. Check the collection with `.\scripts\doctor.ps1` and the full project with `.\scripts\verify_all.ps1`. Uploads require `ENABLE_LOCAL_MODELS=true` and the existing local embedding model. The default is fast, source-derived summaries (`ENRICH_WITH_LLM=false`); set it to `true` for optional single-document enrichment. Configure the QR URL with `UPLOAD_QR_BASE_URL` when using a nondefault host or port. See [upload flow](docs/UPLOAD_FLOW.md).
+
+Local administrators can use `python -m ingest.manage unpublish UPL-000001`, `delete UPL-000001`, `restore UPL-000001`, or `approve UPL-000001`. Delete is reversible: private source files are retained while match, chat, browsing and media access are disabled. Original artifacts cannot be managed by these commands. Optional approval is controlled by `UPLOAD_REQUIRE_ADMIN_APPROVAL=false`; the default hourly upload allowance is `UPLOAD_RATE_LIMIT_PER_HOUR=30`.
+
+For visitors on another device, use a reachable HTTPS origin in `UPLOAD_QR_BASE_URL` before generating QRs, or start v2 with `.\scripts\dev.ps1 -Lan -Port 5174 -BackendPort 8001` on a trusted LAN. The launcher uses the LAN address for newly generated QRs when the configured origin is localhost. A localhost QR cannot reach another computer, and existing stamped PDFs retain their original URL. Physical phone/LAN access still needs a manual check. See [persistence verification](docs/PERMANENT_UPLOADS_VERIFICATION.md).
 
 ### OpenAI key for internet search
 
