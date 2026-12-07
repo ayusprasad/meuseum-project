@@ -69,6 +69,13 @@ def test_structured_fast_path_and_trace_endpoint(client,monkeypatch,successful_g
     assert client.get('/api/trace/'+done['request_id']).status_code==404
 
 
+def test_generic_overview_stays_on_record_without_web_or_llm(client,successful_generation):
+    ev=chat(client,'what this artifact is about')
+    pipeline=ev['done'][0]['pipeline']
+    assert pipeline['path']=='structured_fast_path' and pipeline['source']=='structured record'
+    assert pipeline['integrity']['passed'] and not pipeline['web']['used'] and not successful_generation
+
+
 def test_persisted_trace_excludes_visitor_question(client,monkeypatch,traced_plan):
     traced_plan();monkeypatch.setattr(main.config,'DEBUG',True)
     marker='PRIVATE_VISITOR_SECRET_96a2c1'

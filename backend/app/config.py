@@ -24,7 +24,16 @@ BROAD_CONTEXT_BUDGET=int(os.getenv('BROAD_CONTEXT_BUDGET','500'))
 ENABLE_ANSWER_CACHE=os.getenv('ENABLE_ANSWER_CACHE','true').lower()=='true'
 ENABLE_WEB_FALLBACK=os.getenv('ENABLE_WEB_FALLBACK','true').lower()=='true'
 WEB_SEARCH_PROVIDER=os.getenv('WEB_SEARCH_PROVIDER','auto').lower()
-WEB_USER_AGENT=os.getenv('WEB_USER_AGENT','MuseumArtifactGuide/1.0 (local-first museum research; configure WEB_USER_AGENT with maintainer contact)')
+DEFAULT_WEB_USER_AGENT='MuseumGuide/2.0 (https://github.com/ayusprasad/meuseum-project)'
+
+def search_user_agent(value):
+    agent=(value or '').strip()
+    if not agent or ('configure' in agent.casefold() and 'contact' in agent.casefold()):
+        return DEFAULT_WEB_USER_AGENT
+    return agent
+
+WEB_USER_AGENT=search_user_agent(os.getenv('WEB_USER_AGENT'))
+WEB_DDGS_BACKENDS=os.getenv('WEB_DDGS_BACKENDS','bing,duckduckgo')
 WIKIPEDIA_REQUEST_INTERVAL_S=1.0
 WEB_TOTAL_BUDGET_S=float(os.getenv('WEB_TOTAL_BUDGET_S','5'))
 WEB_FETCH_TIMEOUT_S=float(os.getenv('WEB_FETCH_TIMEOUT_S','3'))

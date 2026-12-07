@@ -1,0 +1,22 @@
+{
+  "artifact_id": "CMA-157009",
+  "request_id": "f0a9f24ebc084e19ba7615be1c0186c8",
+  "path": "corrective_rag_web",
+  "web_used": true,
+  "cache_hit": false,
+  "provider": "wikipedia",
+  "provider_calls": 2,
+  "provider_attempts": [
+    {
+      "provider": "wikipedia",
+      "result": "ok"
+    }
+  ],
+  "urls": [
+    "https://en.wikipedia.org/wiki/1st_Dalai_Lama"
+  ],
+  "failure": null,
+  "integrity_passed": true,
+  "scores_status": "ready",
+  "faithfulness": 50
+}

@@ -28,6 +28,9 @@ def site(monkeypatch,traced_plan,successful_generation,tmp_path):
  monkeypatch.setattr(main.config,'WEB_ALLOW_DOMAINS',('museum.example',))
  with TestClient(main.app) as client:
   shutil.copy2(main.config.DATA/'museum.db',tmp_path/'museum.db')
+  with sqlite3.connect(tmp_path/'museum.db') as isolated:
+   isolated.execute('DELETE FROM web_search_cache')
+   isolated.execute('DELETE FROM web_documents')
   monkeypatch.setattr(main.config,'DATA',tmp_path)
   main.state['models']=Model();main.limits.clear();traced_plan('INCORRECT')
   monkeypatch.setattr(main,'tier2_plan',lambda *args:{'branch':'INCORRECT','score':0.0,'ranked':[]})
@@ -234,6 +237,40 @@ def test_wikipedia_uses_action_search_and_plaintext_extract(monkeypatch):
  assert len(requests)==2 and result[0]['url']=='https://en.wikipedia.org/wiki/Shah_Jahan'
  assert 'Mughal emperor' in result[0]['text']
  assert all(x[0].headers['user-agent']==main.config.WEB_USER_AGENT for x in requests)
+
+
+def test_search_user_agent_has_contact_and_repairs_legacy_placeholder(monkeypatch):
+ fixed=main.config.search_user_agent('MuseumArtifactGuide/1.0 (configure maintainer contact)')
+ assert 'https://github.com/ayusprasad/meuseum-project' in fixed
+ assert main.config.search_user_agent('MyMuseum/1.0 (https://museum.example/contact)')=='MyMuseum/1.0 (https://museum.example/contact)'
+ assert main.config.search_user_agent('')==fixed
+
+
+def test_source_fetch_uses_same_contact_header_as_search(monkeypatch):
+ import httpx
+ original=httpx.AsyncClient;requests=[]
+ async def handle(request):
+  requests.append(request)
+  return httpx.Response(200,headers={'content-type':'text/html'},text='<html><body>A museum page.</body></html>')
+ monkeypatch.setattr(main.config,'WEB_ALLOW_DOMAINS',('museum.example',))
+ monkeypatch.setattr(web.httpx,'AsyncClient',lambda **kwargs:original(transport=httpx.MockTransport(handle),headers=kwargs['headers']))
+ url,body=asyncio.run(web.fetch('https://museum.example/object'))
+ assert url=='https://museum.example/object' and body
+ assert requests[0].headers['user-agent']==main.config.WEB_USER_AGENT
+
+
+def test_ddgs_uses_configured_fallback_engines(monkeypatch):
+ import ddgs
+ calls=[]
+ class Search:
+  def __init__(self,**kwargs):pass
+  def text(self,query,**kwargs):
+   calls.append(kwargs)
+   return [{'href':'https://en.wikipedia.org/wiki/Shah_Jahan'}]
+ monkeypatch.setattr(ddgs,'DDGS',Search)
+ monkeypatch.setattr(main.config,'WEB_DDGS_BACKENDS','bing,duckduckgo')
+ assert asyncio.run(web.DDGSProvider().search('Shah Jahan'))==['https://en.wikipedia.org/wiki/Shah_Jahan']
+ assert calls[0]['backend']=='bing,duckduckgo'
 
 
 def test_wikipedia_query_uses_record_identity_without_full_visitor_question():

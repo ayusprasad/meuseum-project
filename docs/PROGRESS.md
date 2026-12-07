@@ -1,5 +1,11 @@
 # Progress
 
+## Web-search availability repaired (2026-12-07)
+
+- Replaced/repaired the placeholder contact User-Agent that caused Wikipedia HTTP 403, reused it for source-page fetches, and enabled Bing plus DuckDuckGo in the DDGS fallback. V2 remains keyless; no OpenAI credential was copied or created.
+- Exact generic artifact overviews now use available stored object fields, avoiding an unnecessary web request for the fictional uploaded record shown in the screenshot. Its live response passed integrity and scoring with no web/LLM call.
+- Full suite: **146 passed**; affected web/live-pipeline tests after cache-isolation cleanup: **50 passed**. A fresh live chat made two Wikipedia calls and completed a web answer with source URL, integrity passed and scores ready. Its faithfulness was 50, so answer accuracy remains a separate limitation. See `docs/WEB_SEARCH_FIX.md` and `docs/web_search_fix_proof.json`.
+
 ## Permanent community artifacts — DONE (local verification, 2026-12-07)
 
 - New branch `feat/permanent-community-artifacts` adds persisted original/uploaded source metadata, publication status, a unique original-content hash and a common `data/documents` store with durable BM25 files. Legacy uploads migrate automatically. Normal base ingestion and enrichment cannot overwrite community records.

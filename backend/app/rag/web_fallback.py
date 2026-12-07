@@ -130,7 +130,7 @@ class DDGSProvider(SearchProvider):
 
             def run():
                 try:
-                    return list(DDGS(timeout=min(config.WEB_FETCH_TIMEOUT_S, 3)).text(query, max_results=config.WEB_TOP_RESULTS, backend='duckduckgo', safesearch='moderate'))
+                    return list(DDGS(timeout=min(config.WEB_FETCH_TIMEOUT_S, 3)).text(query, max_results=config.WEB_TOP_RESULTS, backend=config.WEB_DDGS_BACKENDS, safesearch='moderate'))
                 finally:
                     SLOTS.release()
 
@@ -401,7 +401,7 @@ class PublicBackend(AutoBackend):
 async def fetch(url, blocked_urls=()):
     transport = httpx.AsyncHTTPTransport(trust_env=False, retries=0)
     transport._pool._network_backend = PublicBackend()
-    async with httpx.AsyncClient(transport=transport, timeout=config.WEB_FETCH_TIMEOUT_S, follow_redirects=False, headers={'User-Agent': 'MuseumGuide/1.0', 'Accept': 'text/html', 'Accept-Encoding': 'identity'}) as client:
+    async with httpx.AsyncClient(transport=transport, timeout=config.WEB_FETCH_TIMEOUT_S, follow_redirects=False, headers={'User-Agent': config.WEB_USER_AGENT, 'Accept': 'text/html', 'Accept-Encoding': 'identity'}) as client:
         for n in range(4):
             if not valid_url(url) or normalize(url) in blocked_urls:
                 raise UnsafeURL('blocked URL')

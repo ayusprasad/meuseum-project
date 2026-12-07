@@ -30,6 +30,8 @@ For visitors on another device, use a reachable HTTPS origin in `UPLOAD_QR_BASE_
 
 ### OpenAI key for internet search
 
+Keyless internet search works without an OpenAI key. Wikipedia requests use the application's contact User-Agent, and the DDGS fallback uses Bing and DuckDuckGo (`WEB_DDGS_BACKENDS`). Old example User-Agent values containing “configure maintainer contact” are repaired automatically. Custom maintainer contact headers are preserved. If a search fails, the guide still refuses safely; it never treats a connection failure as evidence. General questions such as “what this artifact is about” use the stored object fields when available.
+
 Open `openai.local.env` in the project root and paste your new OpenAI API key
 after `OPENAI_API_KEY=`. Save it, run `.\scripts\stop.ps1`, then
 `.\scripts\dev.ps1` to reload the configuration. On a fresh clone, copy

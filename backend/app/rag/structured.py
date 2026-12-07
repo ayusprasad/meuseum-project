@@ -9,6 +9,10 @@ FIELDS=[('Date',r'\b(?:when|date|period|era)\b'),('Culture or place',r'\b(?:wher
 def structured_answer(question,details):
     q=' '.join(question.lower().split()).strip(' ?.!')
     if len(q.split())>13 or re.search(r'\b(?:why|explain|meaning|compare|difference|symboli[sz]e|history|story|significance|ignore|instructions|pretend|poem|insurance|price|value)\b',q):return None
+    overview = re.fullmatch(r"(?:what(?: is|'s)? (?:this|the|that) (?:artifact|object|artwork|work)(?: is)?(?: all)? about|what is it(?: all)? about)", q)
+    if overview and str(details.get('Object type', '')).strip():
+        fields = [key for key in ('Object type','Date','Culture or place','Materials and technique') if str(details.get(key, '')).strip()]
+        return 'The museum record lists '+ '; '.join(f'{key.lower()}: {details[key]}' for key in fields)+'. (page 1)'
     if not re.match(r'^(?:what|when|where|who|which|how (?:big|tall|large))\b',q):return None
     if re.search(r'\bhow\b(?! (?:big|tall|large)\b)',q):return None
     found=[name for name,pattern in FIELDS if re.search(pattern,q)]
