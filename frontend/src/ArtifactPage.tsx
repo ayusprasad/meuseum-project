@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { SafeText } from './safeText';
+import { EvaluationLine } from './EvaluationLine';
 import { useSpeaker, useVoiceCapture } from './voice';
 
 export type Artifact = {
@@ -94,9 +95,7 @@ function sourceDomain(raw: string) {
 
 function ScorePanel({ message }: { message: Message }) {
   const scores = message.scores;
-  if (message.error || message.stopped) return null;
-  if (!scores) return message.checking && message.text ? <div className="score-pending" role="status">Checking answer…</div> : null;
-  if (scores.status === 'unavailable') return <div className="score-unavailable" role="status">Score unavailable</div>;
+  if (message.error || message.stopped || !scores || scores.status === 'unavailable') return <EvaluationLine message={message} />;
   const declined = scores.refusal?.refused;
   const reason: Record<string, string> = {
     not_in_records: 'not found in museum records',
@@ -107,19 +106,9 @@ function ScorePanel({ message }: { message: Message }) {
   };
   return (
     <div className="answer-check">
-      <div className="score-row" aria-label="Answer checks">
-        {declined ? (
-          <span className="declined">Declined: {reason[scores.refusal?.reason_code || ''] || 'not found in museum records'}</span>
-        ) : (
-          <>
-            <span>
-              Faithfulness (automatic check) <strong>{scores.faithfulness}%</strong>
-            </span>
-            <span title="An estimate, not a guarantee">
-              Est. accuracy <strong>{scores.estimated_accuracy}%</strong> <span aria-label="An estimate, not a guarantee">ⓘ</span>
-            </span>
-          </>
-        )}
+      <EvaluationLine message={message} />
+      {declined && <div className="declined">Declined: {reason[scores.refusal?.reason_code || ''] || 'not found in museum records'}</div>}
+      <div className="score-sources" aria-label="Answer sources">
         {Boolean(scores.sources?.web.length) && (
           <span className="source-badge internet-badge">
             Internet · {scores.sources?.web.length} {scores.sources?.web.length === 1 ? 'source' : 'sources'}
@@ -354,6 +343,7 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
     latestAnswer.current = answerId;
     let answerText = '';
     let answerDone = false;
+    let scoresReceived = false;
 
     if (replaceAnswerId) {
       setMessages((m) =>
@@ -462,6 +452,7 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
               setLoading(false);
             }
           } else if (kind === 'scores') {
+            scoresReceived = true;
             setMessages((m) => m.map((v) => (v.id === answerId ? { ...v, scores: value, checking: false } : v)));
             if (
               fromVoice &&
@@ -482,6 +473,11 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
 
       if (!answerDone) {
         throw new Error('The answer stream was interrupted before completion.');
+      }
+      if (!scoresReceived) {
+        setMessages((m) => m.map((v) => v.id === answerId
+          ? { ...v, checking: false, scores: { status: 'unavailable', reason: 'missing_scores_event' } }
+          : v));
       }
     } catch (e) {
       if (userStopped.current) {

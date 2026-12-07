@@ -199,7 +199,11 @@ em { color: var(--accent); font-weight: 500; }
 
 .verify-note { margin-top: 10px; color: var(--accent); font-size: 12px; font-style: italic; font-weight: 500; }
 .answer-check { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; white-space: normal; }
-.score-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 11px; line-height: 1.5; color: var(--ink); }
+.score-row { display: flex; flex-wrap: nowrap; align-items: center; gap: 0; max-width: 100%; overflow-x: auto; padding: 5px 0 8px; font-size: 12px; line-height: 1.5; color: var(--ink); scrollbar-width: thin; }
+.score-row > span { flex: 0 0 auto; white-space: nowrap; }
+.score-row > span + span::before { content: '|'; margin: 0 9px; color: var(--muted); }
+.score-review { color: var(--accent); }
+.score-sources { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
 .score-row strong { font-weight: 700; }
 .source-badge { background: var(--card); border: 1px solid var(--line); padding: 3px 6px; font-size: 10px; letter-spacing: .03em; }
 .declined { font-weight: 600; }

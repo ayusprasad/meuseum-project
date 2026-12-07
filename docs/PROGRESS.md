@@ -1,5 +1,11 @@
 # Progress
 
+## Per-answer evaluation line (2026-12-07)
+
+- Every completed question response shows a single horizontal evaluation line from its own SSE scores: faithfulness, estimated accuracy, supported sentences, unsupported sentences, integrity and the automatic hallucination-check flag. The line scrolls on narrow screens; source badges and detailed checks remain available.
+- Unsupported sentences, faithfulness below 72, or a failed integrity check display “Review needed”. “Not flagged” is explicitly an automatic lexical/entity check, not a guarantee that the answer is factual. Refusals use N/A for claim metrics; missing or unavailable scoring is labeled, and incomplete answers have no invented scores.
+- Frontend build, 20 desktop/mobile evaluation scenarios and both existing score-display scenarios passed. Inspected desktop/mobile answer captures with no page overflow; checks include per-answer isolation, cache/web/structured paths, refusals, missing scores and incomplete output.
+
 ## English transcription quality upgrade (2026-12-07)
 
 - Installed and selected local `small.en`; enabled beam search and adjusted VAD padding. Microphone capture requests mono, echo cancellation, noise suppression and automatic gain control.
