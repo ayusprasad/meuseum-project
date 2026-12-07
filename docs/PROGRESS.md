@@ -1,5 +1,11 @@
 # Progress
 
+## English transcription quality upgrade (2026-12-07)
+
+- Installed and selected local `small.en`; enabled beam search and adjusted VAD padding. Microphone capture requests mono, echo cancellation, noise suppression and automatic gain control.
+- On 15 existing clean synthetic questions both profiles had 0/91 word errors; on 15 attenuated/noisy copies, previous tiny/greedy had 3/91 errors (3.30%) and small/quality had 0/91. New transcription p50 was 4–5 seconds; this is a small synthetic comparison, not real-speaker validation. Raw evidence: `docs/stt_quality_comparison.json`.
+- Frontend build, five STT endpoint tests and seven browser voice scenarios passed. Restarted the app and passed actual Chrome synthetic-microphone → MediaRecorder/Opus → live `/api/stt` → editable question using `small.en`. See `docs/voice_report.md`; real English microphone/accent checks remain manual.
+
 ## Voice network-error fix — DONE (2026-12-07)
 
 - Auto mode prefers the available local transcriber instead of choosing a browser speech service solely because its API exists. Added the local-recording stop/transcribe hint and stop-button tooltip.

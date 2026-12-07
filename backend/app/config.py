@@ -36,7 +36,7 @@ WEB_SEARCH_API_KEY=os.getenv('WEB_SEARCH_API_KEY','')
 CORS_ORIGINS=[x.strip() for x in os.getenv('CORS_ORIGINS','http://localhost:5173,http://127.0.0.1:5173').split(',') if x.strip()]
 
 STT_BACKEND=os.getenv('STT_BACKEND','auto').lower()
-STT_MODEL=os.getenv('STT_MODEL','tiny.en')
+STT_MODEL=os.getenv('STT_MODEL','small.en')
 SERVE_FRONTEND=os.getenv('SERVE_FRONTEND','false').lower()=='true'
 
 REQUEST_TIMEOUT_S=float(os.getenv('REQUEST_TIMEOUT_S','30'))

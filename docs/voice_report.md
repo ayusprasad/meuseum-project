@@ -1,5 +1,22 @@
 # Voice implementation and verification
 
+## English transcription quality upgrade (2026-12-07)
+
+The user reported poor English transcription with `tiny.en`. Installed the official `Systran/faster-whisper-small.en` weights (483,545,366 bytes; SHA256 checked against the official repository metadata) and selected `STT_MODEL=small.en` in the ignored local configuration and documented defaults. The decoder now uses beam size 5, temperature 0, and VAD with threshold 0.35, 200 ms minimum speech, 400 ms minimum silence and 300 ms padding. Recording requests mono capture, echo cancellation, noise suppression and automatic gain control, and encodes at a requested 128 kbps; browser/hardware support determines which capture constraints are honored. Audio remains in memory on the server.
+
+`scripts/compare_stt_quality.py` compared the previous tiny/greedy profile against the new production small/beam profile, CPU int8 with two threads. It used the same 15 existing SAPI English fixtures plus attenuated copies with deterministic additive 8 dB SNR noise. Each variant contains 91 reference words. Model loading is excluded from the per-request timings below; these are in-process timings, not browser latency.
+
+| Profile | Variant (n) | Word errors / words | WER | Transcription p50 / p95 ms |
+| --- | --- | ---: | ---: | ---: |
+| tiny.en, previous greedy | Clean (15) | 0/91 | 0% | 337.65 / 861.11 |
+| tiny.en, previous greedy | Attenuated + noise (15) | 3/91 | 3.30% | 309.80 / 864.74 |
+| small.en, quality profile | Clean (15) | 0/91 | 0% | 5081.82 / 9689.96 |
+| small.en, quality profile | Attenuated + noise (15) | 0/91 | 0% | 4088.04 / 9867.38 |
+
+This comparison changes both model and decoding settings; it does not isolate each change. The limited synthetic sample supports improved robustness on these noisy copies, not a claim of zero errors for real English speakers or accents. The stronger model is intentionally slower. Detailed rows: `docs/stt_quality_comparison.json`. Model source: https://huggingface.co/Systran/faster-whisper-small.en ; decoding documentation: https://github.com/SYSTRAN/faster-whisper .
+
+Frontend TypeScript/Vite build, five STT endpoint tests and seven mocked voice-browser scenarios passed. After restarting the app, `scripts/smoke_stt_browser.cjs` used Chrome's synthetic microphone to exercise actual MediaRecorder/Opus capture through the live `/api/stt` endpoint: `small.en` returned “What materials were used?” and the UI placed it in the editable question with recording stopped. Physical microphone/room/accent accuracy still needs user verification. Earlier tiny-model selection and measurements below describe the previous configuration.
+
 ## Browser network error fix (2026-12-07)
 
 `STT_BACKEND=auto` now prefers the installed local transcriber when MediaRecorder and microphone capture are supported. An exposed SpeechRecognition API does not establish that its remote recognition service is reachable; previously the UI selected it anyway and stopped with a network error. Explicit `browser` mode remains available, and auto mode uses browser recognition when the local transcriber is unavailable.

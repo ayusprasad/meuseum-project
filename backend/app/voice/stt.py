@@ -19,7 +19,7 @@ class VoiceUnavailable(VoiceError):pass
 
 def model_path(name=None):
     name=name or config.STT_MODEL
-    if name not in ('tiny.en','base.en'):return None
+    if name not in ('tiny.en','base.en','small.en'):return None
     root=config.DATA/'models'/'hub'/('models--Systran--faster-whisper-'+name)/'snapshots'
     try:
         options=sorted((p for p in root.iterdir() if (p/'model.bin').is_file() and (p/'config.json').is_file() and (p/'tokenizer.json').is_file()),key=lambda x:x.name)
@@ -74,7 +74,11 @@ def transcribe(data):
                 _model_name=config.STT_MODEL
             except Exception as exc:raise VoiceUnavailable('Local speech model could not be loaded') from exc
         try:
-            segments,info=_model.transcribe(audio,language='en',beam_size=1,vad_filter=True,condition_on_previous_text=False)
+            segments,info=_model.transcribe(
+                audio,language='en',beam_size=5,best_of=5,temperature=0.0,
+                vad_filter=True,vad_parameters={'threshold':0.35,'min_speech_duration_ms':200,
+                    'min_silence_duration_ms':400,'speech_pad_ms':300},
+                condition_on_previous_text=False)
             segments=list(segments)
         except Exception as exc:raise VoiceError('Transcription failed') from exc
         text=' '.join(x.text.strip() for x in segments).strip()

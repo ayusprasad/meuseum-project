@@ -38,9 +38,9 @@ export function useVoiceCapture(options:CaptureOptions){
    try{instance.start()}catch{rec.current=null;setStarting(false);setListening(false);setStatus('Could not start speech recognition.')};return;
   }
   try{
-   const stream=await navigator.mediaDevices.getUserMedia({audio:true});if(id!==requestId.current){stream.getTracks().forEach(t=>t.stop());return}media.current=stream;
+   const stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:{ideal:1},echoCancellation:true,noiseSuppression:true,autoGainControl:true}});if(id!==requestId.current){stream.getTracks().forEach(t=>t.stop());return}media.current=stream;
    const mime=['audio/webm;codecs=opus','audio/ogg;codecs=opus','audio/mp4'].find(t=>MediaRecorder.isTypeSupported(t));
-   const instance=mime?new MediaRecorder(stream,{mimeType:mime}):new MediaRecorder(stream);recorder.current=instance;let chunks:BlobPart[]=[];let size=0,tooLarge=false;
+   const instance=new MediaRecorder(stream,{...(mime?{mimeType:mime}:{}),audioBitsPerSecond:128000});recorder.current=instance;let chunks:BlobPart[]=[];let size=0,tooLarge=false;
    instance.ondataavailable=e=>{if(e.data.size){size+=e.data.size;if(size>2*1024*1024){tooLarge=true;if(instance.state==='recording')instance.stop()}else chunks.push(e.data)}};
    instance.onstart=()=>{if(id!==requestId.current)return;setStarting(false);setListening(true);setStatus('Listening locally… Speak, then press Stop to transcribe (15 seconds maximum).');timer.current=setTimeout(()=>{if(instance.state==='recording')instance.stop()},14900)};
    instance.onerror=()=>{setStatus('Microphone recording failed.');cancelled.current=true;stopTracks();setStarting(false);setListening(false)};
