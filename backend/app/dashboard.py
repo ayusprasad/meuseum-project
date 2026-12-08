@@ -275,50 +275,102 @@ async def list_tasks(request: Request):
         con.close()
 
 
+ALLOWED_VIEWS = frozenset({
+    'v_dashboard_artifacts', 'v_dashboard_visitors', 'v_dashboard_scans',
+    'v_dashboard_questions', 'v_dashboard_failed', 'v_top_questions',
+    'v_upload_outcomes', 'v_daily_volume', 'v_roaming_rate',
+})
+
 TEMPLATES = {
  'visitors': 'SELECT day,visitors FROM v_dashboard_visitors WHERE day=%s LIMIT 1',
- 'least_scanned': 'SELECT a.id,a.title,a.object_type,COUNT(s.id) AS scans FROM v_dashboard_artifacts a LEFT JOIN v_dashboard_scans s ON s.artifact_id=a.id AND s.created_at >= %s AND s.created_at < %s WHERE a.object_type LIKE %s GROUP BY a.id,a.title,a.object_type ORDER BY scans ASC,a.title ASC LIMIT 10',
+ 'visitors_range': 'SELECT day,visitors FROM v_dashboard_visitors WHERE day >= %s AND day < %s ORDER BY day ASC LIMIT 31',
+ 'least_scanned': 'SELECT a.id,a.title,a.object_type,COUNT(s.id) AS scans FROM v_dashboard_artifacts a LEFT JOIN v_dashboard_scans s ON s.artifact_id=a.id AND s.created_at >= %s AND s.created_at < %s WHERE COALESCE(a.object_type,\'\') LIKE %s GROUP BY a.id,a.title,a.object_type ORDER BY scans ASC,a.title ASC LIMIT 10',
  'questions_about': 'SELECT created_at,artifact_id,question,answer_status FROM v_dashboard_questions WHERE artifact_id=%s AND created_at >= %s AND created_at < %s ORDER BY created_at DESC LIMIT 30',
  'failed': 'SELECT created_at,artifact_id,question,answer_status,faithfulness,crag_band FROM v_dashboard_failed WHERE created_at >= %s AND created_at < %s ORDER BY created_at DESC LIMIT 30',
+ 'top_questions': 'SELECT question,asked_count,last_asked_at FROM v_top_questions ORDER BY asked_count DESC LIMIT 20',
+ 'upload_outcomes': 'SELECT status,file_count,ROUND(avg_duration_ms,1) AS avg_duration_ms FROM v_upload_outcomes ORDER BY file_count DESC LIMIT 20',
 }
+
+_FORBIDDEN_SQL = re.compile(
+    r';|--|/\*|\*/|#|\b(?:DROP|UPDATE|DELETE|INSERT|ALTER|CREATE|TRUNCATE|REPLACE|GRANT|REVOKE|EXEC|CALL|INTO|UNION|SLEEP|BENCHMARK|LOAD_FILE)\b',
+    re.I,
+)
+_WEEKDAYS = ('monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday')
+_OBJECT_TYPES = ('painting', 'sculpture', 'ceramic', 'vessel', 'textile', 'bronze', 'portrait', 'manuscript')
 
 
 def validate_query(sql):
-    """Only shipped, reviewed SELECT templates can execute; no visitor text enters SQL."""
+    """Enforce single-statement SELECT over allowlisted views with LIMIT and reviewed template check."""
+    if not isinstance(sql, str) or not sql.strip():
+        raise ValueError('Empty dashboard query')
+    if _FORBIDDEN_SQL.search(sql):
+        raise ValueError('Forbidden SQL keyword, comment, or stacked statement')
+    if not re.match(r'^\s*SELECT\s+', sql, re.I):
+        raise ValueError('Only SELECT queries are allowed')
+    limit_match = re.search(r'\bLIMIT\s+(\d+)\s*$', sql, re.I)
+    if not limit_match or not 1 <= int(limit_match.group(1)) <= 100:
+        raise ValueError('Dashboard query must include a bounded LIMIT (1-100)')
+    tables = re.findall(r'\b(?:FROM|JOIN)\s+([a-zA-Z_][a-zA-Z0-9_]*)', sql, re.I)
+    if not tables or any(table.lower() not in ALLOWED_VIEWS for table in tables):
+        raise ValueError('Dashboard query references a non-allowlisted table or view')
     if sql not in TEMPLATES.values():
         raise ValueError('Dashboard query is not on the approved view/column allowlist')
     return sql
 
 
 def _ask_plan(question, catalog):
+    if _FORBIDDEN_SQL.search(question):
+        return None
     q = question.casefold().strip()
     today = datetime.now(timezone.utc).date()
-    if 'visitor' in q and ('how many' in q or 'count' in q):
-        if 'last tuesday' in q:
-            days = (today.weekday() - 1) % 7 or 7
-            day = today - timedelta(days=days)
-        elif 'yesterday' in q:
+    if 'visitor' in q and ('how many' in q or 'count' in q or 'total' in q):
+        for idx, day_name in enumerate(_WEEKDAYS):
+            if f'last {day_name}' in q:
+                days = (today.weekday() - idx) % 7 or 7
+                day = today - timedelta(days=days)
+                return 'visitors', (day,), {'from': str(day), 'to': str(day)}
+        if 'yesterday' in q:
             day = today - timedelta(days=1)
-        elif 'today' in q:
-            day = today
-        else:
-            return None
-        return 'visitors', (day,), {'from': str(day), 'to': str(day)}
-    if ('least' in q or 'fewest' in q) and ('scan' in q):
+            return 'visitors', (day,), {'from': str(day), 'to': str(day)}
+        if 'today' in q:
+            return 'visitors', (today,), {'from': str(today), 'to': str(today)}
+        if '7 day' in q or 'last week' in q or 'this week' in q:
+            start, end = date_window('7d')
+            return 'visitors_range', (start.date(), end.date()), {'from': str(start.date()), 'to': str((end - timedelta(days=1)).date())}
+        if '30 day' in q or 'this month' in q:
+            start = today.replace(day=1) if 'this month' in q else today - timedelta(days=29)
+            end = today + timedelta(days=1)
+            return 'visitors_range', (start, end), {'from': str(start), 'to': str(today)}
+        return None
+    if ('least' in q or 'fewest' in q or 'unattended' in q) and ('scan' in q or 'visit' in q):
         start = today.replace(day=1) if 'this month' in q else today - timedelta(days=29)
         end = today + timedelta(days=1)
-        kind = '%painting%' if 'painting' in q else '%'
+        matched_type = next((kind for kind in _OBJECT_TYPES if kind in q), None)
+        kind = f'%{matched_type}%' if matched_type else '%'
         return 'least_scanned', (start, end, kind), {'from': str(start), 'to': str(today)}
     if ('failed' in q or 'unanswered' in q or 'refused' in q) and 'question' in q:
-        start = today - timedelta(days=1) if 'yesterday' in q else today
-        end = start + timedelta(days=1)
-        return 'failed', (start, end), {'from': str(start), 'to': str(start)}
-    if ('what did people ask' in q or 'questions about' in q) and ('about' in q):
+        if 'yesterday' in q:
+            start = today - timedelta(days=1)
+            end = start + timedelta(days=1)
+        elif '7 day' in q or 'this week' in q:
+            start_dt, end_dt = date_window('7d')
+            start, end = start_dt.date(), end_dt.date()
+        elif '30 day' in q or 'this month' in q:
+            start = today.replace(day=1) if 'this month' in q else today - timedelta(days=29)
+            end = today + timedelta(days=1)
+        else:
+            start, end = today, today + timedelta(days=1)
+        return 'failed', (start, end), {'from': str(start), 'to': str(end - timedelta(days=1))}
+    if (('what did' in q and 'ask' in q) or 'questions about' in q) and 'about' in q:
         matches = [a for a in catalog if a['id'].casefold() in q or a['title'].casefold() in q]
         if len(matches) != 1:
             return None
         start, end = date_window('30d')
         return 'questions_about', (matches[0]['id'], start, end), {'from': str(start.date()), 'to': str((end - timedelta(days=1)).date())}
+    if ('most asked' in q or 'top question' in q or 'popular question' in q):
+        return 'top_questions', (), {'from': 'all-time', 'to': str(today)}
+    if 'upload' in q and ('outcome' in q or 'status' in q or 'how many' in q):
+        return 'upload_outcomes', (), {'from': 'all-time', 'to': str(today)}
     return None
 
 
@@ -340,7 +392,8 @@ async def ask_dashboard(body: DashboardQuestion, request: Request):
     if not plan:
         result = {'answer': 'The available dashboard data cannot answer that question.',
                   'query': None, 'parameters': [], 'rows': [], 'date_range': None}
-        access.audit('dashboard_question', None, 'unanswerable', actor, {'question': redact_text(body.question)})
+        access.audit('dashboard_question', None, 'unanswerable', actor,
+                     {'question': redact_text(body.question), 'answer': result['answer']})
         return result
     intent, params, date_range = plan
     sql = validate_query(TEMPLATES[intent])
@@ -361,21 +414,31 @@ async def ask_dashboard(body: DashboardQuestion, request: Request):
         result_rows = await asyncio.wait_for(asyncio.to_thread(read), timeout=3)
     except Exception:
         raise HTTPException(503, 'Dashboard data is temporarily unavailable')
-    if not result_rows and intent == 'visitors':
-        answer = f'0 visitors on {date_range["from"]}.'
+    if not result_rows and intent in ('visitors', 'visitors_range'):
+        answer = f'0 visitors on {date_range["from"]}.' if date_range['from'] == date_range['to'] else f'0 visitors between {date_range["from"]} and {date_range["to"]}.'
     elif not result_rows:
         answer = 'No matching records were found for that date range.'
     elif intent == 'visitors':
         answer = f"{int(result_rows[0]['visitors'])} visitors on {result_rows[0]['day']}."
+    elif intent == 'visitors_range':
+        total = sum(int(row['visitors']) for row in result_rows)
+        answer = f"{total} daily visitor sessions recorded from {date_range['from']} to {date_range['to']}."
     elif intent == 'least_scanned':
         first = result_rows[0]
         answer = f"{first['title']} ({first['id']}) had {int(first['scans'])} scans in the selected period."
     elif intent == 'questions_about':
         answer = f'{len(result_rows)} recorded questions are shown for this artifact (up to 30).'
+    elif intent == 'top_questions':
+        first = result_rows[0]
+        answer = f"Top question ({int(first['asked_count'])} times): {first['question']}"
+    elif intent == 'upload_outcomes':
+        summary = ', '.join(f"{row['status']}: {int(row['file_count'])}" for row in result_rows)
+        answer = f'Upload outcomes from SQL: {summary}.'
     else:
         answer = f'{len(result_rows)} failed questions are shown (up to 30).'
     result = {'answer': answer, 'query': sql, 'parameters': [str(p) for p in params],
               'rows': result_rows, 'date_range': date_range}
     access.audit('dashboard_question', intent, principal=actor,
-                 details={'question': redact_text(body.question), 'row_count': len(result_rows)})
+                 details={'question': redact_text(body.question), 'row_count': len(result_rows),
+                          'date_range': date_range, 'answer': redact_text(answer)[:300]})
     return result

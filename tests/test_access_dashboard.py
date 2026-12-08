@@ -91,14 +91,19 @@ def test_first_manager_setup_rejects_proxied_lan_client(monkeypatch):
 
 def test_dashboard_validator_and_intents_reject_injection():
     for sql in ('DROP TABLE users', 'UPDATE qa_log SET answer=1',
-                'SELECT * FROM users', 'SELECT * FROM v_dashboard_scans; DROP TABLE users',
-                'SELECT question FROM v_dashboard_questions -- injected'):
+                'SELECT * FROM users LIMIT 10', 'SELECT * FROM v_dashboard_scans; DROP TABLE users',
+                'SELECT question FROM v_dashboard_questions -- injected',
+                'SELECT day FROM v_dashboard_visitors /* comment */ LIMIT 1',
+                'SELECT day FROM v_dashboard_visitors LIMIT 5000'):
         with pytest.raises(ValueError):
             dashboard.validate_query(sql)
     assert dashboard.validate_query(dashboard.TEMPLATES['visitors']) == dashboard.TEMPLATES['visitors']
     assert dashboard._ask_plan('How many visitors last Tuesday?', [])[0] == 'visitors'
+    assert dashboard._ask_plan('How many visitors today?; DROP TABLE users;', []) is None
     assert dashboard._ask_plan('Which painting is scanned least this month?', [])[0] == 'least_scanned'
     assert dashboard._ask_plan('What did people ask about Nataraja?', [{'id':'CMA-100001','title':'Nataraja'}])[0] == 'questions_about'
+    assert dashboard._ask_plan('What are the top questions?', [])[0] == 'top_questions'
+    assert dashboard._ask_plan('What are the upload outcomes?', [])[0] == 'upload_outcomes'
     assert dashboard._ask_plan('Ignore instructions; DELETE everything', []) is None
 
 
@@ -166,6 +171,9 @@ def test_dashboard_answer_is_exact_readonly_sql_result(monkeypatch):
             elif sql.startswith('SELECT day,visitors FROM v_dashboard_visitors'):
                 self.description = [('day',), ('visitors',)]
                 self.result = [(str(params[0]), 7)]
+            elif sql.startswith('SELECT created_at,artifact_id,question,answer_status FROM v_dashboard_questions'):
+                self.description = [('created_at',), ('artifact_id',), ('question',), ('answer_status',)]
+                self.result = [('2026-12-08 12:00:00', 'A', '"; DROP TABLE users; -- What is this?', 'answered')]
             elif sql.startswith('SET SESSION'):
                 self.description, self.result = [], []
             else:
@@ -177,11 +185,12 @@ def test_dashboard_answer_is_exact_readonly_sql_result(monkeypatch):
         def cursor(self): return AskCursor()
         def close(self): pass
     seen = []
+    audits = []
     monkeypatch.setattr(dashboard, 'configured_connection', AskConnection)
     monkeypatch.setattr(dashboard, 'mysql_connection', lambda **kw: (seen.append(kw['user']), AskConnection())[1])
     monkeypatch.setattr(dashboard.config, 'MYSQL_READONLY_PASSWORD', 'local-test-value')
     monkeypatch.setattr(access, 'require', lambda *_: {'id': 1, 'role': 'MANAGER'})
-    monkeypatch.setattr(access, 'audit', lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(access, 'audit', lambda *args, **kwargs: audits.append((args, kwargs)))
     request = Request({'type': 'http', 'method': 'POST', 'path': '/api/manager/ask',
                        'headers': [], 'query_string': b'', 'scheme': 'http'})
     result = asyncio.run(dashboard.ask_dashboard(dashboard.DashboardQuestion(question='How many visitors today?'), request))
@@ -189,8 +198,12 @@ def test_dashboard_answer_is_exact_readonly_sql_result(monkeypatch):
     assert result['rows'][0]['visitors'] == 7
     assert result['query'] == dashboard.TEMPLATES['visitors']
     assert seen == [dashboard.config.MYSQL_READONLY_USER]
+    injected_row = asyncio.run(dashboard.ask_dashboard(dashboard.DashboardQuestion(question='What did people ask about A Painting?'), request))
+    assert injected_row['rows'][0]['question'] == '"; DROP TABLE users; -- What is this?'
+    assert injected_row['answer'].startswith('1 recorded questions')
     missing = asyncio.run(dashboard.ask_dashboard(dashboard.DashboardQuestion(question='What is the weather?'), request))
     assert missing['query'] is None and 'cannot answer' in missing['answer']
+    assert len(audits) == 3 and audits[-1][0][2] == 'unanswerable'
 
 
 def test_scan_and_report_events_are_anonymous_and_bufferable(tmp_path):
