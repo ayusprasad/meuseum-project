@@ -71,18 +71,33 @@ UPLOAD_MAX_PAGES=max(1,int(os.getenv('UPLOAD_MAX_PAGES','40')))
 UPLOAD_MIN_WORDS=max(1,int(os.getenv('UPLOAD_MIN_WORDS','20')))
 UPLOAD_RELEVANCE_TERMS=tuple(x.strip().lower() for x in os.getenv('UPLOAD_RELEVANCE_TERMS','museum,artifact,artefact,collection,gallery,painting,sculpture,ceramic,vessel,portrait,artwork,art,exhibit,artist,bronze,textile,manuscript,inscription').split(',') if x.strip())
 DUP_SIM_THRESHOLD=float(os.getenv('DUP_SIM_THRESHOLD','0.985'))
+DUP_CHUNK_OVERLAP=float(os.getenv('DUP_CHUNK_OVERLAP','0.90'))
 WATCH_INTERVAL_S=max(1.0,float(os.getenv('WATCH_INTERVAL_S','2')))
 _upload_dir=Path(os.getenv('UPLOAD_DIR',str(DATA/'uploads')))
 UPLOAD_DIR=(_upload_dir if _upload_dir.is_absolute() else ROOT/_upload_dir).resolve()
 UPLOAD_QR_BASE_URL=os.getenv('UPLOAD_QR_BASE_URL','http://localhost:5173').rstrip('/')
+
+# Optional anonymous MySQL Q&A analytics. Keep this service bound to localhost.
+MYSQL_ENABLED=os.getenv('MYSQL_ENABLED','false').lower()=='true'
+MYSQL_HOST=os.getenv('MYSQL_HOST','127.0.0.1').strip()
+MYSQL_PORT=int(os.getenv('MYSQL_PORT','3306'))
+MYSQL_DB=os.getenv('MYSQL_DB','museum_logs').strip()
+MYSQL_USER=os.getenv('MYSQL_USER','museum_app').strip()
+MYSQL_PASSWORD=os.getenv('MYSQL_PASSWORD','')
+MYSQL_SESSION_SALT=os.getenv('MYSQL_SESSION_SALT','')
+MYSQL_LOG_RETENTION_DAYS=max(1,int(os.getenv('MYSQL_LOG_RETENTION_DAYS','365')))
 
 
 def validate_config():
     """Validate configuration ranges and degrade misconfigured optional keys safely."""
     global WEB_SEARCH_PROVIDER
     log = logging.getLogger('museum')
+    if MYSQL_HOST not in ('127.0.0.1', 'localhost'):
+        raise ValueError('MYSQL_HOST must be localhost; Q&A logging is local-only.')
     if not (0.75 <= DUP_SIM_THRESHOLD <= 1):
         raise ValueError('DUP_SIM_THRESHOLD must be between 0.75 and 1.')
+    if not (0.5 <= DUP_CHUNK_OVERLAP <= 1):
+        raise ValueError('DUP_CHUNK_OVERLAP must be between 0.5 and 1.')
     if not UPLOAD_RELEVANCE_TERMS:
         raise ValueError('UPLOAD_RELEVANCE_TERMS must contain at least one term.')
     qr_origin = urlsplit(UPLOAD_QR_BASE_URL)

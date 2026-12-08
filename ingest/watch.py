@@ -9,7 +9,8 @@ import uuid
 from pathlib import Path
 
 from backend.app import config
-from .runtime import folders, ingest_new_document, safe_name
+from .runtime import folders, safe_name
+from backend.agents.doc_intake import process_document
 
 log = logging.getLogger('museum.uploads')
 
@@ -54,7 +55,7 @@ async def watch_forever(*, data=None, embed=None, on_added=None, on_sync=None, o
                 continue
             observed.pop(path, None)
             try:
-                result = await asyncio.to_thread(ingest_new_document, path, data=data, embed=embed)
+                result = await asyncio.to_thread(process_document, path, data=data, embed=embed)
                 if result['status'] == 'added' and on_added:
                     await on_added(result['artifact_id'])
                 log.info('Upload watcher result: %s %s', result['status'], result.get('artifact_id'))

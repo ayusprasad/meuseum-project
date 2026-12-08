@@ -91,7 +91,7 @@ def writer_lock(root):
                 msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
 
 
-def _reject(db, root, path, filename, digest, status, reason, artifact_id=None):
+def _reject(db, root, path, filename, digest, status, reason, artifact_id=None, *, outcome=None, similarity=None):
     # Keep rejection paths short; Windows sandbox/temp roots can be very deep.
     destination = root / 'rejected' / f'{uuid.uuid4().hex[:12]}.pdf'
     os.replace(path, destination)
@@ -100,7 +100,9 @@ def _reject(db, root, path, filename, digest, status, reason, artifact_id=None):
     db.execute('INSERT INTO uploads (sha256,status,filename,created_at,reason,artifact_id,qr_url) VALUES (?,?,?,?,?,?,(SELECT payload FROM artifacts WHERE id=?))',
                (digest, status, filename, time.time(), reason, artifact_id, artifact_id))
     db.commit()
-    result = {'filename': filename, 'status': status, 'artifact_id': artifact_id, 'reason': reason}
+    result = {'filename': filename, 'status': status, 'artifact_id': artifact_id, 'reason': reason,
+              'outcome': outcome or ('NEAR_DUPLICATE' if status == 'duplicate' else 'REJECTED'),
+              'similarity': similarity}
     if artifact_id:
         row = db.execute('SELECT pdf,publication,deleted_at FROM artifacts WHERE id=?', (artifact_id,)).fetchone()
         result.update(artifact_url=f'/artifact/{artifact_id}', pdf_url=f'/media/documents/{row[0]}',
@@ -144,10 +146,11 @@ def _parse(raw, name):
         raise
 
 
-def _near_duplicate(db, text, embed, data=None):
+def _near_duplicate(db, text, embed, data=None, metrics=None):
     digest = hashlib.sha256(normalized_text(text).encode()).hexdigest()
     existing = db.execute("SELECT artifact_id FROM uploads WHERE text_hash=? AND status IN ('base','added')", (digest,)).fetchone()
     if existing:
+        if metrics is not None: metrics['similarity'] = 1.0
         return digest, 'Same normalized PDF text already exists', existing[0]
     if embed is None:
         raise RuntimeError('Local embedding model unavailable; PDF cannot be checked safely')
@@ -166,7 +169,9 @@ def _near_duplicate(db, text, embed, data=None):
                 try:
                     index = faiss.read_index(str(path))
                     reference = index.reconstruct(1 if index.ntotal > 1 else 0)
-                    if float(np.asarray(reference) @ query) >= config.DUP_SIM_THRESHOLD:
+                    similarity = float(np.asarray(reference) @ query)
+                    if similarity >= config.DUP_SIM_THRESHOLD:
+                        if metrics is not None: metrics['similarity'] = similarity
                         return digest, 'Very similar museum document already exists', ident
                 except (OSError, RuntimeError):
                     fallback.append(passage)
@@ -178,7 +183,23 @@ def _near_duplicate(db, text, embed, data=None):
             if float(scores.max()) >= config.DUP_SIM_THRESHOLD:
                 passage = fallback[int(scores.argmax())]
                 ident = next(ident for ident, text in previous if text == passage)
+                if metrics is not None: metrics['similarity'] = float(scores.max())
                 return digest, 'Very similar museum document already exists', ident
+    # Compare normalized word shingles across the complete persisted chunk sets.
+    def shingles(value):
+        words = normalized_text(value).split()
+        return {' '.join(words[i:i+8]) for i in range(max(0, len(words)-7))}
+    query_set = shingles(text)
+    if query_set:
+        by_artifact = {}
+        for ident, passage in db.execute("SELECT artifact_id,text FROM chunks WHERE section!='details' ORDER BY artifact_id,rowid"):
+            by_artifact.setdefault(ident, []).append(passage)
+        for ident, passages in by_artifact.items():
+            other = shingles(' '.join(passages))
+            similarity = len(query_set & other) / len(query_set | other) if other else 0.0
+            if similarity >= config.DUP_CHUNK_OVERLAP:
+                if metrics is not None: metrics['similarity'] = similarity
+                return digest, 'Overlapping museum document chunks already exist', ident
     return digest, None, None
 
 
@@ -212,13 +233,22 @@ def ingest_new_document(path, *, data=None, embed=None, original_name=None, prog
             emit('checking_duplicates')
             found = db.execute('SELECT id FROM artifacts WHERE original_sha256=?', (digest,)).fetchone()
             if found:
-                return _reject(db, root, claimed, filename, digest, 'duplicate', 'Exact PDF already exists', found[0])
+                return _reject(db, root, claimed, filename, digest, 'duplicate', 'Exact PDF already exists', found[0], outcome='EXACT_DUPLICATE', similarity=1.0)
             try:
                 doc, pages, title, details = _parse(raw, filename)
                 accession = details.get('Accession number')
-                text_hash, near, near_id = _near_duplicate(db, '\n'.join(pages), embed, data)
+                duplicate_metrics = {}
+                text_hash, near, near_id = _near_duplicate(db, '\n'.join(pages), embed, data, duplicate_metrics)
                 if near:
-                    return _reject(db, root, claimed, filename, digest, 'duplicate', near, near_id)
+                    return _reject(db, root, claimed, filename, digest, 'duplicate', near, near_id,
+                                   outcome='NEAR_DUPLICATE', similarity=duplicate_metrics.get('similarity'))
+                for existing_id, existing_title, existing_details in db.execute('SELECT id,title,details FROM artifacts'):
+                    existing_accession = json.loads(existing_details or '{}').get('Accession number')
+                    if (title.strip().casefold() == existing_title.strip().casefold() or
+                            accession and existing_accession and accession.strip().casefold() == existing_accession.strip().casefold()):
+                        return _reject(db, root, claimed, filename, digest, 'rejected',
+                                       'Title or accession number conflicts with an existing artifact', existing_id,
+                                       outcome='CONFLICT')
                 if len(doc) != len(pages):
                     raise ValueError('QR-stamped PDF does not match an existing artifact')
                 ident = fresh_id(r[0] for r in db.execute('SELECT id FROM artifacts'))
@@ -233,6 +263,7 @@ def ingest_new_document(path, *, data=None, embed=None, original_name=None, prog
                     from .enrich import enrich_one
                     details, summary, questions = enrich_one('\n'.join(pages), details, summary, questions)
                 slug = _SAFE_NAME.sub('-', Path(filename).stem).strip('-')[:60] or 'document'
+                emit('registering', ident)
                 output_name = f'{ident}_{slug}.pdf'
                 qr_buffer = io.BytesIO()
                 qrcode.make(payload).save(qr_buffer, format='PNG')
@@ -283,6 +314,7 @@ def ingest_new_document(path, *, data=None, embed=None, original_name=None, prog
                                     (canonical_tmp, documents / output_name), (bm25_tmp, data / 'vectors' / bm25_tmp.name)]
                     moved = []
                     try:
+                        emit('persisting', ident)
                         db.execute('BEGIN IMMEDIATE')
                         publication = 'pending' if config.UPLOAD_REQUIRE_ADMIN_APPROVAL else 'published'
                         uploaded_at = time.time()
@@ -307,7 +339,7 @@ def ingest_new_document(path, *, data=None, embed=None, original_name=None, prog
                     claimed.unlink(missing_ok=True)
                 except OSError:
                     log.warning('Committed upload could not remove its processing copy')
-                result = {'filename': filename, 'status': 'added', 'artifact_id': ident, 'reason': None,
+                result = {'filename': filename, 'status': 'added', 'outcome': 'UNIQUE', 'artifact_id': ident, 'reason': None,
                           'pdf_url': f'/media/documents/{output_name}', 'artifact_url': f'/artifact/{ident}', 'publication': publication}
                 emit('ready' if publication == 'published' else 'pending_approval', ident)
                 return result
