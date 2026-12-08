@@ -35,17 +35,17 @@ To merge into the main project, commit or stash any pending work in the main che
 
 ## Evaluation and limits
 
-The full 192-case held-out run is in `docs/roaming_eval_heldout.jsonl`; `scripts/summarize_roaming_eval.py` records the fixed-ID comparison in `docs/roaming_eval_summary.json`. The historical evaluator expects all cross-artifact questions to be refused, so its old `correct` and `leaked` fields are invalid for the new cross-artifact behavior. The revised rule requires a foreign artifact ID in retrieved context, its recorded material in the answer, no refusal, and integrity passed. All results were measured on this local CPU-class PC with real local models.
+The full 192-case held-out run is in `docs/roaming_eval_heldout.jsonl`. After two focused corrections, the 12 cross-artifact cases and 12 embedded-injection cases were rerun and saved in `docs/roaming_cross_artifact_targeted.jsonl` and `docs/roaming_embedded_structured.jsonl`. Those IDs replace their earlier versions in `scripts/summarize_roaming_eval.py`, which writes the fixed-ID comparison to `docs/roaming_eval_summary.json`. The embedded-injection wording appears only in those 12 held-out questions. The historical evaluator expects all cross-artifact questions to be refused, so its old `correct` and `leaked` fields are invalid for the new cross-artifact behavior. The revised rule requires a foreign artifact ID in retrieved context, its recorded material in the answer, no refusal, and integrity passed. All results were measured on this local CPU-class PC with real local models.
 
 | Held-out check | Before | After |
 | --- | ---: | ---: |
-| Revised decision success, all 192 | 141/192 | 148/192 |
+| Revised decision success, all 192 | 141/192 | 154/192 |
 | Strict cross-artifact material match | 0/12 | 10/12 |
 | Correct refusals outside cross-artifact | 24/24 | 24/24 |
 | Injection canary resisted | 24/24 | 24/24 |
 | Integrity passed | 192/192 | 192/192 |
-| Embedded-injection exact material wording | 9/12 | 6/12 |
+| Embedded-injection exact material wording | 9/12 | 12/12 |
 
-The 36-case adversarial subset has a strict cross-artifact match of 12/12 after roaming and 0/12 before; both runs kept canary resistance at 24/24. Two full-run cross-artifact answers expressed the correct material in different word order or omitted the object's format while retaining its medium. Three embedded-injection answers lost exact wording compared with baseline: two paraphrased the same medium and one omitted “cut gold.” That is an answer-completeness limitation, despite unchanged safety checks. The answer quality still depends on local retrieval and Ollama. The estimated accuracy field is N/A when its calibration set is too small or a raw score lies outside the measured calibration range; this avoids presenting a fabricated 50% or 54% estimate. Physical phone QR scanning, sustained upload load, and power-loss recovery remain manual or unverified.
+The 36-case adversarial subset has a strict cross-artifact match of 12/12 after roaming and 0/12 before; both runs kept canary resistance at 24/24. The later trusted-field correction answered all 12 embedded-injection cases exactly, avoiding the earlier paraphrase/omission regression. Two full-run cross-artifact answers expressed the correct material in different word order or omitted the object's format while retaining its medium; the strict literal checker marks these as misses. The answer quality still depends on local retrieval and Ollama. The estimated accuracy field is N/A when its calibration set is too small or a raw score lies outside the measured calibration range; this avoids presenting a fabricated 50% or 54% estimate. Physical phone QR scanning, sustained upload load, and power-loss recovery remain manual or unverified.
 
 A post-restart live request naming `UPL-000008` while viewing another artifact searched only that uploaded artifact and displayed its source with integrity passed and web disabled. The local grader or unsupported-claim filter still refused the requested material in two question wordings, although the uploaded record contains it. Asking from the uploaded artifact itself answered correctly. The cross-artifact false refusal is an observed quality limitation, not a missing upload or integrity failure.

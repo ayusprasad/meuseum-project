@@ -39,6 +39,7 @@ def test_grader_and_guard():
 def test_structured_fast_path_is_conservative():
     details={'Date':'c. 1630','Culture or place':'India','Materials and technique':'gold on paper'}
     assert 'gold on paper' in structured_answer('What materials were used?',details)
+    assert 'gold on paper' in structured_answer('Which materials and techniques are described for this work?',details)
     assert 'c. 1630' in structured_answer('When and where was it made?',details)
     assert structured_answer('What material was used and why?',details) is None
     assert structured_answer('Who made it?',details) is None

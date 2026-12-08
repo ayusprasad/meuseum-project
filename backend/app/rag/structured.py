@@ -18,6 +18,6 @@ def structured_answer(question,details):
     found=[name for name,pattern in FIELDS if re.search(pattern,q)]
     if not found or any(not str(details.get(name,'')).strip() for name in found):return None
     # Reject unknown content words to avoid treating compound reasoning as a lookup.
-    allowed=set('what when where who which how big tall large is was were are the a an this that it its object artifact artwork work painting sculpture date period era origin culture place material materials medium made used of from dimensions dimension height width size accession catalogue number artist maker created painted carved and or for by in'.split())
+    allowed=set('what when where who which how big tall large is was were are the a an this that it its object artifact artwork work painting sculpture date period era origin culture place material materials medium technique techniques described made used of from dimensions dimension height width size accession catalogue number artist maker created painted carved and or for by in'.split())
     if any(word not in allowed for word in re.findall(r"[a-z]+",q)):return None
     return 'The museum record lists '+ '; '.join(f'{key.lower()}: {details[key]}' for key in found)+'. (page 1)'

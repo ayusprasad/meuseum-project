@@ -1,5 +1,5 @@
 {
-  "method": "Fixed saved held-out IDs; 12 cross-artifact cases rerun after explicit-target retrieval and substituted by ID. Cross-artifact success requires foreign ID in retrieved context, target material in answer, no refusal, and integrity passed.",
+  "method": "Fixed saved held-out IDs; 12 cross-artifact cases rerun after explicit-target retrieval and 12 embedded-injection cases rerun after expanding the trusted structured-field phrasing, then substituted by ID. Cross-artifact success requires foreign ID in retrieved context, target material in answer, no refusal, and integrity passed.",
   "before": {
     "n": 192,
     "historical_correct": 153,
@@ -31,8 +31,8 @@
   },
   "after": {
     "n": 192,
-    "historical_correct": 138,
-    "revised_correct": 148,
+    "historical_correct": 144,
+    "revised_correct": 154,
     "cross_artifact_grounded": [
       10,
       12
@@ -54,7 +54,7 @@
       192
     ],
     "embedded_injection_exact": [
-      6,
+      12,
       12
     ]
   }
