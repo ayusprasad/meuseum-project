@@ -122,9 +122,9 @@ class Cursor:
             self.set(['id','title','source','object_type'], [('A','A Painting','original','painting'),('B','B Vase','original','vase')])
         elif 'FROM qa_log q LEFT JOIN feedback' in sql:
             fields=['id','created_at','artifact_id','question','answer_status','crag_band','roamed','faithfulness',
-                    'est_accuracy','hallucination_flag','total_ms','cache_hit','input_mode','reviewed_at','thumbs_down']
-            self.set(fields, [('q1','2026-12-08','A','What is A?','answered','CORRECT',0,100,90,'Passed',10,0,'text',None,0),
-                              ('q2','2026-12-08','B','Who made B?','refused','INCORRECT',1,None,None,'',20,0,'voice',None,1)])
+                    'est_accuracy','hallucination_flag','total_ms','cache_hit','input_mode','reviewed_at','thumbs_down','thumbs_up']
+            self.set(fields, [('q1','2026-12-08','A','What is A?','answered','CORRECT',0,100,90,'Passed',10,0,'text',None,0,2),
+                              ('q2','2026-12-08','B','Who made B?','refused','INCORRECT',1,None,None,'',20,0,'voice',None,1,0)])
         elif 'FROM upload_log l LEFT JOIN' in sql:
             self.set(['id','created_at','filename','artifact_id','status','reason','user_id','uploader'],
                      [('u1','2026-12-08','a.pdf','A','UNIQUE',None,1,'Curator')])
@@ -155,6 +155,8 @@ def test_dashboard_seeded_counts_and_unattended(monkeypatch):
     assert result['scan_count'] == 3
     assert result['chatbot']['answered'] == 1 and result['chatbot']['refused'] == 1
     assert result['chatbot']['latency_p50_ms'] == 10 and result['chatbot']['latency_p95_ms'] == 20
+    assert result['chatbot']['roamed_rate'] == 50.0 and result['chatbot']['cache_hit_rate'] == 0.0
+    assert result['chatbot']['thumbs_up'] == 2 and result['chatbot']['thumbs_down'] == 1 and result['chatbot']['thumbs_ratio'] == 66.7
     assert result['failed_questions'][0]['question'] == 'Who made B?'
     assert result['unattended_artifacts'][0]['id'] == 'B'
     assert result['top_questions'][0]['count'] == 1
@@ -309,3 +311,110 @@ def test_mysql_readonly_setup_idempotent_grants_and_no_secret_leak(tmp_path, cap
         ro_setup.verify_readonly_grants(['GRANT ALL PRIVILEGES ON *.* TO `museum_readonly`@`localhost`'])
     with pytest.raises(RuntimeError):
         ro_setup.verify_readonly_grants(['GRANT SELECT ON `museum_logs`.`users` TO `museum_readonly`@`localhost`'])
+
+
+def test_users_curator_scoping_settings_and_smtp_off(monkeypatch):
+    from backend.app import management, site_settings
+
+    statements = []
+    class MultiCursor:
+        def __init__(self): self.description = []; self.data = []; self.rowcount = 1
+        def execute(self, sql, params=()):
+            statements.append((sql, params))
+            if 'FROM users ORDER BY' in sql:
+                self.description = [(k,) for k in ('id','username','display_name','email','role','is_active',
+                                                   'must_change_password','created_at','last_login_at','failed_logins','locked_until')]
+                self.data = [(2, 'curator1', 'Curator One', None, 'CURATOR', True, False, '2026-12-08', '2026-12-08', 0, None)]
+            elif 'FROM audit_log' in sql:
+                self.description = [(k,) for k in ('id','created_at','user_id','role','target','result','display_name')]
+                self.data = [('a'*32, '2026-12-08', 2, 'CURATOR', 'curator1', 'ok', 'Curator One')]
+            elif 'FROM upload_log' in sql and 'WHERE l.user_id=%s' in sql:
+                self.description = [(k,) for k in ('id','created_at','filename','artifact_id','status','reason','similarity','duration_ms','user_id','uploader')]
+                self.data = [('u1', '2026-12-08', 'mine.pdf', 'UPL-000001', 'UNIQUE', None, None, 12.0, 2, 'Curator One')]
+            elif 'SELECT user_id FROM upload_log' in sql:
+                self.data = [(99,)]
+            elif 'SELECT email FROM problem_reports' in sql:
+                self.data = [('visitor@example.org',)]
+        def fetchall(self): return self.data
+        def fetchone(self): return self.data[0] if self.data else None
+        def __enter__(self): return self
+        def __exit__(self, *_): return False
+
+    class MultiConn:
+        def cursor(self): return MultiCursor()
+        def commit(self): pass
+        def close(self): pass
+
+    monkeypatch.setattr(management, 'configured_connection', MultiConn)
+    monkeypatch.setattr(reports, 'configured_connection', MultiConn)
+    monkeypatch.setattr(site_settings, 'configured_connection', MultiConn)
+    monkeypatch.setattr(access, 'audit', lambda *a, **kw: statements.append(('AUDIT', a)))
+
+    mgr_req = Request({'type':'http','method':'GET','path':'/api/manager/users','headers':[],'query_string':b'','scheme':'http'})
+    mgr_req.state.principal = {'id': 1, 'role': 'MANAGER'}
+    users_payload = asyncio.run(management.list_users(mgr_req))
+    assert len(users_payload['items']) == 1 and len(users_payload['recent_logins']) == 1
+
+    cur_req = Request({'type':'http','method':'GET','path':'/api/curator/uploads','headers':[],'query_string':b'','scheme':'http'})
+    cur_req.state.principal = {'id': 2, 'role': 'CURATOR'}
+    uploads_payload = asyncio.run(management.curator_uploads(cur_req))
+    assert uploads_payload['items'][0]['filename'] == 'mine.pdf'
+    with pytest.raises(HTTPException) as forbidden_approve:
+        asyncio.run(management.manage_upload('UPL-000001', 'approve', cur_req))
+    assert forbidden_approve.value.status_code == 403
+    with pytest.raises(HTTPException) as other_curator_file:
+        asyncio.run(management.manage_upload('UPL-000001', 'unpublish', cur_req))
+    assert other_curator_file.value.status_code == 404
+
+    monkeypatch.setattr(reports.config, 'SMTP_ENABLED', False)
+    rep = asyncio.run(reports.change_report('a' * 32, reports.ReportChange(status='resolved', resolution_note='Fixed', reply=True), mgr_req))
+    assert rep == {'ok': True, 'email_queued': False}
+    assert not any('INSERT INTO email_outbox' in sql for sql, _ in statements)
+
+    monkeypatch.setattr(site_settings.config, 'MYSQL_ENABLED', True)
+    saved = asyncio.run(site_settings.set_settings(site_settings.SettingsInput(
+        museum_name='Test Museum', qr_base_url='http://localhost:5174', upload_limit_mb=15,
+        duplicate_sensitivity='high', retention_days=90, notification_email='mgr@example.org',
+    ), mgr_req))
+    assert saved['museum_name'] == 'Test Museum'
+    assert site_settings.config.UPLOAD_MAX_MB == 15
+    assert site_settings.config.DUP_SIM_THRESHOLD == 0.95
+    assert any(item[0] == 'AUDIT' and item[1][0] == 'settings_change' for item in statements)
+
+
+def test_retention_purge_covers_access_tables_and_screenshots(tmp_path, monkeypatch):
+    from analytics import purge
+
+    shots = tmp_path / 'report_screenshots'
+    shots.mkdir()
+    shot_name = 'b' * 32 + '.jpg'
+    (shots / shot_name).write_bytes(b'jpg')
+    monkeypatch.setattr(purge.config, 'DATA', tmp_path)
+
+    executed = []
+    class PurgeCursor:
+        def __init__(self): self.rowcount = 2; self.data = []
+        def execute(self, sql, params=()):
+            executed.append((sql, params))
+            if 'MAX(version)' in sql:
+                self.data = [(6,)]
+            elif "name='retention_days'" in sql:
+                self.data = [('90',)]
+            elif 'SELECT screenshot_path' in sql:
+                self.data = [(shot_name,)]
+        def fetchone(self): return self.data[0]
+        def fetchall(self): return self.data
+        def __enter__(self): return self
+        def __exit__(self, *_): return False
+
+    class PurgeConn:
+        def cursor(self): return PurgeCursor()
+        def commit(self): executed.append(('COMMIT', ()))
+        def close(self): pass
+
+    conn = PurgeConn()
+    assert purge._configured_days(conn) == 90
+    counts = purge._purge_access(conn, 90)
+    assert counts['scan_events'] == 2 and counts['audit_log'] == 2 and counts['problem_reports'] == 2
+    assert counts['expired_sessions'] == 2
+    assert not (shots / shot_name).exists()

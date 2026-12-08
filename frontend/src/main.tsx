@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, Link, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Link, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth';
 import LoginPage from './LoginPage';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -28,6 +28,7 @@ function NotFound() {
 }
 
 function App() {
+  const location = useLocation();
   const { identity, loading, logout } = useAuth();
   const [dark, setDark] = useState(localStorage.theme === 'dark');
   const [online, setOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
@@ -147,7 +148,7 @@ function App() {
       <footer>
         <span>{museumName.toUpperCase()}</span>
         <span>Art, a little closer.</span>
-        <Link to="/report">Report a problem</Link>
+        <Link to={'/report?from=' + encodeURIComponent(location.pathname)}>Report a problem</Link>
       </footer>
     </>
   );

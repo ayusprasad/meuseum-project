@@ -91,6 +91,16 @@ def _percentile(values, fraction):
     return round(values[max(0, int(len(values) * fraction + .999999) - 1)], 2)
 
 
+def _publication_states():
+    from .db.sqlite_util import connect_db
+    db_path = config.DATA / 'museum.db'
+    if not db_path.is_file():
+        return {}
+    with connect_db(db_path, readonly=True) as db:
+        rows_list = db.execute("SELECT id, publication, deleted_at FROM artifacts WHERE source='uploaded'").fetchall()
+    return {ident: ('deleted' if deleted_at else publication) for ident, publication, deleted_at in rows_list}
+
+
 def _summary(start, end):
     con = configured_connection()
     try:
@@ -110,7 +120,8 @@ def _summary(start, end):
             artifacts = rows(cur)
             cur.execute('SELECT q.id,q.created_at,q.artifact_id,q.question,q.answer_status,q.crag_band,q.roamed,'
                         'q.faithfulness,q.est_accuracy,q.hallucination_flag,q.total_ms,q.cache_hit,q.input_mode,'
-                        'q.reviewed_at,COALESCE(SUM(f.rating=-1),0) AS thumbs_down '
+                        'q.reviewed_at,COALESCE(SUM(f.rating=-1),0) AS thumbs_down,'
+                        'COALESCE(SUM(f.rating=1),0) AS thumbs_up '
                         'FROM qa_log q LEFT JOIN feedback f ON f.qa_id=q.id '
                         'WHERE q.created_at >= %s AND q.created_at < %s GROUP BY q.id '
                         'ORDER BY q.created_at DESC LIMIT 5000', (start, end))
@@ -124,6 +135,10 @@ def _summary(start, end):
             upload_outcomes = rows(cur)
             cur.execute('SELECT COUNT(*) AS reports FROM problem_reports WHERE created_at >= %s AND created_at < %s', (start, end))
             report_count = cur.fetchone()[0]
+        pub_states = _publication_states()
+        for item in uploads:
+            ident = item.get('artifact_id')
+            item['publication_state'] = pub_states.get(ident) if ident and ident.startswith('UPL-') else None
         failures = [q for q in questions if q['answer_status'] != 'answered' or
                     (q['faithfulness'] is not None and q['faithfulness'] < 72) or q['thumbs_down']]
         bands, per_artifact = defaultdict(int), defaultdict(int)
@@ -131,6 +146,11 @@ def _summary(start, end):
             bands[q['crag_band'] or 'unknown'] += 1
             per_artifact[q['artifact_id']] += 1
         n = len(questions)
+        roamed_count = sum(bool(q['roamed']) for q in questions)
+        cache_hits_count = sum(bool(q['cache_hit']) for q in questions)
+        thumbs_up_count = sum(int(q.get('thumbs_up') or 0) for q in questions)
+        thumbs_down_count = sum(int(q.get('thumbs_down') or 0) for q in questions)
+        thumbs_total = thumbs_up_count + thumbs_down_count
         values = lambda key: [float(q[key]) for q in questions if q[key] is not None]
         unattended = []
         for a in artifacts:
@@ -151,16 +171,20 @@ def _summary(start, end):
                 'chatbot': {'total': n, 'answered': sum(q['answer_status'] == 'answered' for q in questions),
                             'refused': sum(q['answer_status'] == 'refused' for q in questions),
                             'errors': sum(q['answer_status'] == 'error' for q in questions),
-                            'roamed': sum(bool(q['roamed']) for q in questions),
+                            'roamed': roamed_count,
+                            'roamed_rate': round(100 * roamed_count / n, 1) if n else None,
                             'bands': dict(bands), 'avg_faithfulness': round(sum(values('faithfulness')) / len(values('faithfulness')), 1) if values('faithfulness') else None,
                             'avg_est_accuracy': round(sum(values('est_accuracy')) / len(values('est_accuracy')), 1) if values('est_accuracy') else None,
-                            'hallucination_flags': sum((q['hallucination_flag'] or '').casefold() not in ('passed','not flagged','') for q in questions),
+                            'hallucination_flags': sum((q['hallucination_flag'] or '').casefold() not in ('passed','not flagged','n/a','') for q in questions),
                             'latency_p50_ms': _percentile(values('total_ms'), .5),
                             'latency_p95_ms': _percentile(values('total_ms'), .95),
-                            'cache_hits': sum(bool(q['cache_hit']) for q in questions),
+                            'cache_hits': cache_hits_count,
+                            'cache_hit_rate': round(100 * cache_hits_count / n, 1) if n else None,
                             'voice': sum(q['input_mode'] == 'voice' for q in questions),
                             'text': sum(q['input_mode'] == 'text' for q in questions),
-                            'thumbs_down': sum(q['thumbs_down'] for q in questions)}}
+                            'thumbs_up': thumbs_up_count,
+                            'thumbs_down': thumbs_down_count,
+                            'thumbs_ratio': round(100 * thumbs_up_count / thumbs_total, 1) if thumbs_total else None}}
     finally:
         con.close()
 

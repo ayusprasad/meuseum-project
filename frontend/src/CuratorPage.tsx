@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { apiFetch, useAuth } from './auth';
 
 type Upload = { id: string; created_at: string; filename: string; artifact_id: string | null;
-  status: string; reason: string | null; uploader?: string | null };
+  status: string; reason: string | null; uploader?: string | null; publication_state?: string | null };
 
 export default function CuratorPage() {
   const { identity, loading } = useAuth();
@@ -34,14 +34,15 @@ export default function CuratorPage() {
     <p>Add PDFs for artifacts, paintings and related exhibits. Each file gets an automatic type and duplicate check.</p>
     <p><Link className="staff-action" to="/add-document">Add a document</Link> <button onClick={() => void refresh()}>Refresh</button></p>
     {error && <p role="alert">{error}</p>}
-    {items.length ? <div className="table-wrap"><table><caption>Document history</caption><thead><tr><th>Document</th><th>Uploaded</th><th>Result</th><th>Actions</th></tr></thead><tbody>
+    {items.length ? <div className="table-wrap"><table><caption>Document history</caption><thead><tr><th scope="col">Document</th><th scope="col">Uploaded</th><th scope="col">Result</th><th scope="col">Actions</th></tr></thead><tbody>
       {items.map(item => <tr key={item.id}><td><strong>{item.filename}</strong>{identity.role === 'MANAGER' && <small> by {item.uploader || 'Legacy upload'}</small>}</td>
-        <td>{new Date(item.created_at).toLocaleString()}</td><td>{item.status}{item.reason && <small>{item.reason}</small>}</td>
-        <td>{item.artifact_id ? <div className="staff-inline"><Link to={'/artifact/' + encodeURIComponent(item.artifact_id)}>Open</Link>
+        <td>{new Date(item.created_at).toLocaleString()}</td><td>{item.status}{item.publication_state && <small>Visibility: {item.publication_state}</small>}{item.reason && <small>{item.reason}</small>}</td>
+        <td>{item.artifact_id ? <div className="staff-inline">{item.publication_state !== 'unpublished' && item.publication_state !== 'deleted' && <Link to={'/artifact/' + encodeURIComponent(item.artifact_id)}>Open</Link>}
           {item.artifact_id.startsWith('UPL-') && item.status === 'UNIQUE' && <><a href={'/api/curator/uploads/' + encodeURIComponent(item.artifact_id) + '/pdf'}>QR PDF</a>
-          <button disabled={busy === item.artifact_id} onClick={() => void change(item.artifact_id!, 'unpublish')}>Unpublish</button>
-          <button disabled={busy === item.artifact_id} onClick={() => void change(item.artifact_id!, 'delete')}>Soft delete</button>
-          {identity.role === 'MANAGER' && <button disabled={busy === item.artifact_id} onClick={() => void change(item.artifact_id!, 'approve')}>Approve</button>}</>}
+          {item.publication_state === 'published' && <button disabled={busy === item.artifact_id} onClick={() => void change(item.artifact_id!, 'unpublish')}>Unpublish</button>}
+          {item.publication_state !== 'deleted' && <button disabled={busy === item.artifact_id} onClick={() => void change(item.artifact_id!, 'delete')}>Soft delete</button>}
+          {identity.role === 'MANAGER' && item.publication_state === 'deleted' && <button disabled={busy === item.artifact_id} onClick={() => void change(item.artifact_id!, 'restore')}>Restore</button>}
+          {identity.role === 'MANAGER' && item.publication_state !== 'published' && item.publication_state !== 'deleted' && <button disabled={busy === item.artifact_id} onClick={() => void change(item.artifact_id!, 'approve')}>Approve</button>}</>}
         </div> : '—'}</td></tr>)}
     </tbody></table></div> : <p>No documents yet. Use “Add a document” to begin.</p>}
   </section>;

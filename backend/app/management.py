@@ -49,7 +49,12 @@ async def list_users(request: Request):
         with con.cursor() as cur:
             cur.execute('SELECT id,username,display_name,email,role,is_active,must_change_password,created_at,'
                         'last_login_at,failed_logins,locked_until FROM users ORDER BY created_at DESC LIMIT 500')
-            return {'items': [public_user(row) for row in rows(cur)]}
+            items = [public_user(row) for row in rows(cur)]
+            cur.execute("SELECT a.id,a.created_at,a.user_id,a.role,a.target,a.result,u.display_name "
+                        "FROM audit_log a LEFT JOIN users u ON u.id=a.user_id "
+                        "WHERE a.action='login' ORDER BY a.created_at DESC LIMIT 50")
+            recent_logins = rows(cur)
+            return {'items': items, 'recent_logins': recent_logins}
     finally:
         con.close()
 
@@ -129,7 +134,13 @@ async def curator_uploads(request: Request):
                 cur.execute(base + 'ORDER BY l.created_at DESC LIMIT 500')
             else:
                 cur.execute(base + 'WHERE l.user_id=%s ORDER BY l.created_at DESC LIMIT 500', (actor['id'],))
-            return {'items': rows(cur)}
+            items = rows(cur)
+        from .dashboard import _publication_states
+        pub_states = _publication_states()
+        for item in items:
+            ident = item.get('artifact_id')
+            item['publication_state'] = pub_states.get(ident) if ident and ident.startswith('UPL-') else None
+        return {'items': items}
     finally:
         con.close()
 

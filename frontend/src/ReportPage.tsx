@@ -1,8 +1,10 @@
 import { FormEvent, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { apiFetch } from './auth';
 
 export default function ReportPage() {
+  const [searchParams] = useSearchParams();
+  const fromPath = searchParams.get('from') || '';
   const [category, setCategory] = useState('incorrect_answer');
   const [message, setMessage] = useState('');
   const [name, setName] = useState('');
@@ -14,7 +16,7 @@ export default function ReportPage() {
     event.preventDefault(); setBusy(true); setStatus('');
     const form = new FormData();
     form.append('category', category); form.append('message', message); form.append('name', name);
-    form.append('email', email); form.append('page_url', window.location.origin + window.location.pathname);
+    form.append('email', email); form.append('page_url', window.location.origin + (fromPath || window.location.pathname));
     if (screenshot) form.append('screenshot', screenshot);
     try {
       const response = await apiFetch('/api/reports', { method: 'POST', body: form });
