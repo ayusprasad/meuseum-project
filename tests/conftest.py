@@ -6,10 +6,13 @@ import faiss  # noqa: F401
 import re
 
 @pytest.fixture(autouse=True)
-def legacy_web_mode_for_existing_tests(monkeypatch):
-    """Existing web-path tests opt into the old mode; offline tests set True explicitly."""
+def legacy_web_mode_for_existing_tests(monkeypatch, request):
+    """Existing tests opt into pre-auth/offline-MySQL defaults; integration tests opt in explicitly."""
     from backend.app import config
     monkeypatch.setattr(config, 'ROAMING_RAG', False)
+    monkeypatch.setattr(config, 'AUTH_ENABLED', False)
+    if request.node.name != 'test_live_chat_persists_answer_scores_sources_and_feedback_to_mysql':
+        monkeypatch.setattr(config, 'MYSQL_ENABLED', False)
 
 @pytest.fixture
 def traced_plan(monkeypatch):
