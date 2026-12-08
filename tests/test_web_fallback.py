@@ -1,4 +1,4 @@
-import asyncio,json,shutil,sqlite3,threading
+import asyncio,json,re,shutil,sqlite3,threading
 from http.server import BaseHTTPRequestHandler,HTTPServer
 import pytest
 from fastapi.testclient import TestClient
@@ -37,7 +37,9 @@ def site(monkeypatch,traced_plan,successful_generation,tmp_path):
   async def answer(*args,**kwargs):
    calls=successful_generation;calls.append('generate');stats=request_stats.get();stats['llm_calls']+=1;stats['generation_calls']=1;stats['response_model']='mock';stats['usage']={'prompt_tokens':30,'completion_tokens':12}
    trace=kwargs['trace'];trace.data['generation']['prompt_sha256']='test';trace.data['generation']['chunk_ids']=list(trace.data['refinement']['selected_chunk_ids']);trace.data['generation']['evidence']=list(trace.data['refinement']['selected_chunks'])
-   yield 'The ceremonial portrait was exhibited in the museum collection during the twentieth century. [W1]'
+   web_block=re.search(r'<web_source id="W1">(.*?)</web_source>',args[2],re.S)
+   sentence=next(s.strip() for s in re.split(r'(?<=[.!?])\s+',web_block.group(1)) if 'ceremonial portrait' in s.casefold())
+   yield sentence+' [W1]'
   monkeypatch.setattr(main,'stream_answer',answer)
   provider=MockProvider();monkeypatch.setattr(web,'make_provider',lambda:provider)
   async def fetch(url,blocked_urls=()):

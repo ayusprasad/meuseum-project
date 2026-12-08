@@ -26,6 +26,7 @@ CONTEXT_BUDGET=int(os.getenv('CONTEXT_BUDGET','350'))
 BROAD_CONTEXT_BUDGET=int(os.getenv('BROAD_CONTEXT_BUDGET','500'))
 ENABLE_ANSWER_CACHE=os.getenv('ENABLE_ANSWER_CACHE','true').lower()=='true'
 ENABLE_WEB_FALLBACK=os.getenv('ENABLE_WEB_FALLBACK','true').lower()=='true'
+ROAMING_RAG=os.getenv('ROAMING_RAG','true').lower()=='true'
 WEB_SEARCH_PROVIDER=os.getenv('WEB_SEARCH_PROVIDER','auto').lower()
 DEFAULT_WEB_USER_AGENT='MuseumGuide/2.0 (https://github.com/ayusprasad/meuseum-project)'
 

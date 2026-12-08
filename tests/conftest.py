@@ -3,6 +3,13 @@ import numpy as np  # noqa: F401
 
 # Windows FAISS native DLL must initialize on the test runner's main thread.
 import faiss  # noqa: F401
+import re
+
+@pytest.fixture(autouse=True)
+def legacy_web_mode_for_existing_tests(monkeypatch):
+    """Existing web-path tests opt into the old mode; offline tests set True explicitly."""
+    from backend.app import config
+    monkeypatch.setattr(config, 'ROAMING_RAG', False)
 
 @pytest.fixture
 def traced_plan(monkeypatch):
@@ -27,7 +34,7 @@ def successful_generation(monkeypatch):
     import backend.app.main as main
     from backend.app.rag.generate import request_stats, prompt_hash, build_messages
     calls=[]
-    async def stream(client, question, context, record_prefix=None, history=None, trace=None):
+    async def stream(client, question, context, record_prefix=None, history=None, trace=None, strict=False, temperature=None):
         stats=request_stats.get()
         if stats is None:
             yield 'ready'
@@ -39,6 +46,8 @@ def successful_generation(monkeypatch):
             trace.data['generation']['prompt_sha256']=prompt_hash(build_messages(question,context,record_prefix,history))
             trace.data['generation']['chunk_ids']=list(trace.data['refinement'].get('selected_chunk_ids',[]))
             trace.data['generation']['evidence']=list(trace.data['refinement'].get('selected_chunks',[]))
-        yield 'The museum record describes this object.'
+        source=re.sub(r'\[page\s+\d+\]\s*','',context,flags=re.I).strip()
+        sentence=re.split(r'(?<=[.!?])\s+',source)[0]
+        yield sentence
     monkeypatch.setattr(main,'stream_answer',stream)
     return calls

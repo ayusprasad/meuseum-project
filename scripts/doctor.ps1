@@ -102,6 +102,40 @@ if ($rt.Python) {
         }
     }
 
+    # Optional local MySQL Q&A analytics checks. Never render values from .env.
+    $qaEnv = Read-EnvMap -EnvPath (Join-Path $projectRoot '.env')
+    $mysqlEnabled = $qaEnv['MYSQL_ENABLED'] -eq 'true'
+    $mysqlService = Get-Service -Name 'MySQL80' -ErrorAction SilentlyContinue
+    if ($mysqlService -and $mysqlService.Status -eq 'Running') {
+        Report 'PASS' 'mysql_service' 'MySQL80 service is running'
+    } elseif ($mysqlEnabled) {
+        Report 'FAIL' 'mysql_service' 'MySQL80 service is not running' 'Start-Service MySQL80'
+    } else {
+        Report 'WARN' 'mysql_service' 'MySQL80 service is not running (analytics disabled)'
+    }
+    $mysqlListeners = @(Get-NetTCPConnection -LocalPort 3306 -State Listen -ErrorAction SilentlyContinue)
+    if ($mysqlListeners.Count -eq 0 -and $mysqlEnabled) {
+        Report 'FAIL' 'mysql_listener' 'No MySQL listener on port 3306' 'Start MySQL80 and bind it to 127.0.0.1'
+    } elseif ($mysqlListeners.Count -eq 0) {
+        Report 'WARN' 'mysql_listener' 'No listener on port 3306 (analytics disabled)'
+    } elseif (@($mysqlListeners | Where-Object { $_.LocalAddress -notin @('127.0.0.1', '::1') }).Count -gt 0) {
+        Report 'FAIL' 'mysql_listener' 'MySQL listens on a non-local address' 'Set bind-address=127.0.0.1 and restart MySQL80'
+    } else {
+        Report 'PASS' 'mysql_listener' 'MySQL listens only on localhost'
+    }
+    if ($mysqlEnabled) {
+        $mysqlJson = & $rt.Python (Join-Path $PSScriptRoot 'mysql_doctor.py')
+        if ($LASTEXITCODE -eq 0) {
+            foreach ($item in ($mysqlJson | ConvertFrom-Json)) {
+                Report $item.status $item.name $item.detail $item.fix
+            }
+        } else {
+            Report 'WARN' 'mysql_qa_logging' 'MySQL diagnostics could not run' 'Install the locked PyMySQL dependency'
+        }
+    } else {
+        Report 'WARN' 'mysql_qa_logging' 'Optional Q&A analytics is disabled'
+    }
+
     # LAN section (host-level checks)
     Write-Host "`n--- LAN Hosting Checks ---"
     $envMap = Read-EnvMap -EnvPath (Join-Path $projectRoot '.env')

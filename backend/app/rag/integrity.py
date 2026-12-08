@@ -29,7 +29,7 @@ def chunk_reference(artifact_id, chunk):
     }
 
 
-def pre_generation_gate(db_path, artifact_id, vector, prompt, chunks, context=None, web_docs=None):
+def pre_generation_gate(db_path, artifact_id, vector, prompt, chunks, context=None, web_docs=None, roaming=None):
     """Validate prompt evidence and parent chunks against fresh SQLite reads.
 
     Sentence spans must have their own persisted ID and hash, and their parent
@@ -45,13 +45,23 @@ def pre_generation_gate(db_path, artifact_id, vector, prompt, chunks, context=No
     check('vector_hits_nonempty', bool(vector.get('hits')))
     context=prompt if context is None else context
     web_docs=web_docs or []
+    roaming = roaming or {}
+    cross_artifacts = {item.get('artifact_id') for item in chunks if item.get('artifact_id') != artifact_id}
+    observed_hits = {(item.get('artifact_id'), item.get('chunk_id')) for item in roaming.get('hits', [])}
+    if cross_artifacts:
+        check('roamed_vector_evidence', roaming.get('queried') is True and
+              cross_artifacts.issubset(set(roaming.get('queried_artifacts', []))) and
+              all((item.get('artifact_id'), item.get('parent_id', item.get('id'))) in observed_hits
+                  for item in chunks if item.get('artifact_id') != artifact_id))
     check('context_nonempty', bool(chunks or web_docs) and bool(context.strip()))
     database_ok = hashes_ok = prompt_ok = context_ok = True
     try:
         # Opening the database read-only prevents a typo from creating an empty DB.
         with connect_db(db_path, readonly=True) as db:
-            rows=with_db_retry(lambda: db.execute('SELECT page,section,text FROM chunks WHERE artifact_id=?',(artifact_id,)).fetchall())
-            parents={chunk_id(artifact_id,page,section,text):text for page,section,text in rows}
+            parents={}
+            for ident in {artifact_id} | cross_artifacts:
+                rows=with_db_retry(lambda ident=ident: db.execute('SELECT page,section,text FROM chunks WHERE artifact_id=?',(ident,)).fetchall())
+                parents.update({(ident, chunk_id(ident,page,section,text)): text for page,section,text in rows})
             span_ids=[item.get('id') for item in chunks if item.get('kind')=='span']
             span_rows={}
             if span_ids:
@@ -60,7 +70,8 @@ def pre_generation_gate(db_path, artifact_id, vector, prompt, chunks, context=No
                 span_rows={row[0]:tuple(row[1:]) for row in result}
             for item in chunks:
                 text = item.get('text', '')
-                hashes_ok &= item.get('artifact_id') == artifact_id and item.get('text_sha256') == text_hash(text)
+                ident = item.get('artifact_id')
+                hashes_ok &= ident in ({artifact_id} | cross_artifacts) and item.get('text_sha256') == text_hash(text)
                 if item.get('kind') == 'span':
                     from .spans import span_id
                     hashes_ok &= item.get('id') == span_id(item.get('parent_id',''),item.get('sentence_index'),text)
@@ -68,11 +79,11 @@ def pre_generation_gate(db_path, artifact_id, vector, prompt, chunks, context=No
                     row=span_rows.get(item.get('id'))
                     database_ok &= row is not None and tuple(row)==values
                     parent_id=item.get('parent_id')
-                    parent=parents.get(parent_id)
+                    parent=parents.get((ident, parent_id))
                     database_ok &= parent is not None and text_hash(parent)==item.get('parent_sha256') and text in parent
                 else:
-                    hashes_ok &= item.get('id') == chunk_id(artifact_id, item.get('page'), item.get('section'), text)
-                    row=parents.get(item.get('id'))
+                    hashes_ok &= item.get('id') == chunk_id(ident, item.get('page'), item.get('section'), text)
+                    row=parents.get((ident, item.get('id')))
                     database_ok &= row is not None and row==text and text_hash(row)==item.get('text_sha256')
                 prompt_ok &= bool(text) and text in prompt
                 context_ok &= bool(text) and text in context

@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 const { chromium } = require('playwright');
 
 async function main() {
@@ -21,6 +22,8 @@ async function main() {
     const bubble = a.locator('.bubble.assistant').last();
     await bubble.getByRole('region', { name: 'Answer evaluation' }).waitFor();
     assert.match(await bubble.textContent(), /green triangle/i);
+    await bubble.getByRole('button', { name: 'Mark answer helpful' }).click();
+    await bubble.getByText('Thanks for your feedback.').waitFor();
     await a.getByText(/Community-added/).waitFor();
     const shots = path.resolve(__dirname, '../docs/screenshots');
     fs.mkdirSync(shots, { recursive: true });
@@ -45,12 +48,15 @@ async function main() {
     assert.equal(pdf.status(), 200);
     await b.goto(base + '/collection');
     await b.getByLabel('Find an object by name or artifact ID').fill(ident);
-    await b.getByRole('link', { name: /Museum Textile Study/ }).waitFor();
+    await b.locator('a[href="/artifact/' + ident + '"]').waitFor();
     await a.goto(base + '/add-document');
     await a.locator('#document-files').setInputFiles(fixture);
     await a.getByRole('button', { name: 'Add documents' }).click();
+    await a.getByRole('link', { name: 'Open artifact' }).click();
     await a.waitForURL('**/artifact/' + ident, { timeout: 60000 });
-    console.log(`PASS upload + SSE answer, clean visitor QR scan/chat, duplicate redirect, source PDF: ${ident}`);
+    const python = process.env.PYTHON_EXE || path.resolve(__dirname, '../.venv/Scripts/python.exe');
+    execFileSync(python, [path.resolve(__dirname, 'mysql_verify_e2e.py'), ident], { cwd: path.resolve(__dirname, '..'), stdio: 'inherit' });
+    console.log(`PASS upload + answer + feedback + clean visitor QR/chat + MySQL: ${ident}`);
   } finally { await browser.close(); }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

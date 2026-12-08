@@ -339,6 +339,9 @@ def web_runtime_config():
 
 
 def make_provider():
+    if config.ROAMING_RAG:
+        log.warning('Offline roaming blocked outbound web provider construction')
+        raise RuntimeError('Web search is disabled during offline roaming')
     factories = {
         'openai': OpenAIProvider,
         'tavily': lambda: APIProvider('tavily'),
@@ -569,6 +572,10 @@ def tier2_plan(question, chunks, models, trace):
 
 
 async def search_web(record, question, ident, request_id, models, provider=None, budget=None, blocked_urls=()):
+    if config.ROAMING_RAG:
+        log.warning('Offline roaming blocked outbound web search')
+        return {'status': 'web_disabled', 'provider': 'disabled', 'provider_calls': 0,
+                'provider_attempts': [], 'passages': []}
     query = query_for(record, question)
     cached = await asyncio.to_thread(cache_get, config.DATA / 'museum.db', ident, query)
     if cached:

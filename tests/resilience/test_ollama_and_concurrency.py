@@ -182,6 +182,7 @@ def test_bounded_llm_queue_fifo_and_busy_limit(monkeypatch):
             monkeypatch.setattr(main, 'plan', lambda q, c, m, ident, trace=None: {'branch': 'CORRECT', 'score': 0.9, 'ranked': [(0.9, c[1])]})
             monkeypatch.setattr(main, 'select_verified_context', lambda *a: ('ctx', [1], [{'id': 'x', 'text': 'ctx'}]))
             monkeypatch.setattr(main, 'pre_generation_gate', lambda *a, **kw: {'passed': True, 'checks': []})
+            monkeypatch.setattr(main, 'score_answer', lambda *a, **kw: {'status':'ready','method':'test','calibrated':True,'faithfulness':100,'estimated_accuracy':95,'sentence_support':[{'sentence':'Answered cleanly.','supported':True}],'supported_count':1,'unsupported_count':0,'scored_sentence_count':1,'hallucination_check':'Passed','unsupported_claims':[],'sources':{'museum':[1],'web':[],'structured':False}})
 
             release = asyncio.Event()
             entered = asyncio.Event()

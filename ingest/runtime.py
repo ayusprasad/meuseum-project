@@ -102,7 +102,7 @@ def _reject(db, root, path, filename, digest, status, reason, artifact_id=None, 
     db.commit()
     result = {'filename': filename, 'status': status, 'artifact_id': artifact_id, 'reason': reason,
               'outcome': outcome or ('NEAR_DUPLICATE' if status == 'duplicate' else 'REJECTED'),
-              'similarity': similarity}
+              'similarity': similarity, 'sha256': digest}
     if artifact_id:
         row = db.execute('SELECT pdf,publication,deleted_at FROM artifacts WHERE id=?', (artifact_id,)).fetchone()
         result.update(artifact_url=f'/artifact/{artifact_id}', pdf_url=f'/media/documents/{row[0]}',
@@ -203,7 +203,7 @@ def _near_duplicate(db, text, embed, data=None, metrics=None):
     return digest, None, None
 
 
-def ingest_new_document(path, *, data=None, embed=None, original_name=None, progress=None):
+def ingest_new_document(path, *, data=None, embed=None, original_name=None, progress=None, override_near=False):
     """Claim a PDF, validate and publish one artifact; return its status and record.
 
     The caller updates the live in-memory index only after this function returns.
@@ -239,12 +239,12 @@ def ingest_new_document(path, *, data=None, embed=None, original_name=None, prog
                 accession = details.get('Accession number')
                 duplicate_metrics = {}
                 text_hash, near, near_id = _near_duplicate(db, '\n'.join(pages), embed, data, duplicate_metrics)
-                if near:
+                if near and not override_near:
                     return _reject(db, root, claimed, filename, digest, 'duplicate', near, near_id,
                                    outcome='NEAR_DUPLICATE', similarity=duplicate_metrics.get('similarity'))
                 for existing_id, existing_title, existing_details in db.execute('SELECT id,title,details FROM artifacts'):
                     existing_accession = json.loads(existing_details or '{}').get('Accession number')
-                    if (title.strip().casefold() == existing_title.strip().casefold() or
+                    if not override_near and (title.strip().casefold() == existing_title.strip().casefold() or
                             accession and existing_accession and accession.strip().casefold() == existing_accession.strip().casefold()):
                         return _reject(db, root, claimed, filename, digest, 'rejected',
                                        'Title or accession number conflicts with an existing artifact', existing_id,
@@ -340,6 +340,7 @@ def ingest_new_document(path, *, data=None, embed=None, original_name=None, prog
                 except OSError:
                     log.warning('Committed upload could not remove its processing copy')
                 result = {'filename': filename, 'status': 'added', 'outcome': 'UNIQUE', 'artifact_id': ident, 'reason': None,
+                          'sha256': digest,
                           'pdf_url': f'/media/documents/{output_name}', 'artifact_url': f'/artifact/{ident}', 'publication': publication}
                 emit('ready' if publication == 'published' else 'pending_approval', ident)
                 return result

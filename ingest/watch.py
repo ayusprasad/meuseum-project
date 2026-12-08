@@ -33,8 +33,14 @@ def queue_documents(source):
     return len(files)
 
 
-async def watch_forever(*, data=None, embed=None, on_added=None, on_sync=None, once=False, stop=None):
+async def watch_forever(*, data=None, embed=None, on_added=None, on_sync=None, once=False, stop=None, logger=None):
     root = folders(data)
+    owned_logger = None
+    if logger is None and config.MYSQL_ENABLED and Path(data or config.DATA).resolve() == config.DATA.resolve():
+        from backend.app.qa_logging import QALogger
+        owned_logger = QALogger(data_dir=config.ROOT)
+        owned_logger.start()
+        logger = owned_logger
     observed = {}
     interval = config.WATCH_INTERVAL_S
     while True:
@@ -56,6 +62,8 @@ async def watch_forever(*, data=None, embed=None, on_added=None, on_sync=None, o
             observed.pop(path, None)
             try:
                 result = await asyncio.to_thread(process_document, path, data=data, embed=embed)
+                if logger is not None:
+                    logger.enqueue_upload(result)
                 if result['status'] == 'added' and on_added:
                     await on_added(result['artifact_id'])
                 log.info('Upload watcher result: %s %s', result['status'], result.get('artifact_id'))
@@ -65,8 +73,10 @@ async def watch_forever(*, data=None, embed=None, on_added=None, on_sync=None, o
             if path not in files:
                 observed.pop(path)
         if once and not files and not observed:
+            if owned_logger is not None: owned_logger.stop(timeout=2)
             return
         if stop is not None and stop.is_set():
+            if owned_logger is not None: owned_logger.stop(timeout=2)
             return
         await asyncio.sleep(interval)
 

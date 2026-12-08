@@ -6,6 +6,7 @@ import re
 import sqlite3
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -47,17 +48,21 @@ def run_checks():
         check('thresholds', 'PASS', 'T_VERY_LOW < T_LOW < T_HIGH')
         if thresh_ok else check('thresholds', 'FAIL', 'CRAG thresholds out of order', 'Fix T_VERY_LOW < T_LOW < T_HIGH in .env')
     )
-    web = web_runtime_config()
-    if web['message']:
-        provider_detail = web['message']
+    if config.ROAMING_RAG:
+        local = urlsplit(config.LLM_BASE_URL).hostname in ('localhost', '127.0.0.1', '::1')
+        results.append(check('offline_roaming', 'PASS' if local else 'FAIL',
+                             'Roaming RAG is active; answer path is local-only' if local else 'Offline mode needs a loopback LLM endpoint',
+                             '' if local else 'Set LLM_BASE_URL to local Ollama'))
+        results.append(check('web_provider', 'PASS', 'Web provider is disabled in the answer path'))
     else:
-        provider_detail = f"provider={web['provider']}"
-    provider_detail += f"; chain={' -> '.join(web['provider_chain']) or 'none'}"
-    provider_detail += f"; key_set={str(web['api_key_set']).lower()}"
-    provider_detail += f"; allow_web_default={str(web['allow_web_default']).lower()}"
-    provider_detail += f"; quota_remaining={web['quota_remaining']}/{web['quota_daily_limit']}"
-    provider_detail += f"; timeout={web['total_budget_s']}s total/{web['fetch_timeout_s']}s per fetch"
-    results.append(check('web_provider', 'PASS' if web['enabled'] else 'WARN', provider_detail))
+        web = web_runtime_config()
+        provider_detail = web['message'] or f"provider={web['provider']}"
+        provider_detail += f"; chain={' -> '.join(web['provider_chain']) or 'none'}"
+        provider_detail += f"; key_set={str(web['api_key_set']).lower()}"
+        provider_detail += f"; allow_web_default={str(web['allow_web_default']).lower()}"
+        provider_detail += f"; quota_remaining={web['quota_remaining']}/{web['quota_daily_limit']}"
+        provider_detail += f"; timeout={web['total_budget_s']}s total/{web['fetch_timeout_s']}s per fetch"
+        results.append(check('web_provider', 'PASS' if web['enabled'] else 'WARN', provider_detail))
 
     quota_path = config.DATA / 'web_quota.json'
     if quota_path.is_file():

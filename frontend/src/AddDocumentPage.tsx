@@ -3,7 +3,9 @@ import { Link, useNavigate } from 'react-router-dom';
 import type { Message, Pipeline, Scores } from './ArtifactPage';
 import { readEvents } from './readEvents';
 
-type UploadResult = { filename: string; status: 'added' | 'duplicate' | 'rejected'; artifact_id: string | null; reason: string | null; pdf_url?: string; publication?: string };
+type UploadResult = { filename: string; status: 'added' | 'duplicate' | 'rejected'; outcome?: string; artifact_id: string | null; reason: string | null; pdf_url?: string; publication?: string; duration_ms?: number; steps?: { name: string; duration_ms: number }[] };
+
+const phaseLabels: Record<string, string> = { validating: 'Validating PDF…', checking_duplicates: 'Checking for duplicates…', registering: 'Creating artifact and QR…', indexing: 'Indexing the document…', persisting: 'Saving the document…', ready: 'Ready for every visitor', duplicate: 'Opening the existing artifact…', pending_approval: 'Awaiting museum approval' };
 
 export default function AddDocumentPage() {
   const navigate = useNavigate();
@@ -47,8 +49,7 @@ export default function AddDocumentPage() {
         const response = await fetch('/api/upload-and-ask', { method: 'POST', body: form });
         await readEvents(response, (kind, value) => {
           if (kind === 'status') {
-            const labels: Record<string, string> = { validating: 'Validating PDF…', checking_duplicates: 'Checking for duplicates…', indexing: 'Indexing the document…', ready: 'Ready for every visitor', duplicate: 'Opening the existing artifact…', pending_approval: 'Awaiting museum approval' };
-            if (value.phase) setStatus(labels[value.phase] || value.phase);
+            if (value.phase) setStatus(phaseLabels[value.phase] || value.phase);
             if (value.status) { result = value; setResults([value]); }
           } else if (kind === 'token') { text += value; setAnswer(text); }
           else if (kind === 'sources') pages = value;
@@ -66,28 +67,19 @@ export default function AddDocumentPage() {
     }
     const form = new FormData();
     files.forEach(file => form.append('files', file, file.name));
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/upload');
-    xhr.upload.onprogress = event => {
-      if (event.lengthComputable) setProgress(Math.round(event.loaded * 100 / event.total));
-    };
-    xhr.onload = () => {
-      setBusy(false);
-      try {
-        const body = JSON.parse(xhr.responseText);
-        if (xhr.status < 200 || xhr.status >= 300) throw new Error(body.message || 'Upload failed');
-        setResults(body.results || []);
-        setProgress(100);
-        const existing = body.results?.[0];
-        if (body.results?.length === 1 && existing.status === 'duplicate' && existing.artifact_id && existing.publication !== 'pending' && existing.publication !== 'unpublished') {
-          navigate('/artifact/' + encodeURIComponent(existing.artifact_id));
+    try {
+      const response = await fetch('/api/upload-events', { method: 'POST', body: form });
+      const completed: UploadResult[] = [];
+      await readEvents(response, (kind, value) => {
+        if (kind === 'status' && value.phase) setStatus(`${value.filename || 'Document'}: ${phaseLabels[value.phase] || value.phase}`);
+        if (kind === 'report') {
+          completed.push(value as UploadResult);
+          setResults([...completed]);
+          setProgress(Math.round(completed.length * 100 / files.length));
         }
-      } catch (cause) {
-        setError(cause instanceof Error ? cause.message : 'Upload failed');
-      }
-    };
-    xhr.onerror = () => { setBusy(false); setError('The guide server could not be reached.'); };
-    xhr.send(form);
+      });
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Upload failed'); }
+    finally { setBusy(false); }
   }
 
   return <div className="add-document-page">
@@ -108,7 +100,7 @@ export default function AddDocumentPage() {
     <textarea id="upload-question" value={question} maxLength={2000} disabled={busy} onChange={event => setQuestion(event.target.value)} placeholder="What would you like to know about the object?" />
     {files.length > 0 && <div aria-live="polite"><p>{files.length} selected: {files.map(f => f.name).join(', ')}</p>
       <button type="button" className="document-submit" onClick={() => void submit()} disabled={busy}>{busy ? 'Adding…' : question.trim() ? 'Upload and ask' : 'Add documents'}</button></div>}
-    {busy && <div role="status">{question.trim() ? status || 'Uploading PDF…' : <><progress max="100" value={progress} aria-label="Upload progress" /> {progress}% uploaded; indexing may take a little longer.</>}</div>}
+    {busy && <div role="status">{status || 'Uploading PDF…'} {!question.trim() && <><progress max="100" value={progress} aria-label="Documents completed" /> {progress}% complete</>}</div>}
     {answer && <p aria-live="polite" className="upload-answer">{answer}</p>}
     {error && <p role="alert" className="document-error">{error}</p>}
     {results.length > 0 && <section aria-label="Upload results" aria-live="polite" className="document-results">

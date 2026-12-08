@@ -163,14 +163,20 @@ def main_eval():
     p.add_argument('--pilot', action='store_true')
     p.add_argument('--limit', type=int)
     p.add_argument('--resume', action='store_true')
+    p.add_argument('--output', type=Path, help='Write this run separately from the historical baseline')
+    p.add_argument('--categories', help='Comma-separated category names to evaluate')
     args = p.parse_args()
 
     all_rows = [json.loads(x) for x in (ROOT / 'data' / 'eval_dataset.jsonl').read_text(encoding='utf8').splitlines()]
     work = [x for x in all_rows if x['split'] == args.split]
+    if args.categories:
+        selected_categories = {value.strip() for value in args.categories.split(',') if value.strip()}
+        work = [item for item in work if item['category'] in selected_categories]
     if args.pilot:
         work = sample_stratified(work, 80)
 
-    output = ROOT / 'docs' / f'eval_{args.split}_v2.jsonl'
+    output = args.output or ROOT / 'docs' / f'eval_{args.split}_v2.jsonl'
+    output.parent.mkdir(parents=True, exist_ok=True)
     old = [json.loads(x) for x in output.read_text(encoding='utf8').splitlines()] if args.resume and output.exists() else []
     if not args.resume:
         output.write_text('', encoding='utf8')

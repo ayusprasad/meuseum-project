@@ -27,6 +27,7 @@ class PipelineTrace:
 
     def pipeline(self):
         result={key: self.data[key] for key in ('path', 'source', 'vector_db', 'llm', 'web', 'integrity')}
+        if 'roaming' in self.data: result['roamed']=self.data['roaming']
         if 'original_request_id' in self.data: result['original_request_id']=self.data['original_request_id']
         return result
 

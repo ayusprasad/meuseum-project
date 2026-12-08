@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
-import { SafeText } from './safeText';
+import { SupportedText } from './safeText';
 import { EvaluationLine } from './EvaluationLine';
 import { useSpeaker, useVoiceCapture } from './voice';
 
@@ -38,6 +38,7 @@ export type Pipeline = {
     attempted?: boolean;
   };
   integrity: { passed: boolean | null; checks: { name: string; ok: boolean }[] };
+  roamed?: { used: boolean; sources: { artifact_id: string; title: string; page: number }[] };
 };
 
 export type SentenceSupport = {
@@ -45,19 +46,36 @@ export type SentenceSupport = {
   supported: boolean;
   lexical_overlap: number;
   missing_entities: string[];
+  best_span_overlap?: number;
+  number_mismatch?: boolean;
+  relation_mismatch?: boolean;
+  embedding_similarity?: number | null;
+  cross_encoder_score?: number | null;
+  support_method?: string;
 };
 
 export type Scores = {
   status: 'ready' | 'unavailable';
   reason?: string;
+  qa_id?: string;
   method?: string;
   calibrated?: boolean;
-  faithfulness?: number;
+  faithfulness?: number | null;
   estimated_accuracy?: number | null;
+  hallucination_check?: 'Passed' | 'Review needed' | 'Likely unsupported' | 'N/A';
+  supported_count?: number;
+  unsupported_count?: number;
+  scored_sentence_count?: number;
+  filtered_unsupported_count?: number;
+  scoring_ms?: number;
+  accuracy_features?: {
+    calibration_path?: string | null;
+    calibration_n?: number | null;
+  };
   refusal?: { refused: boolean; reason_code: string | null };
   unsupported_claims?: string[];
   sentence_support?: SentenceSupport[];
-  sources?: { museum: number[]; web: string[]; structured: boolean };
+  sources?: { museum: number[]; roamed?: { artifact_id: string; title: string; page: number }[]; web: string[]; structured: boolean };
 };
 
 export type Message = {
@@ -76,6 +94,35 @@ export type Message = {
   stopped?: boolean;
   questionText?: string;
 };
+
+function FeedbackButtons({ qaId }: { qaId: string }) {
+  const [sent, setSent] = useState(false);
+  const [busy, setBusy] = useState(false);
+  async function submit(rating: -1 | 1) {
+    if (busy || sent) return;
+    setBusy(true);
+    try {
+      await fetch('/api/feedback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ qa_id: qaId, rating }),
+      });
+      setSent(true);
+    } catch {
+      // Feedback is optional and never changes the answer experience.
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="answer-feedback" role="group" aria-label="Rate this answer">
+      {sent ? <span>Thanks for your feedback.</span> : <>
+        <button type="button" aria-label="Mark answer helpful" disabled={busy} onClick={() => void submit(1)}>👍</button>
+        <button type="button" aria-label="Mark answer not helpful" disabled={busy} onClick={() => void submit(-1)}>👎</button>
+      </>}
+    </div>
+  );
+}
 
 function MicIcon() {
   return (
@@ -165,9 +212,14 @@ function ScorePanel({ message }: { message: Message }) {
             Museum records p.{p}
           </span>
         ))}
+        {scores.sources?.roamed?.map((source) => (
+          <span className="source-badge" key={`${source.artifact_id}:${source.page}`}>
+            {source.title} ({source.artifact_id}) p.{source.page}
+          </span>
+        ))}
       </div>
       <WebSourceLinks urls={webUrls} />
-      {!declined && scores.faithfulness !== undefined && scores.faithfulness < 72 && (
+      {!declined && (scores.hallucination_check === 'Review needed' || scores.hallucination_check === 'Likely unsupported') && (
         <div className="verify-note">Verify with museum staff</div>
       )}
       <details className="check-details">
@@ -175,8 +227,8 @@ function ScorePanel({ message }: { message: Message }) {
         <div className="check-body">
           <p>
             Method:{' '}
-            {scores.method === 'lexical_entity_v1' ? 'lexical and entity check (not semantic entailment)' : scores.method}.{' '}
-            {scores.calibrated ? 'Estimated accuracy is calibrated on the held-out/calibration split.' : 'Estimated accuracy is uncalibrated.'}
+            {scores.method === 'evidence_support_v2' ? 'normalized evidence, entity, number, date, and relation checks; semantic models are tie-breakers only' : scores.method}.{' '}
+            {scores.calibrated ? 'Estimated accuracy is monotonic-calibrated on the stored evaluation labels, not human verified.' : 'Estimated accuracy is N/A because required inputs are unavailable.'}
           </p>
           {message.pipeline && <p>Path: {message.pipeline.path.replace(/_/g, ' ')}</p>}
           {message.pipeline?.web.provider && (
@@ -215,6 +267,8 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
   const [readVoice, setReadVoice] = useState(localStorage.getItem('museum-read-voice') !== 'false');
   const [voiceDraft, setVoiceDraft] = useState(false);
   const [language, setLanguage] = useState(() => (navigator.language.toLowerCase() === 'en-us' ? 'en-US' : 'en-IN'));
+  const [qaLoggingEnabled, setQaLoggingEnabled] = useState(false);
+  const [roamingRag, setRoamingRag] = useState(true);
   const [allowWeb, setAllowWeb] = useState(localStorage.getItem('museum-allow-web') !== 'false');
 
   const end = useRef<HTMLDivElement>(null);
@@ -233,6 +287,14 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
   const latestAnswer = useRef<string | null>(null);
 
   const speaker = useSpeaker(language);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/health').then((response) => response.json()).then((health) => {
+      if (active) { setQaLoggingEnabled(Boolean(health.qa_logging_enabled)); setRoamingRag(Boolean(health.roaming_rag)); }
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
   const voice = useVoiceCapture({
     language,
     stopSpeech: speaker.stop,
@@ -422,7 +484,9 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
           question: q,
           history,
           session_id: session.current,
-          allow_web: allowWeb,
+          allow_web: roamingRag ? false : allowWeb,
+          language,
+          input_mode: fromVoice ? 'voice' : 'text',
         }),
         signal: ctrl.signal,
       });
@@ -687,7 +751,7 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
                 )}
                 {m.text ? (
                   <span className="bubble-text">
-                    <SafeText text={m.text} />
+                    <SupportedText text={m.text} sentences={m.scores?.sentence_support} />
                   </span>
                 ) : (
                   <span className="typing">{m.statusText || <>Thinking<span>...</span></>}</span>
@@ -700,6 +764,7 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
                   </div>
                 ) : null}
                 {m.role === 'assistant' && <ScorePanel message={m} />}
+                {m.role === 'assistant' && m.scores?.qa_id && <FeedbackButtons qaId={m.scores.qa_id} />}
                 {m.role === 'assistant' &&
                   !m.error &&
                   !m.stopped &&
@@ -779,7 +844,7 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
             </p>
           </details>
 
-          <label className="web-consent">
+          {!roamingRag && <label className="web-consent">
             <input
               type="checkbox"
               checked={allowWeb}
@@ -789,7 +854,7 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
               }}
             />{' '}
             Allow internet search
-          </label>
+          </label>}
 
           <form
             onSubmit={(e) => {
@@ -840,6 +905,7 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
             {voice.status}
           </div>
           <p className="chat-foot">Answers are based on the museum’s available records.</p>
+          {qaLoggingEnabled && <p className="privacy-note">Questions are stored anonymously to improve the guide.</p>}
         </div>
       </section>
     </div>

@@ -17,10 +17,12 @@ from .rag.crag import groundedness, plan
 from .rag.context import artifact_prefix, is_broad, select_verified_context, token_count
 from .rag.generate import ProviderError, build_messages, fast_json, request_stats, stream_answer, warm_prefix
 from .rag.integrity import pre_generation_gate
+from .rag.roam import roam
 from .rag.spans import materialize_spans
 from .rag.structured import structured_answer
 from .rag.trace import PipelineTrace, append_trace, find_trace
 from .rag.web_fallback import OFF_TOPIC, init_registry, on_topic, search_web, tier2_plan, web_runtime_config, web_search_budget_s
+from .qa_logging import QALogger, build_qa_record
 from .scoring.scorer import METHOD as SCORING_METHOD, retain_supported_sentences, score_answer
 from .scoring.worker import ScoringWorker
 from .voice import stt
@@ -157,8 +159,15 @@ async def lifespan(app):
         metrics={'chat_requests': 0, 'cache_eligible': 0, 'cache_hits': 0},
         llm_state='not configured', chat_active=0, warm_task=None, last_warmed=None,
         upload_task=None, uploaded_artifacts=sum(ident.startswith('UPL-') for ident in records),
-        preparing=set(),
+        preparing=set(), qa_logger=None, qa_session_salt=config.MYSQL_SESSION_SALT or uuid.uuid4().hex,
     )
+    if config.MYSQL_ENABLED:
+        try:
+            state['qa_logger'] = QALogger(data_dir=config.ROOT)
+            state['qa_logger'].start()
+        except Exception:
+            state['qa_logger'] = None
+            log.warning('Anonymous Q&A logging could not start; chat remains available')
     if config.LLM_BASE_URL and config.LLM_MODEL:
         state['llm_state'] = 'warming'
         try:
@@ -170,7 +179,7 @@ async def lifespan(app):
             state['llm_state'] = 'unavailable'
     if config.UPLOAD_ENABLED and models is not None:
         from ingest.watch import watch_forever
-        state['upload_task'] = asyncio.create_task(watch_forever(data=config.DATA, embed=models.embed, on_added=_register_uploaded, on_sync=_sync_catalog))
+        state['upload_task'] = asyncio.create_task(watch_forever(data=config.DATA, embed=models.embed, on_added=_register_uploaded, on_sync=_sync_catalog, logger=state.get('qa_logger')))
     yield
     if state.get('upload_task'):
         state['upload_task'].cancel()
@@ -181,6 +190,8 @@ async def lifespan(app):
     if state.get('warm_task') and not state['warm_task'].done():
         state['warm_task'].cancel()
     state['scoring'].close()
+    if state.get('qa_logger'):
+        state['qa_logger'].stop()
     await state['client'].aclose()
 
 
@@ -227,7 +238,7 @@ async def guard_and_headers(request: Request, call_next):
         if len(queue) >= 120:
             return _error_json(429, 'rate_limited', 'Too many requests', rid)
         queue.append(now)
-        if request.url.path in ('/api/upload', '/api/upload-and-ask'):
+        if request.url.path in ('/api/upload', '/api/upload-events', '/api/upload-and-ask'):
             length = request.headers.get('content-length', '')
             if length.isdigit() and int(length) > 10 * (config.UPLOAD_MAX_MB * 1024 * 1024 + 4096):
                 return _error_json(413, 'upload_too_large', 'Upload request is too large', rid)
@@ -324,6 +335,14 @@ class Chat(BaseModel):
     history: list[ChatTurn] = Field(default_factory=list, max_length=12)
     session_id: str = Field(default='', max_length=100)
     allow_web: bool = True
+    language: Literal['en-IN', 'en-US'] = 'en-IN'
+    input_mode: Literal['text', 'voice'] = 'text'
+
+
+class ChatFeedback(BaseModel):
+    qa_id: str = Field(min_length=32, max_length=32, pattern=r'^[0-9a-f]{32}$')
+    rating: Literal[-1, 1]
+    comment: str | None = Field(default=None, max_length=1000)
 
 
 @app.get('/api/health')
@@ -332,12 +351,25 @@ async def health():
     idx_err = state.get('index_error')
     llm_st = state.get('llm_state', 'starting')
     overall = 'degraded' if (idx_err or llm_st == 'unavailable') else 'ok'
-    result = {'status': overall, 'artifacts': len(state.get('records', {})), 'uploaded_artifacts': state.get('uploaded_artifacts', 0), 'upload_watcher_running': bool(state.get('upload_task') and not state['upload_task'].done()), 'llm_configured': bool(config.LLM_BASE_URL and config.LLM_MODEL), 'llm_state': llm_st, 'web': web_runtime_config()}
+    result = {'status': overall, 'artifacts': len(state.get('records', {})), 'uploaded_artifacts': state.get('uploaded_artifacts', 0), 'upload_watcher_running': bool(state.get('upload_task') and not state['upload_task'].done()), 'llm_configured': bool(config.LLM_BASE_URL and config.LLM_MODEL), 'llm_state': llm_st, 'qa_logging_enabled': config.MYSQL_ENABLED, 'roaming_rag': config.ROAMING_RAG, 'web': web_runtime_config()}
+    if config.ROAMING_RAG:
+        result['web'] = {'provider': 'disabled', 'message': 'Offline roaming RAG is active', 'allow_web_default': False, 'used': False}
     if idx_err:
         result['index_error'] = 'Local search index unavailable; run scripts/doctor.ps1'
     if config.DEBUG_TRACE:
         result.update(warm_in_flight=bool(state.get('warm_task') and not state['warm_task'].done()), last_warmed_id=state['last_warmed'][0] if state.get('last_warmed') else None)
     return result
+
+
+@app.post('/api/feedback', status_code=202)
+async def submit_feedback(body: ChatFeedback):
+    logger = state.get('qa_logger')
+    if logger is not None:
+        try:
+            logger.enqueue_feedback(body.qa_id, body.rating, body.comment)
+        except Exception:
+            log.warning('Anonymous feedback could not be queued; chat remains available')
+    return {'accepted': True}
 
 
 @app.get('/api/voice/config')
@@ -556,11 +588,15 @@ def _upload_guard(request, count):
     queue.extend([now] * count)
 
 
-async def _process_upload(file, progress=None):
-    from ingest.runtime import folders, ingest_new_document, safe_name
+async def _process_upload(file, progress=None, override_near=False):
+    from ingest.runtime import folders, safe_name
+    from backend.agents.doc_intake import process_document
     staging = folders(config.DATA) / 'processing'
     filename = safe_name(file.filename or 'document.pdf')
     staged = staging / f'{uuid.uuid4().hex}_{filename}'
+    staged_temp = staged.with_name(staged.name + '.part')
+    upload_started = time.perf_counter()
+    result = None
     loop = asyncio.get_running_loop()
     prepared = []
     def observed(phase, ident=None):
@@ -575,27 +611,67 @@ async def _process_upload(file, progress=None):
     try:
         content = await file.read(config.UPLOAD_MAX_MB * 1024 * 1024 + 1)
         if len(content) > config.UPLOAD_MAX_MB * 1024 * 1024:
-            return {'filename': filename, 'status': 'rejected', 'artifact_id': None, 'reason': f'PDF exceeds {config.UPLOAD_MAX_MB} MB'}
-        staged.write_bytes(content)
-        result = await asyncio.to_thread(ingest_new_document, staged, data=config.DATA, embed=state['models'].embed, original_name=filename, progress=observed)
+            result = {'filename': filename, 'status': 'rejected', 'outcome': 'REJECTED', 'artifact_id': None,
+                      'reason': f'PDF exceeds {config.UPLOAD_MAX_MB} MB'}
+            return result
+        staged_temp.write_bytes(content)
+        staged_temp.replace(staged)
+        result = await asyncio.to_thread(process_document, staged, data=config.DATA, embed=state['models'].embed,
+                                         original_name=filename, progress=observed, override_near=override_near)
         result['filename'] = filename
         if result.get('artifact_id'):
             await _register_uploaded(result['artifact_id'])
         return result
     except Exception:
         log.exception('Upload processing failed')
-        return {'filename': filename, 'status': 'rejected', 'artifact_id': None, 'reason': 'The document could not be processed. Please try again.'}
+        result = {'filename': filename, 'status': 'rejected', 'outcome': 'REJECTED', 'artifact_id': None,
+                  'reason': 'The document could not be processed. Please try again.'}
+        return result
     finally:
+        if result is not None and state.get('qa_logger') is not None:
+            try:
+                result.setdefault('duration_ms', round((time.perf_counter() - upload_started) * 1000, 3))
+                state['qa_logger'].enqueue_upload(result)
+            except Exception:
+                log.warning('Anonymous upload logging failed; upload remains available')
         for ident in prepared:
             state['preparing'].discard(ident)
         staged.unlink(missing_ok=True)
+        staged_temp.unlink(missing_ok=True)
         await file.close()
 
 
 @app.post('/api/upload')
-async def upload_documents(request: Request, files: list[UploadFile] = File(...)):
+async def upload_documents(request: Request, files: list[UploadFile] = File(...), override_near: bool = Form(False)):
     _upload_guard(request, len(files))
-    return {'results': [await _process_upload(file) for file in files]}
+    if override_near:
+        _require_local_admin(request)
+    return {'results': [await _process_upload(file, override_near=override_near) for file in files]}
+
+
+@app.post('/api/upload-events')
+async def upload_documents_events(request: Request, files: list[UploadFile] = File(...), override_near: bool = Form(False)):
+    _upload_guard(request, len(files))
+    if override_near:
+        _require_local_admin(request)
+    async def stream():
+        for index, file in enumerate(files):
+            updates = asyncio.Queue()
+            task = asyncio.create_task(_process_upload(file, lambda phase, ident: updates.put_nowait((phase, ident)), override_near))
+            try:
+                while not task.done() or not updates.empty():
+                    try:
+                        phase, ident = await asyncio.wait_for(updates.get(), .1)
+                        yield event('status', {'branch': 'uploading', 'index': index, 'filename': file.filename,
+                                               'phase': phase, 'artifact_id': ident})
+                    except asyncio.TimeoutError:
+                        continue
+                yield event('report', {'index': index, **(await task)})
+            finally:
+                if not task.done():
+                    task.add_done_callback(lambda completed: completed.exception() if not completed.cancelled() else None)
+    return StreamingResponse(stream(), media_type='text/event-stream',
+                             headers={'Cache-Control':'no-cache','X-Accel-Buffering':'no','X-Request-ID':_req_id(request)})
 
 
 @app.post('/api/upload-and-ask')
@@ -751,7 +827,9 @@ async def chat(body: Chat, request: Request):
     trace.data['request_id'] = rid
     web_status = web_runtime_config()
     trace.data['web'].update(provider=web_status['provider'], provider_message=web_status['message'])
-    if not config.ENABLE_WEB_FALLBACK:
+    if config.ROAMING_RAG:
+        trace.data['web'].update(provider='disabled', provider_message='Offline roaming RAG is active', blocked_reason='roaming_offline')
+    elif not config.ENABLE_WEB_FALLBACK:
         trace.data['web']['blocked_reason'] = 'feature_disabled'
     elif not body.allow_web:
         trace.data['web']['blocked_reason'] = 'visitor_disabled'
@@ -772,6 +850,7 @@ async def chat(body: Chat, request: Request):
 
     async def generate():
         t = trace.data
+        r = state.get('records', {}).get(body.artifact_id, {})
         answer = ''
         stats = {'llm_calls': 0}
         context_token = request_stats.set(stats)
@@ -792,6 +871,7 @@ async def chat(body: Chat, request: Request):
         web_docs = []
         web_failure = None
         final_scores = None
+        qa_logged = False
 
         def mark_first():
             if 'ttft_ms' not in stats:
@@ -803,6 +883,30 @@ async def chat(body: Chat, request: Request):
             t['scoring_ms'] = round(t.get('scoring_ms', 0.0) + elapsed, 3)
             scored['scoring_ms'] = t['scoring_ms']
             return scored
+
+        def queue_qa_log(scores=None, is_error=False):
+            nonlocal qa_logged
+            logger = state.get('qa_logger')
+            if qa_logged or logger is None:
+                return None
+            qa_logged = True
+            try:
+                usage = stats.get('usage') or {}
+                t['llm'].update(used=stats['llm_calls'] > 0,
+                                model=stats.get('response_model') or (stats['fast_responses'][-1]['model'] if stats.get('fast_responses') else None),
+                                prompt_tokens=usage.get('prompt_tokens'), output_tokens=usage.get('completion_tokens'))
+                t['ttft_ms'] = stats.get('ttft_ms')
+                t['retrieval_ms'] = round(retrieval_ms, 2)
+                record, sources = build_qa_record(
+                    body=body, trace=trace, answer='' if is_error else answer, scores=scores,
+                    artifact_source=r.get('source', 'original'), retrieval_ms=round(retrieval_ms, 2),
+                    ttft_ms=stats.get('ttft_ms'), total_ms=round((time.perf_counter() - started) * 1000, 2),
+                    error=is_error, session_salt=state.get('qa_session_salt') or config.MYSQL_SESSION_SALT or uuid.uuid4().hex,
+                )
+                return logger.enqueue_qa(record, sources)
+            except Exception:
+                log.warning('Anonymous Q&A logging failed; chat remains available')
+                return None
 
         def status(branch, source_pages, **extra):
             if 'status_ms' not in stats:
@@ -860,16 +964,20 @@ async def chat(body: Chat, request: Request):
             question = ' '.join(body.question.split())
             visitor_question = question
             r = state['records'][body.artifact_id]
-            configured = bool(config.LLM_BASE_URL and config.LLM_MODEL)
+            from urllib.parse import urlsplit
+            local_llm = urlsplit(config.LLM_BASE_URL).hostname in {'localhost', '127.0.0.1', '::1'}
+            configured = bool(config.LLM_BASE_URL and config.LLM_MODEL and (not config.ROAMING_RAG or local_llm))
+            if config.ROAMING_RAG and not local_llm:
+                log.warning('Offline roaming blocked a non-local language model endpoint')
             followup = bool(body.history and re.search(r'\b(it|its|they|them|their|this|that|these|those|he|she|his|her)\b', question, re.I))
-            mentioned_ids = {x.upper() for x in re.findall(r'\b(?:CMA|WAM)-\d+\b', question, re.I)}
+            mentioned_ids = {x.upper() for x in re.findall(r'\b(?:CMA|WAM|UPL)-\d+\b', question, re.I)}
             foreign_ids = {x for x in mentioned_ids if x in state['records'] and x != body.artifact_id}
             if not foreign_ids:
                 lower = question.casefold()
                 foreign_ids = {ident for ident, record in state['records'].items() if ident != body.artifact_id and record['title'] != r['title'] and len(record['title']) >= 12 and record['title'].casefold() in lower}
             details = json.loads(r['details'])
             exact = structured_answer(question, details) if not foreign_ids else None
-            if foreign_ids:
+            if foreign_ids and not config.ROAMING_RAG:
                 original_branch = 'INCORRECT'
                 t['path'] = 'refusal_no_llm'
                 static_integrity()
@@ -906,12 +1014,22 @@ async def chat(body: Chat, request: Request):
                     disconnected = True
                     return
                 original_branch = result['branch']
+                if foreign_ids and config.ROAMING_RAG:
+                    original_branch = result['branch'] = 'INCORRECT'
                 t['initial_crag_label'] = original_branch
                 budget = config.BROAD_CONTEXT_BUDGET if is_broad(question) else config.CONTEXT_BUDGET
                 context, pages, selected = select_verified_context(body.artifact_id, question, result['ranked'], budget, trace, state['spans'])
                 yield status(original_branch, pages if original_branch != 'INCORRECT' else [], tentative=original_branch != 'CORRECT')
                 off_topic = bool(OFF_TOPIC.search(visitor_question))
-                web_eligible = (configured and config.ENABLE_WEB_FALLBACK and body.allow_web and not off_topic and original_branch in ('INCORRECT', 'AMBIGUOUS') and on_topic(visitor_question, r) and t['vector_db']['queried'] and bool(t['vector_db']['hits']))
+                if config.ROAMING_RAG and configured and not off_topic and original_branch in ('INCORRECT', 'AMBIGUOUS'):
+                    yield status('roaming_local', [], message='Checking other museum records...')
+                    roamed = await asyncio.to_thread(roam, visitor_question, body.artifact_id, state['records'],
+                                                     state['chunks'], state['models'], trace, state['spans'], budget)
+                    if roamed['selected'] and roamed['score'] >= config.T_LOW:
+                        context, selected, pages = roamed['context'], roamed['selected'], []
+                        result['score'] = roamed['score']
+                        result['branch'] = 'CORRECT' if roamed['score'] >= config.T_HIGH else 'AMBIGUOUS'
+                web_eligible = (not config.ROAMING_RAG and configured and config.ENABLE_WEB_FALLBACK and body.allow_web and not off_topic and original_branch in ('INCORRECT', 'AMBIGUOUS') and on_topic(visitor_question, r) and t['vector_db']['queried'] and bool(t['vector_db']['hits']))
                 if web_eligible:
                     context, pages, selected = select_verified_context(body.artifact_id, question, result['ranked'], max(50, budget // 3), trace, state['spans'])
                     web_budget = max(50, budget - token_count(context) - 60)
@@ -959,10 +1077,13 @@ async def chat(body: Chat, request: Request):
                             failed_provider = web_result.get('provider', web_status['provider'])
                             t['web'].update(attempted=True, provider=failed_provider, provider_message='No API key set - using Wikipedia (keyless)' if failed_provider == 'wikipedia' and not config.WEB_SEARCH_API_KEY else None, provider_attempts=web_result.get('provider_attempts', []), provider_calls=web_result.get('provider_calls', 0), failure=web_result.get('status'))
                 gate_ok = True
+                answer_prefix = artifact_prefix(r)
+                if t.get('roaming', {}).get('used'):
+                    answer_prefix += '\nEvidence labelled with another artifact ID describes that other object. Do not attribute it to the scanned object.'
                 if configured and not off_topic:
-                    messages = build_messages(visitor_question, context, artifact_prefix(r), [x.model_dump() for x in body.history[-8:]])
+                    messages = build_messages(visitor_question, context, answer_prefix, [x.model_dump() for x in body.history[-8:]])
                     gate_started = time.perf_counter()
-                    t['integrity'] = pre_generation_gate(config.DATA / 'museum.db', body.artifact_id, t['vector_db'], messages[-1]['content'], selected, context=context, web_docs=web_docs)
+                    t['integrity'] = pre_generation_gate(config.DATA / 'museum.db', body.artifact_id, t['vector_db'], messages[-1]['content'], selected, context=context, web_docs=web_docs, roaming=t.get('roaming'))
                     fits = token_count(messages[0]['content']) + token_count(messages[1]['content']) + 200 <= 2048
                     t['integrity']['checks'].append({'name': 'prompt_fits_model_context', 'ok': fits})
                     t['integrity']['passed'] = t['integrity']['passed'] and fits
@@ -982,7 +1103,7 @@ async def chat(body: Chat, request: Request):
                     answer = "I don't know; the museum records available for this object don't cover that question."
                 else:
                     cache_key = (body.artifact_id, question.casefold())
-                    cached = _cache_get(cache_key) if configured and not followup and config.ENABLE_ANSWER_CACHE and not web_docs and not web_failure else None
+                    cached = _cache_get(cache_key) if configured and not followup and config.ENABLE_ANSWER_CACHE and not web_docs and not web_failure and not t.get('roaming', {}).get('used') else None
                     if configured and not followup and config.ENABLE_ANSWER_CACHE:
                         state['metrics']['cache_eligible'] += 1
                         if cached:
@@ -1049,7 +1170,7 @@ async def chat(body: Chat, request: Request):
                             embedder = getattr(state.get('models'), 'embed', None)
                             while True:
                                 generated_answer = ''
-                                async for token in stream_answer(state['client'], visitor_question, context, record_prefix=artifact_prefix(r), history=[x.model_dump() for x in body.history[-8:]], trace=trace, strict=attempts > 0, temperature=0.0 if attempts else 0.1):
+                                async for token in stream_answer(state['client'], visitor_question, context, record_prefix=answer_prefix, history=[x.model_dump() for x in body.history[-8:]], trace=trace, strict=attempts > 0, temperature=0.0 if attempts else 0.1):
                                     if await request.is_disconnected():
                                         disconnected = True
                                         return
@@ -1090,7 +1211,7 @@ async def chat(body: Chat, request: Request):
                                     final_scores['filtered_unsupported_count'] = removed_count
                             t['generation']['quality_control'] = {'attempts': attempts + 1, 'strict_retry_used': attempts > 0, 'filtered_unsupported_count': removed_count, 'policy': config.UNSUPPORTED_POLICY}
                             state['llm_state'] = 'warm'
-                            if answer and not followup and config.ENABLE_ANSWER_CACHE and not web_docs:
+                            if answer and not followup and config.ENABLE_ANSWER_CACHE and not web_docs and not t.get('roaming', {}).get('used'):
                                 _cache_set(cache_key, {
                                     'answer': answer, 'pages': pages, 'request_id': t['request_id'],
                                     'context': context, 'chunks': copy.deepcopy(selected), 'scores': copy.deepcopy(final_scores),
@@ -1118,6 +1239,7 @@ async def chat(body: Chat, request: Request):
             t['integrity']['passed'] = False
             log.warning('Language model request failed')
             state['llm_state'] = 'unavailable'
+            queue_qa_log(None, is_error=True)
             yield event('error', str(exc))
         except Exception as exc:
             error = True
@@ -1125,6 +1247,7 @@ async def chat(body: Chat, request: Request):
             t['integrity']['checks'].append({'name': 'pipeline_completed', 'ok': False})
             t['integrity']['passed'] = False
             log.exception('Chat stream failed; details omitted to protect provider credentials [%s]', type(exc).__name__)
+            queue_qa_log(None, is_error=True)
             yield event('error', 'The answer could not be generated. Please retry.')
         finally:
             if llm_slot_held and state.get('llm_gate') is not None:
@@ -1199,6 +1322,9 @@ async def chat(body: Chat, request: Request):
                 scores = {'status': 'unavailable', 'reason': 'Scoring timed out'}
             except Exception:
                 scores = {'status': 'unavailable', 'reason': 'Scoring failed'}
+        qa_id = queue_qa_log(scores, is_error=error)
+        if qa_id and isinstance(scores, dict):
+            scores = {**scores, 'qa_id': qa_id}
         yield event('scores', scores)
 
     return StreamingResponse(generate(), media_type='text/event-stream', headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no', 'X-Request-ID': trace.data['request_id']})

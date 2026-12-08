@@ -1,6 +1,6 @@
 # Museum Artifact Guide
 
-Local-first QR artifact scanner and RAG museum guide serving 200 original collection objects plus uploaded museum PDFs (`SQLite WAL` + per-artifact `FAISS` `BGE-small` + `BM25` + `MiniLM` cross-encoder reranker + local Ollama `museum-guide:1.5b`), with deterministic provenance gates, calibrated confidence scores, voice input/readback, and SSRF-hardened web fallback.
+Local-first QR artifact scanner and RAG museum guide serving 200 original collection objects plus uploaded museum PDFs (`SQLite WAL` + per-artifact `FAISS` `BGE-small` + `BM25` + `MiniLM` cross-encoder reranker + local Ollama `museum-guide:1.5b`), with deterministic provenance gates, evidence scores, voice input/readback, and offline cross-artifact correction.
 
 ---
 
@@ -28,7 +28,11 @@ Local administrators can use `python -m ingest.manage unpublish UPL-000001`, `de
 
 For visitors on another device, use a reachable HTTPS origin in `UPLOAD_QR_BASE_URL` before generating QRs, or start v2 with `.\scripts\dev.ps1 -Lan -Port 5174 -BackendPort 8001` on a trusted LAN. The launcher uses the LAN address for newly generated QRs when the configured origin is localhost. A localhost QR cannot reach another computer, and existing stamped PDFs retain their original URL. Physical phone/LAN access still needs a manual check. See [persistence verification](docs/PERMANENT_UPLOADS_VERIFICATION.md).
 
-### OpenAI key for internet search
+### Offline roaming RAG (default)
+
+With `ROAMING_RAG=true`, weak evidence for the scanned object triggers local retrieval over other published museum artifacts. Cross-artifact sources show the other object's name and ID; a weak or missing match leads to a grounded refusal. The chat ignores `allow_web=true`, hides the internet toggle, and blocks web-provider and non-local LLM requests. No OpenAI key is needed. See [roaming verification](docs/roaming_rag.md).
+
+### Legacy internet search (`ROAMING_RAG=false` only)
 
 Keyless internet search works without an OpenAI key. Wikipedia requests use the application's contact User-Agent, and the DDGS fallback uses Bing and DuckDuckGo (`WEB_DDGS_BACKENDS`). Old example User-Agent values containing “configure maintainer contact” are repaired automatically. Custom maintainer contact headers are preserved. If a search fails, the guide still refuses safely; it never treats a connection failure as evidence. General questions such as “what this artifact is about” use the stored object fields when available.
 
@@ -38,7 +42,7 @@ after `OPENAI_API_KEY=`. Save it, run `.\scripts\stop.ps1`, then
 `openai.local.env.example` to `openai.local.env` first. Keep **Allow internet
 search** checked in the chat.
 
-Corrective RAG tries OpenAI web search when museum evidence is insufficient for
+When offline roaming is disabled, corrective RAG can try OpenAI web search when museum evidence is insufficient for
 an eligible question. Sources still go through the integrity gate and answers
 keep their evaluation line. Ollama still writes the final answer. A blank key
 uses keyless search; unavailable OpenAI requests fall back safely. A valid key,
@@ -60,6 +64,24 @@ configuration, not a successful API authentication. See [OpenAI search details](
 | `.\scripts\doctor.ps1 [-BackendPort 8000] [-FrontendPort 5173]` | Audits Python/Node, `.env`, disk/RAM, SQLite integrity, base artifacts plus uploads, images/QRs, and vectors |
 | `.\scripts\backup.ps1` / `.\scripts\restore.ps1 -BackupZip <zip>` | Online SQLite backup plus vectors, images, QRs and uploads (`backups/`), staged restore + `doctor.ps1` check |
 | `.\scripts\verify_all.ps1` | Runs live end-to-end verification across backend, scoring, Playwright E2E, concurrency, and security -> [docs/verification_report.md](docs/verification_report.md) |
+
+### Anonymous MySQL Q&A logging (optional)
+
+The optional analytics logger records each completed answer, refusal, or provider error in a separate local MySQL database; SQLite remains the artifact store. It uses a bounded background writer, queues locally in `logs/qa_buffer.jsonl` during MySQL outages, and replays when MySQL returns. Questions and answers redact email addresses, phone numbers, and common credential patterns; session IDs are stored only as salted hashes. No visitor IP or device identifier is logged. When enabled, the chat shows a short notice and assistant answers include optional thumbs-up/down feedback.
+
+Keep MySQL bound to `127.0.0.1`. Copy `.env.example` to `.env`, then run `.\scripts\mysql_setup.ps1` from an ordinary PowerShell window. The script prompts for the local root password using a hidden prompt, creates `museum_logs` and a least-privilege `museum_app@localhost` account, writes a generated app password only to the Git-ignored `.env`, and applies numbered migrations. On backend startup, missing migrations are applied in the background. If doctor reports a non-local listener, correct the MySQL `bind-address` before setup.
+
+Use `python -m analytics.report` to export the eleven insight views to ignored `reports/` CSVs. The v3 schema adds upload outcomes, roaming rate, questions about uploaded artifacts and unanswered questions after roaming. Purge old records with `python -m analytics.purge` (defaults to `MYSQL_LOG_RETENTION_DAYS`, 365 days) or `python -m analytics.purge --days 90`.
+
+In MySQL Workbench, connect to **127.0.0.1:3306** as **museum_app**, enter the generated local app password from `.env`, and select schema **museum_logs**. Example queries:
+
+```sql
+SELECT question, asked_count FROM v_top_questions ORDER BY asked_count DESC LIMIT 20;
+SELECT day, total_questions, answered, refused, errors FROM v_daily_volume ORDER BY day DESC;
+SELECT artifact_id, question, answer_status, faithfulness, est_accuracy
+FROM qa_log WHERE integrity_passed = 0 OR answer_status <> 'answered'
+ORDER BY created_at DESC LIMIT 50;
+```
 
 ### Host on your local network
 

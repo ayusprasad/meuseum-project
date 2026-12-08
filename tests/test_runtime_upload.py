@@ -115,6 +115,44 @@ def test_near_duplicate_checks_text_and_embedding():
         assert 'similar' in _near_duplicate(db, text, SameEmbed())[1]
 
 
+def test_same_title_with_different_content_is_conflict(upload_env):
+    from backend.agents.doc_intake import process_document
+    incoming = upload_env / 'uploads' / 'incoming'
+    incoming.mkdir(parents=True)
+    first = incoming / 'first.pdf'
+    first.write_bytes(pdf_bytes('Sapphire Tide Clock', 'sapphire gears'))
+    added = process_document(first, data=upload_env, embed=FakeEmbed())
+    assert added['outcome'] == 'UNIQUE'
+    assert any(step['name'] == 'checking_duplicates' for step in added['steps'])
+    second = incoming / 'second.pdf'
+    second.write_bytes(pdf_bytes('Sapphire Tide Clock', 'ruby pendulum'))
+    conflict = process_document(second, data=upload_env, embed=FakeEmbed())
+    assert conflict['status'] == 'rejected' and conflict['outcome'] == 'CONFLICT'
+    assert conflict['artifact_id'] == added['artifact_id']
+    assert conflict['artifact_url'].endswith(added['artifact_id'])
+    third = incoming / 'override.pdf'
+    third.write_bytes(pdf_bytes('Sapphire Tide Clock', 'jade markings'))
+    overridden = process_document(third, data=upload_env, embed=FakeEmbed(), override_near=True)
+    assert overridden['outcome'] == 'UNIQUE' and overridden['artifact_id'] != added['artifact_id']
+
+
+def test_multifile_upload_streams_phases_and_reports(upload_env):
+    with TestClient(main.app) as client:
+        main.upload_limits.clear()
+        raw = pdf_bytes('Silver Tide Compass', 'silver needle')
+        response = client.post('/api/upload-events', files=[
+            ('files', ('first.pdf', raw, 'application/pdf')),
+            ('files', ('renamed.pdf', raw, 'application/pdf')),
+        ])
+        assert response.status_code == 200
+        assert 'event: status' in response.text
+        reports = [json.loads(block.split('data: ', 1)[1].split('\n', 1)[0])
+                   for block in response.text.replace('\r\n', '\n').split('\n\n')
+                   if block.startswith('event: report')]
+        assert [report['outcome'] for report in reports] == ['UNIQUE', 'EXACT_DUPLICATE']
+        assert reports[0]['artifact_id'] == reports[1]['artifact_id']
+
+
 def test_untrusted_pdf_instructions_are_rejected(upload_env):
     incoming = upload_env / 'uploads' / 'incoming'
     incoming.mkdir(parents=True)
