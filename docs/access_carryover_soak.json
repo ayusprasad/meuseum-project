@@ -1,0 +1,27 @@
+{
+  "clients": 5,
+  "duration_s": 180,
+  "requests": 225,
+  "errors": 0,
+  "error_kinds": [],
+  "p50_ms": 25.55,
+  "p95_ms": 45.77,
+  "max_ms": 715.34,
+  "simultaneous_uploads": [
+    {
+      "status": 200,
+      "duration_ms": 381.47,
+      "outcome": "EXACT_DUPLICATE"
+    },
+    {
+      "status": 200,
+      "duration_ms": 479.6,
+      "outcome": "EXACT_DUPLICATE"
+    },
+    {
+      "status": 200,
+      "duration_ms": 499.97,
+      "outcome": "EXACT_DUPLICATE"
+    }
+  ]
+}

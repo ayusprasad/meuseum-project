@@ -1,0 +1,13 @@
+{
+  "method": "One in-process TestClient, alternating 100 measured requests per mode after 20 warm-up requests; same structured question; answer cache disabled; limiter state reset before each request to avoid its 120/min cap. This isolates role-policy overhead, not network or model TTFT.",
+  "legacy": {
+    "n": 100,
+    "p50_ms": 21.969,
+    "p95_ms": 29.767
+  },
+  "guest_role": {
+    "n": 100,
+    "p50_ms": 21.118,
+    "p95_ms": 29.425
+  }
+}

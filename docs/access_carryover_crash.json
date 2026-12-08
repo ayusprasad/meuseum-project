@@ -1,0 +1,9 @@
+{
+  "kill_reached_first_file_move": true,
+  "sqlite_integrity": "ok",
+  "artifact_count_unchanged": true,
+  "half_written_artifact_rows": 0,
+  "unreferenced_processed_pdfs_before_recovery": 1,
+  "unreferenced_processed_pdfs_after_recovery": 0,
+  "mysql_buffer_replayed": true
+}

@@ -201,7 +201,7 @@ async def dashboard(request: Request, period: str = '7d', from_date: str | None 
 async def scan_stream(request: Request):
     access.require(request, 'MANAGER')
     async def events():
-        last = datetime.utcnow() - timedelta(seconds=2)
+        last = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(seconds=2)
         while not await request.is_disconnected():
             def read():
                 con = configured_connection()
@@ -220,7 +220,7 @@ async def scan_stream(request: Request):
                     yield 'event: scan\ndata: ' + json.dumps(item, default=str) + '\n\n'
             except Exception:
                 yield 'event: status\ndata: {"message":"Scan feed reconnecting"}\n\n'
-            await asyncio.sleep(.75)
+            await asyncio.sleep(.25)
     return StreamingResponse(events(), media_type='text/event-stream', headers={'Cache-Control': 'no-cache','X-Accel-Buffering':'no'})
 
 

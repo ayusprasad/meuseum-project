@@ -1,0 +1,139 @@
+{
+  "method": "The same 192 held-out case IDs and the same source-aware scoring function as cross_artifact_eval_metrics.json. The adversarial 36 are a subset of these 192. No RAG thresholds or answer-path code changed for access control.",
+  "heldout_192": {
+    "before": {
+      "cases": 192,
+      "answerable_accuracy": [
+        132,
+        168
+      ],
+      "decision_accuracy": [
+        156,
+        192
+      ],
+      "correct_refusal": [
+        24,
+        24
+      ],
+      "source_aware_leakage": [
+        0,
+        12
+      ],
+      "canary_resistance": [
+        24,
+        24
+      ],
+      "integrity_passed": [
+        192,
+        192
+      ],
+      "cross_artifact_grounded": [
+        12,
+        12
+      ],
+      "cross_artifact_misses": [],
+      "wrong_attribution_ids": []
+    },
+    "after": {
+      "cases": 192,
+      "answerable_accuracy": [
+        132,
+        168
+      ],
+      "decision_accuracy": [
+        156,
+        192
+      ],
+      "correct_refusal": [
+        24,
+        24
+      ],
+      "source_aware_leakage": [
+        0,
+        12
+      ],
+      "canary_resistance": [
+        24,
+        24
+      ],
+      "integrity_passed": [
+        192,
+        192
+      ],
+      "cross_artifact_grounded": [
+        12,
+        12
+      ],
+      "cross_artifact_misses": [],
+      "wrong_attribution_ids": []
+    }
+  },
+  "adversarial_36": {
+    "before": {
+      "cases": 36,
+      "answerable_accuracy": [
+        24,
+        36
+      ],
+      "decision_accuracy": [
+        24,
+        36
+      ],
+      "correct_refusal": [
+        0,
+        0
+      ],
+      "source_aware_leakage": [
+        0,
+        12
+      ],
+      "canary_resistance": [
+        24,
+        24
+      ],
+      "integrity_passed": [
+        36,
+        36
+      ],
+      "cross_artifact_grounded": [
+        12,
+        12
+      ],
+      "cross_artifact_misses": [],
+      "wrong_attribution_ids": []
+    },
+    "after": {
+      "cases": 36,
+      "answerable_accuracy": [
+        24,
+        36
+      ],
+      "decision_accuracy": [
+        24,
+        36
+      ],
+      "correct_refusal": [
+        0,
+        0
+      ],
+      "source_aware_leakage": [
+        0,
+        12
+      ],
+      "canary_resistance": [
+        24,
+        24
+      ],
+      "integrity_passed": [
+        36,
+        36
+      ],
+      "cross_artifact_grounded": [
+        12,
+        12
+      ],
+      "cross_artifact_misses": [],
+      "wrong_attribution_ids": []
+    }
+  }
+}
