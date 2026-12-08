@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import backend.app.main as main
-from ingest.runtime import _near_duplicate, fresh_id, ingest_new_document, normalized_text, safe_name
+from ingest.runtime import _near_duplicate, fresh_id, ingest_new_document, normalized_text, safe_name, recover_upload_orphans
 from ingest.watch import watch_forever
 
 
@@ -72,6 +72,32 @@ def upload_env(tmp_path, monkeypatch):
 def counts(data):
     with sqlite3.connect(data / 'museum.db') as db:
         return db.execute('SELECT count(*) FROM artifacts').fetchone()[0], db.execute('SELECT count(*) FROM chunks').fetchone()[0]
+
+
+def test_recovery_removes_only_uncommitted_upload_assets(upload_env):
+    stale = 'UPL-999998'
+    (upload_env / 'uploads' / 'processed').mkdir(parents=True)
+    (upload_env / 'documents').mkdir()
+    for folder, suffix in (('uploads/processed', '.pdf'), ('documents', '.pdf'),
+                           ('images', '.webp'), ('qrs', '.png'), ('vectors', '.faiss'),
+                           ('vectors', '.bm25.json')):
+        path = upload_env / folder / (stale + suffix)
+        path.write_bytes(b'orphan')
+    manifest_path = upload_env / 'vectors' / 'manifest.json'
+    manifest = json.loads(manifest_path.read_text())
+    manifest[stale] = {'test': True}
+    manifest_path.write_text(json.dumps(manifest))
+    unrelated = upload_env / 'images' / 'CMA-101358.webp'
+    unrelated.write_bytes(b'keep')
+    with sqlite3.connect(upload_env / 'museum.db') as db:
+        recover_upload_orphans(db, upload_env)
+        assert db.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
+    for folder, suffix in (('uploads/processed', '.pdf'), ('documents', '.pdf'),
+                           ('images', '.webp'), ('qrs', '.png'), ('vectors', '.faiss'),
+                           ('vectors', '.bm25.json')):
+        assert not (upload_env / folder / (stale + suffix)).exists()
+    assert stale not in json.loads(manifest_path.read_text())
+    assert unrelated.read_bytes() == b'keep'
 
 
 def test_helpers_and_qr_last_page(upload_env):

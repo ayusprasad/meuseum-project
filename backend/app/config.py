@@ -87,6 +87,19 @@ MYSQL_USER=os.getenv('MYSQL_USER','museum_app').strip()
 MYSQL_PASSWORD=os.getenv('MYSQL_PASSWORD','')
 MYSQL_SESSION_SALT=os.getenv('MYSQL_SESSION_SALT','')
 MYSQL_LOG_RETENTION_DAYS=max(1,int(os.getenv('MYSQL_LOG_RETENTION_DAYS','365')))
+AUTH_ENABLED=os.getenv('AUTH_ENABLED','true').lower()=='true'
+AUDIENCE_LOGIN_REQUIRED=os.getenv('AUDIENCE_LOGIN_REQUIRED','false').lower()=='true'
+AUTH_SESSION_HOURS=max(1,min(168,int(os.getenv('AUTH_SESSION_HOURS','8'))))
+AUTH_IDLE_MINUTES=max(1,min(1440,int(os.getenv('AUTH_IDLE_MINUTES','30'))))
+SMTP_ENABLED=os.getenv('SMTP_ENABLED','false').lower()=='true'
+SMTP_HOST=os.getenv('SMTP_HOST','').strip()
+SMTP_PORT=int(os.getenv('SMTP_PORT','587'))
+SMTP_USER=os.getenv('SMTP_USER','').strip()
+SMTP_PASSWORD=os.getenv('SMTP_PASSWORD','')
+SMTP_FROM=os.getenv('SMTP_FROM','').strip()
+MANAGER_NOTIFY_EMAIL=os.getenv('MANAGER_NOTIFY_EMAIL','').strip()
+MYSQL_READONLY_USER=os.getenv('MYSQL_READONLY_USER','museum_readonly').strip()
+MYSQL_READONLY_PASSWORD=os.getenv('MYSQL_READONLY_PASSWORD','')
 
 
 def validate_config():

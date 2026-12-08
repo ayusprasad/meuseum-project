@@ -10,6 +10,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from . import config
+from . import access
+from . import management
+from . import dashboard
+from . import reports
+from . import site_settings
 from .db.sqlite_util import connect_db, with_db_retry
 from .db.catalog import PUBLIC_SQL, ensure_footprint, published
 from .qr.util import decode_image, match, normalize
@@ -160,14 +165,34 @@ async def lifespan(app):
         llm_state='not configured', chat_active=0, warm_task=None, last_warmed=None,
         upload_task=None, uploaded_artifacts=sum(ident.startswith('UPL-') for ident in records),
         preparing=set(), qa_logger=None, qa_session_salt=config.MYSQL_SESSION_SALT or uuid.uuid4().hex,
+        mail_task=None,
     )
     if config.MYSQL_ENABLED:
+        try:
+            from .qa_logging import apply_migrations, configured_connection
+            conn = await asyncio.to_thread(configured_connection)
+            try:
+                await asyncio.to_thread(apply_migrations, conn)
+            finally:
+                conn.close()
+        except Exception:
+            log.warning('Optional MySQL access schema is unavailable; guest chat remains available')
         try:
             state['qa_logger'] = QALogger(data_dir=config.ROOT)
             state['qa_logger'].start()
         except Exception:
             state['qa_logger'] = None
             log.warning('Anonymous Q&A logging could not start; chat remains available')
+        try:
+            await asyncio.to_thread(dashboard.sync_catalog, records)
+        except Exception:
+            log.warning('Dashboard artifact catalog will refresh on next start')
+        if reports._mail_configured():
+            state['mail_task'] = asyncio.create_task(reports.outbox_worker())
+        try:
+            site_settings.apply_runtime(await asyncio.to_thread(site_settings.current))
+        except Exception:
+            log.warning('Saved site settings will reload when MySQL returns')
     if config.LLM_BASE_URL and config.LLM_MODEL:
         state['llm_state'] = 'warming'
         try:
@@ -187,6 +212,12 @@ async def lifespan(app):
             await state['upload_task']
         except asyncio.CancelledError:
             pass
+    if state.get('mail_task'):
+        state['mail_task'].cancel()
+        try:
+            await state['mail_task']
+        except asyncio.CancelledError:
+            pass
     if state.get('warm_task') and not state['warm_task'].done():
         state['warm_task'].cancel()
     state['scoring'].close()
@@ -196,7 +227,12 @@ async def lifespan(app):
 
 
 app = FastAPI(title='Museum Artifact Guide', lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS, allow_methods=['GET', 'POST'], allow_headers=['Content-Type'])
+app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS, allow_methods=['GET', 'POST', 'PATCH', 'DELETE'], allow_headers=['Content-Type', 'X-CSRF-Token'])
+app.include_router(access.router)
+app.include_router(management.router)
+app.include_router(dashboard.router)
+app.include_router(reports.router)
+app.include_router(site_settings.router)
 config.DATA.mkdir(exist_ok=True)
 for folder in ('images', 'qrs'):
     (config.DATA / folder).mkdir(exist_ok=True)
@@ -228,6 +264,12 @@ async def global_exception_handler(request: Request, exc: Exception):
 async def guard_and_headers(request: Request, call_next):
     rid = uuid.uuid4().hex
     request.state.request_id = rid
+    request.state.visitor_session = request.cookies.get('museum_visitor') or uuid.uuid4().hex
+
+    try:
+        await access.authorize(request)
+    except HTTPException as exc:
+        return _error_json(exc.status_code, f'http_{exc.status_code}', str(exc.detail), rid)
 
     if request.url.path.startswith('/api/'):
         host = _client_ip(request)
@@ -260,6 +302,13 @@ async def guard_and_headers(request: Request, call_next):
     response.headers.setdefault('X-Content-Type-Options', 'nosniff')
     response.headers.setdefault('Referrer-Policy', 'strict-origin-when-cross-origin')
     response.headers.setdefault('Permissions-Policy', 'camera=(self), microphone=(self)')
+    response.headers.setdefault('X-Frame-Options', 'DENY')
+    if request.url.scheme == 'https' or request.headers.get('x-forwarded-proto') == 'https':
+        response.headers.setdefault('Strict-Transport-Security', 'max-age=31536000')
+    if 'museum_visitor' not in request.cookies:
+        response.set_cookie('museum_visitor', request.state.visitor_session, httponly=True,
+                            secure=request.url.scheme == 'https' or request.headers.get('x-forwarded-proto') == 'https',
+                            samesite='lax', path='/')
 
     ctype = response.headers.get('content-type', '')
     if 'text/html' in ctype:
@@ -270,6 +319,7 @@ async def guard_and_headers(request: Request, call_next):
 
     if (
         request.url.path != '/api/chat'
+        and not request.url.path.startswith('/api/auth/')
         and 'gzip' in request.headers.get('accept-encoding', '').lower()
         and not response.headers.get('content-encoding')
         and 'text/event-stream' not in ctype
@@ -322,6 +372,7 @@ async def media_file(folder: str, filename: str, request: Request):
 
 class Match(BaseModel):
     payload: str = Field(min_length=1, max_length=4096)
+    source: Literal['camera', 'upload', 'paste', 'link'] = 'camera'
 
 
 class ChatTurn(BaseModel):
@@ -427,7 +478,8 @@ async def speech_to_text(request: Request):
 
 @app.get('/api/metrics')
 async def metrics(request: Request):
-    _require_local_admin(request)
+    if not access.enabled():
+        _require_local_admin(request)
     await _sync_catalog()
     data = state.get('metrics', {}).copy()
     data.update(artifacts=len(state.get('records', {})), uploaded_artifacts=state.get('uploaded_artifacts', 0))
@@ -438,7 +490,8 @@ async def metrics(request: Request):
 
 @app.get('/api/trace/{request_id}')
 async def get_trace(request_id: str, request: Request):
-    _require_local_admin(request)
+    if not access.enabled():
+        _require_local_admin(request)
     if not config.DEBUG:
         raise HTTPException(404, 'Not found')
     result = await asyncio.to_thread(find_trace, config.DATA, request_id)
@@ -448,7 +501,7 @@ async def get_trace(request_id: str, request: Request):
 
 
 @app.post('/api/match')
-async def match_qr(body: Match):
+async def match_qr(body: Match, request: Request):
     if '\x00' in body.payload:
         raise HTTPException(422, 'Invalid QR payload')
     ident = match(body.payload, state['index'])
@@ -461,7 +514,21 @@ async def match_qr(body: Match):
         ident = None
     if not ident:
         raise HTTPException(404, 'QR code not found in the museum records')
+    _record_scan(ident, request, body.source)
     return {'artifact_id': ident}
+
+
+def _record_scan(ident, request, source):
+    logger = state.get('qa_logger')
+    if logger is None:
+        return
+    try:
+        who = getattr(request.state, 'principal', {}) or {}
+        logger.enqueue_scan(ident, request.state.visitor_session, source,
+                            user_id=who.get('id'), role=who.get('role', 'AUDIENCE'),
+                            session_salt=state.get('qa_session_salt') or config.MYSQL_SESSION_SALT)
+    except Exception:
+        log.warning('Scan analytics could not be queued')
 
 
 async def _register_uploaded(ident: str):
@@ -509,6 +576,13 @@ async def _register_uploaded(ident: str):
                 del state['cache'][key]
     state['records'][ident] = record
     state['uploaded_artifacts'] = sum(x.startswith('UPL-') for x in state['records'])
+    if config.MYSQL_ENABLED:
+        async def catalog_update():
+            try:
+                await asyncio.to_thread(dashboard.sync_catalog, {ident: record})
+            except Exception:
+                log.warning('Dashboard artifact catalog update delayed')
+        asyncio.create_task(catalog_update())
 
 
 def _remove_uploaded(ident):
@@ -588,7 +662,7 @@ def _upload_guard(request, count):
     queue.extend([now] * count)
 
 
-async def _process_upload(file, progress=None, override_near=False):
+async def _process_upload(file, progress=None, override_near=False, actor=None):
     from ingest.runtime import folders, safe_name
     from backend.agents.doc_intake import process_document
     staging = folders(config.DATA) / 'processing'
@@ -631,9 +705,17 @@ async def _process_upload(file, progress=None, override_near=False):
         if result is not None and state.get('qa_logger') is not None:
             try:
                 result.setdefault('duration_ms', round((time.perf_counter() - upload_started) * 1000, 3))
-                state['qa_logger'].enqueue_upload(result)
+                state['qa_logger'].enqueue_upload({**result, 'user_id': (actor or {}).get('id'),
+                                                     'role': (actor or {}).get('role')})
             except Exception:
                 log.warning('Anonymous upload logging failed; upload remains available')
+        if result is not None and actor and actor.get('id'):
+            try:
+                await asyncio.to_thread(access.audit, 'upload', result.get('artifact_id') or filename,
+                                        result.get('status', 'unknown'), actor,
+                                        {'outcome': result.get('outcome') or result.get('status')})
+            except Exception:
+                log.warning('Upload audit could not be written')
         for ident in prepared:
             state['preparing'].discard(ident)
         staged.unlink(missing_ok=True)
@@ -646,7 +728,8 @@ async def upload_documents(request: Request, files: list[UploadFile] = File(...)
     _upload_guard(request, len(files))
     if override_near:
         _require_local_admin(request)
-    return {'results': [await _process_upload(file, override_near=override_near) for file in files]}
+    return {'results': [await _process_upload(file, override_near=override_near,
+                        actor=getattr(request.state, 'principal', None)) for file in files]}
 
 
 @app.post('/api/upload-events')
@@ -657,7 +740,8 @@ async def upload_documents_events(request: Request, files: list[UploadFile] = Fi
     async def stream():
         for index, file in enumerate(files):
             updates = asyncio.Queue()
-            task = asyncio.create_task(_process_upload(file, lambda phase, ident: updates.put_nowait((phase, ident)), override_near))
+            task = asyncio.create_task(_process_upload(file, lambda phase, ident: updates.put_nowait((phase, ident)),
+                                                       override_near, getattr(request.state, 'principal', None)))
             try:
                 while not task.done() or not updates.empty():
                     try:
@@ -681,7 +765,8 @@ async def upload_and_ask(request: Request, file: UploadFile = File(...), questio
     _upload_guard(request, 1)
     async def stream():
         updates = asyncio.Queue()
-        task = asyncio.create_task(_process_upload(file, lambda phase, ident: updates.put_nowait((phase, ident))))
+        task = asyncio.create_task(_process_upload(file, lambda phase, ident: updates.put_nowait((phase, ident)),
+                                                   actor=getattr(request.state, 'principal', None)))
         try:
             while not task.done() or not updates.empty():
                 try:
@@ -724,12 +809,13 @@ async def decode(file: UploadFile = File(...)):
 
 
 @app.get('/api/artifacts/{ident}')
-async def artifact(ident: str):
+async def artifact(ident: str, request: Request):
     if '\x00' in ident:
         raise HTTPException(400, 'Invalid artifact ID')
     r = await _resolve_artifact(ident)
     if not r:
         raise HTTPException(404, 'Artifact not found')
+    _record_scan(ident, request, 'link')
     return {
         'id': ident, 'name': r['title'], 'details': json.loads(r['details']), 'summary': r['summary'],
         'suggested_questions': json.loads(r['questions']), 'image_url': f'/media/images/{ident}.webp',
@@ -808,6 +894,8 @@ def _cache_set(key, value):
 @app.post('/api/chat')
 async def chat(body: Chat, request: Request):
     rid = _req_id(request)
+    if not body.session_id:
+        body.session_id = request.state.visitor_session
     if '\x00' in body.artifact_id or '\x00' in body.question or '\x00' in body.session_id or any('\x00' in t.text for t in body.history):
         raise HTTPException(422, 'Invalid null byte in input')
     if not body.question.strip():
@@ -903,6 +991,8 @@ async def chat(body: Chat, request: Request):
                     artifact_source=r.get('source', 'original'), retrieval_ms=round(retrieval_ms, 2),
                     ttft_ms=stats.get('ttft_ms'), total_ms=round((time.perf_counter() - started) * 1000, 2),
                     error=is_error, session_salt=state.get('qa_session_salt') or config.MYSQL_SESSION_SALT or uuid.uuid4().hex,
+                    user_id=(getattr(request.state, 'principal', {}) or {}).get('id'),
+                    role=(getattr(request.state, 'principal', {}) or {}).get('role', 'AUDIENCE'),
                 )
                 return logger.enqueue_qa(record, sources)
             except Exception:

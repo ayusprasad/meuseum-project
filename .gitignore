@@ -24,6 +24,7 @@ data/*.log
 data/traces.jsonl*
 data/*.y4m
 data/unknown-qr.png
+data/report_screenshots/
 data/uploads/**
 !data/uploads/incoming/
 !data/uploads/processing/

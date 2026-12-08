@@ -41,7 +41,7 @@ def session_hash(session_id: str, salt: str) -> str:
 
 def build_qa_record(*, body, trace, answer: str, scores: dict | None, artifact_source: str,
                     retrieval_ms: float | None, ttft_ms: float | None, total_ms: float,
-                    error: bool, session_salt: str) -> tuple[dict, list[dict]]:
+                    error: bool, session_salt: str, user_id=None, role=None) -> tuple[dict, list[dict]]:
     """Build the minimal redacted database row and its actual retrieval sources."""
     data = trace.data if hasattr(trace, 'data') else trace
     path = data.get('path') or ''
@@ -108,6 +108,8 @@ def build_qa_record(*, body, trace, answer: str, scores: dict | None, artifact_s
         'integrity_passed': (data.get('integrity') or {}).get('passed'),
         'language': getattr(body, 'language', 'en-IN'),
         'input_mode': getattr(body, 'input_mode', 'text'),
+        'user_id': user_id,
+        'role': role,
     }
     return record, sources
 
@@ -233,7 +235,23 @@ class QALogger:
             'status': result.get('outcome') or result.get('status') or 'REJECTED',
             'reason': (redact_text(result.get('reason')) or '')[:1000] or None,
             'similarity': result.get('similarity'), 'duration_ms': result.get('duration_ms'),
+            'user_id': result.get('user_id'), 'role': result.get('role'),
         }})
+
+    def enqueue_scan(self, artifact_id: str, visitor_session: str, source: str,
+                     *, user_id=None, role=None, session_salt: str) -> bool:
+        if source not in ('camera', 'upload', 'paste', 'link'):
+            source = 'link'
+        return self._enqueue({'kind': 'scan', 'id': uuid.uuid4().hex, 'record': {
+            'artifact_id': artifact_id, 'session_hash': session_hash(visitor_session, session_salt),
+            'source': source, 'created_at': utc_now_sql(), 'user_id': user_id, 'role': role,
+        }})
+
+    def enqueue_report(self, record: dict) -> bool:
+        clean = {**record, 'name': (redact_text(record.get('name')) or '')[:160] or None,
+                 'message': (redact_text(record.get('message')) or '')[:4000],
+                 'page_url': (redact_text(record.get('page_url')) or '')[:500] or None}
+        return self._enqueue({'kind': 'report', 'id': clean['id'], 'record': clean})
 
     def _enqueue(self, event: dict) -> bool:
         try:
@@ -380,7 +398,7 @@ class QALogger:
                 fields = ('created_at','artifact_id','artifact_source','question','answer','answer_status','answer_status_detail','roamed','crag_band',
                           'top_rerank_score','retrieval_ms','ttft_ms','total_ms','cache_hit','model','faithfulness',
                           'est_accuracy','supported_sentences','unsupported_sentences','hallucination_flag',
-                          'integrity_passed','language','input_mode')
+                          'integrity_passed','language','input_mode','user_id','role')
                 values = [event['qa_id'], record['created_at'], conversation_id] + [record.get(k) for k in fields[1:]]
                 placeholders = ','.join(['%s'] * len(values))
                 columns = ','.join(('id','created_at','conversation_id') + fields[1:])
@@ -400,9 +418,28 @@ class QALogger:
                     return
             elif event.get('kind') == 'upload':
                 record = event['record']
-                fields = ('created_at','filename','sha256','artifact_id','status','reason','similarity','duration_ms')
+                fields = ('created_at','filename','sha256','artifact_id','status','reason','similarity','duration_ms','user_id','role')
                 cur.execute('INSERT IGNORE INTO upload_log(id,' + ','.join(fields) + ') VALUES (' + ','.join(['%s'] * (len(fields) + 1)) + ')',
                             [event['id']] + [record.get(field) for field in fields])
+            elif event.get('kind') == 'scan':
+                record = event['record']
+                cur.execute('INSERT IGNORE INTO scan_events(id,artifact_id,session_hash,created_at,source,user_id,role) '
+                            'VALUES (%s,%s,%s,%s,%s,%s,%s)',
+                            (event['id'], record['artifact_id'], record['session_hash'], record['created_at'],
+                             record['source'], record.get('user_id'), record.get('role')))
+            elif event.get('kind') == 'report':
+                record = event['record']
+                fields = ('created_at','user_id','session_hash','name','email','category','message','page_url','screenshot_path')
+                cur.execute('INSERT IGNORE INTO problem_reports(id,' + ','.join(fields) + ') VALUES (' + ','.join(['%s'] * (len(fields) + 1)) + ')',
+                            [event['id']] + [record.get(field) for field in fields])
+                from . import config
+                if config.SMTP_ENABLED and all((config.SMTP_HOST, config.SMTP_USER, config.SMTP_PASSWORD,
+                                                config.SMTP_FROM, config.MANAGER_NOTIFY_EMAIL)):
+                    cur.execute('INSERT IGNORE INTO email_outbox(id,report_id,recipient,subject,body,created_at,next_attempt_at) '
+                                'VALUES (%s,%s,%s,%s,%s,%s,%s)',
+                                (uuid.uuid5(uuid.NAMESPACE_URL, event['id'] + ':notify').hex, event['id'],
+                                 config.MANAGER_NOTIFY_EMAIL, 'New museum guide problem report',
+                                 'A new report is waiting in the manager inbox.', record['created_at'], record['created_at']))
             else:
                 raise ValueError('Unknown Q&A log event')
         connection.commit()
@@ -426,7 +463,7 @@ def purge_buffer(buffer_path: Path, days: int, now: datetime | None = None) -> i
         for line in handle:
             try:
                 event = json.loads(line)
-                raw = event.get('record', {}).get('created_at') if event.get('kind') in ('qa', 'upload') else event.get('created_at')
+                raw = event.get('record', {}).get('created_at') or event.get('created_at')
                 created = datetime.strptime(raw, '%Y-%m-%d %H:%M:%S.%f')
                 if created < cutoff:
                     removed += 1

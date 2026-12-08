@@ -28,13 +28,16 @@ def env_values(lines: list[str]) -> dict[str, str]:
     return result
 
 
-def write_app_env(path: Path, app_password: str, session_salt: str):
+def write_app_env(path: Path, app_password: str, session_salt: str, readonly_password: str = ''):
     keys = {
         'MYSQL_ENABLED': 'true', 'MYSQL_HOST': '127.0.0.1', 'MYSQL_PORT': '3306',
         'MYSQL_DB': 'museum_logs', 'MYSQL_USER': 'museum_app',
         'MYSQL_PASSWORD': app_password, 'MYSQL_SESSION_SALT': session_salt,
         'MYSQL_LOG_RETENTION_DAYS': '365',
     }
+    if readonly_password:
+        keys['MYSQL_READONLY_USER'] = 'museum_readonly'
+        keys['MYSQL_READONLY_PASSWORD'] = readonly_password
     lines = read_env(path)
     seen = set()
     out = []
@@ -79,8 +82,11 @@ def main() -> int:
         session_salt = existing.get('MYSQL_SESSION_SALT', '')
         if len(session_salt) < 32 or session_salt.startswith('replace-'):
             session_salt = secrets.token_hex(32)
+        readonly_password = existing.get('MYSQL_READONLY_PASSWORD', '')
+        if len(readonly_password) < 32 or readonly_password.startswith('replace-'):
+            readonly_password = secrets.token_urlsafe(48)
         if args.prepare_only:
-            write_app_env(env_path, app_password, session_salt)
+            write_app_env(env_path, app_password, session_salt, readonly_password)
             print('OK: random app credentials stored in the Git-ignored .env; database setup is pending.')
             return 0
     except Exception as exc:
@@ -116,7 +122,7 @@ def main() -> int:
         finally:
             root.close()
 
-        write_app_env(env_path, app_password, session_salt)
+        write_app_env(env_path, app_password, session_salt, readonly_password)
         app_connection = mysql_connection(host='127.0.0.1', port=3306, database='museum_logs',
                                           user='museum_app', password=app_password, timeout=3)
         try:
@@ -125,6 +131,30 @@ def main() -> int:
             app_connection.close()
         if version < 2:
             raise RuntimeError('Expected insight view migration was not applied')
+        readonly_views = ('v_dashboard_artifacts', 'v_dashboard_visitors', 'v_dashboard_scans',
+                          'v_dashboard_questions', 'v_dashboard_failed')
+        root = pymysql.connect(host='127.0.0.1', port=3306, user='root', password=root_password,
+                               charset='utf8mb4', autocommit=True, connect_timeout=3, read_timeout=3, write_timeout=3)
+        try:
+            with root.cursor() as cur:
+                cur.execute("CREATE USER IF NOT EXISTS 'museum_readonly'@'localhost' IDENTIFIED BY %s", (readonly_password,))
+                cur.execute("ALTER USER 'museum_readonly'@'localhost' IDENTIFIED BY %s", (readonly_password,))
+                try:
+                    cur.execute("REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'museum_readonly'@'localhost'")
+                except pymysql.err.OperationalError as exc:
+                    if not exc.args or exc.args[0] != 1141:
+                        raise
+                for view in readonly_views:
+                    cur.execute(f"GRANT SELECT ON museum_logs.{view} TO 'museum_readonly'@'localhost'")
+        finally:
+            root.close()
+        readonly = mysql_connection(host='127.0.0.1', port=3306, database='museum_logs',
+                                    user='museum_readonly', password=readonly_password, timeout=3)
+        try:
+            with readonly.cursor() as cur:
+                cur.execute('SELECT COUNT(*) FROM v_dashboard_visitors')
+        finally:
+            readonly.close()
         print('OK: localhost MySQL connection, scoped grants, generated app credentials, and schema verified.')
         return 0
     except Exception as exc:
@@ -133,6 +163,7 @@ def main() -> int:
     finally:
         root_password = None
         app_password = None
+        readonly_password = None
 
 
 if __name__ == '__main__':

@@ -56,6 +56,7 @@ def fresh_id(ids):
 
 def init_uploads(db, data=None):
     migrate_catalog(db)
+    recover_upload_orphans(db, data)
     # Backfill the original bytes, not only the artifact hash (which may include a QR override).
     source = Path(os.getenv('DATASET_DIR', ''))
     for ident, filename, digest, title in db.execute('SELECT id,pdf,hash,title FROM artifacts'):
@@ -67,6 +68,35 @@ def init_uploads(db, data=None):
                    (original_hash, ident, 'base', title, filename, time.time()))
         db.execute("UPDATE artifacts SET original_sha256=? WHERE id=? AND source='original'", (original_hash, ident))
     db.commit()
+
+
+def recover_upload_orphans(db, data=None):
+    """Remove UPL files published before a process kill but never committed in SQLite.
+
+    Called under the upload writer lock. Existing (including unpublished) rows keep
+    their assets. Only strictly named UPL files outside that set are considered.
+    """
+    data = Path(data or config.DATA)
+    root = folders(data)
+    known = {row[0] for row in db.execute("SELECT id FROM artifacts WHERE source='uploaded'")}
+    locations = ((root / 'processed', '.pdf'), (data / 'documents', '.pdf'),
+                 (data / 'images', '.webp'), (data / 'qrs', '.png'),
+                 (data / 'vectors', '.faiss'), (data / 'vectors', '.bm25.json'))
+    for folder, suffix in locations:
+        if not folder.is_dir():
+            continue
+        for path in folder.glob('UPL-*' + suffix):
+            match = re.match(r'^(UPL-\d{6,})(?:_|\.)', path.name)
+            if match and match[1] not in known and path.is_file() and path.parent.resolve() == folder.resolve():
+                path.unlink(missing_ok=True)
+    manifest_path = data / 'vectors' / 'manifest.json'
+    if manifest_path.is_file():
+        manifest = json.loads(manifest_path.read_text(encoding='utf8'))
+        stale = [ident for ident in manifest if re.fullmatch(r'UPL-\d{6,}', ident) and ident not in known]
+        if stale:
+            for ident in stale:
+                del manifest[ident]
+            atomic_write_json(manifest_path, manifest)
 
 
 @contextmanager

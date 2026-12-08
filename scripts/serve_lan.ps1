@@ -283,7 +283,8 @@ if (-not $certInfo.valid -or -not (Test-Path -LiteralPath $keyFile)) {
 
 # D & G. Configure .env safely for open/shared LAN and sync QR codes
 $allowedOrigins = "$publicOrigin,https://localhost:$Port,https://127.0.0.1:$Port"
-$uploadEnabled = if ($AllowUploads) { 'true' } else { 'false' }
+$staffUploads = ($settings['MYSQL_ENABLED'] -eq 'true') -and ($settings['AUTH_ENABLED'] -ne 'false')
+$uploadEnabled = if ($AllowUploads -or $staffUploads) { 'true' } else { 'false' }
 Set-EnvValues -EnvPath $envPath -Updates @{
     LAN_MODE = 'true'
     ALLOWED_ORIGINS = $allowedOrigins
@@ -529,7 +530,8 @@ sys.exit(1)
     Write-Host '      Upload a QR image and Paste QR options still work.'
     Write-Host ''
     Write-Host '  SECURITY NOTICE (OPEN / SHARED WI-FI):'
-    Write-Host "   - Uploads disabled (UPLOAD_ENABLED=$uploadEnabled); admin endpoints localhost-only."
+    Write-Host "   - Uploads enabled=$uploadEnabled; role checks restrict guests when staff sign-in is active."
+    Write-Host '   - Diagnostic endpoints remain localhost-only.'
     Write-Host '   - Rate limits (120 req/min) and bounded LLM gate (2 active / 8 queued) active.'
     Write-Host '   - Some public/corporate Wi-Fi networks enable AP/client isolation which'
     Write-Host '     blocks device-to-device traffic.'
