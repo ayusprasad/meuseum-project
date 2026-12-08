@@ -71,7 +71,7 @@ The optional analytics logger records each completed answer, refusal, or provide
 
 Keep MySQL bound to `127.0.0.1`. Copy `.env.example` to `.env`, then run `.\scripts\mysql_setup.ps1` from an ordinary PowerShell window. The script prompts for the local root password using a hidden prompt, creates `museum_logs` and a least-privilege `museum_app@localhost` account, writes a generated app password only to the Git-ignored `.env`, and applies numbered migrations. On backend startup, missing migrations are applied in the background. If doctor reports a non-local listener, correct the MySQL `bind-address` before setup.
 
-Use `python -m analytics.report` to export the eleven insight views to ignored `reports/` CSVs. The v3 schema adds upload outcomes, roaming rate, questions about uploaded artifacts and unanswered questions after roaming. Purge old records with `python -m analytics.purge` (defaults to `MYSQL_LOG_RETENTION_DAYS`, 365 days) or `python -m analytics.purge --days 90`.
+Use `python -m analytics.report` to export the eleven insight views to ignored `reports/` CSVs. The v3 schema adds upload outcomes, roaming rate, questions about uploaded artifacts and unanswered questions after roaming. Purge old records with `python -m analytics.purge` (uses Manager → Settings retention days when set, otherwise `MYSQL_LOG_RETENTION_DAYS`) or `python -m analytics.purge --days 90`. The command also purges old scan/audit/report records and matching report screenshots.
 
 In MySQL Workbench, connect to **127.0.0.1:3306** as **museum_app**, enter the generated local app password from `.env`, and select schema **museum_logs**. Example queries:
 
@@ -82,6 +82,16 @@ SELECT artifact_id, question, answer_status, faithfulness, est_accuracy
 FROM qa_log WHERE integrity_passed = 0 OR answer_status <> 'answered'
 ORDER BY created_at DESC LIMIT 50;
 ```
+
+### Staff accounts and dashboard
+
+With MySQL enabled, visitors can scan, chat, give feedback and report problems without signing in. A curator can upload exhibit PDFs and manage only their own additions. A manager can manage accounts, all uploads, reports, non-secret settings and the live MySQL dashboard. Role checks run in FastAPI; the web navigation reflects the same permissions. See [access_roles.md](docs/access_roles.md) for setup, a manual role check and migration details.
+
+On this PC, open `http://localhost:5174/setup` after starting the app to create the first manager. This first-run page works only from localhost and disappears after an account exists. The manager can then create curator or optional audience accounts under **Manager → Users**. Temporary passwords require a change on first sign-in. `AUDIENCE_LOGIN_REQUIRED=false` keeps guest scanning open.
+
+**Ask the dashboard** runs approved SQL templates using a separate `museum_readonly@localhost` account with SELECT only on analytics views (never base tables or writes). To provision or verify it once, run `.\scripts\mysql_readonly_setup.ps1` in a private PowerShell window, enter the local MySQL root password at its hidden prompt, and restart the app. The script is idempotent, generates a random password, writes only `MYSQL_READONLY_USER` and `MYSQL_READONLY_PASSWORD` to Git-ignored `.env` without printing secrets, and verifies that the account can `SELECT` the views and cannot read base tables or write. The manager can then ask questions from the web UI and inspect the exact SQL, parameters and result rows.
+
+Problem reports are stored and shown in the manager inbox even with SMTP disabled. To enable background notification and reply email, set `SMTP_ENABLED=true` and the SMTP variables in `.env`, then restart. The offline roaming RAG answer path makes no internet calls. On LAN hosting with MySQL staff sign-in enabled, uploads remain available to signed-in curators and managers and require manager approval before publication.
 
 ### Host on your local network
 
@@ -106,7 +116,7 @@ flowchart LR
 2. Run `.\scripts\serve_lan.ps1` and scan the terminal QR code (or open the printed `https://<LAN-IP>:5173/` URL).
 3. Accept the browser certificate prompt (**Advanced -> Proceed**), or install the local Root CA once from `https://<LAN-IP>:5173/rootCA.pem` (or use `mkcert` on the host PC).
 4. Tap **Scan QR code** to scan artifact labels with the rear camera; if camera access is blocked by the browser, **Upload a QR image** and **Paste QR** on the scan page still work.
-5. On open/shared Wi-Fi (`LAN_MODE=true`), public uploads default to disabled (`UPLOAD_ENABLED=false`), `UPLOAD_REQUIRE_ADMIN_APPROVAL=true`, and admin endpoints (`/api/metrics`, `/api/trace/*`) are restricted to localhost (`ADMIN_LOCALHOST_ONLY=true`). Backend `:8000` and Ollama `:11434` bind only to `127.0.0.1`. Use `-HostIp <ip>` to override adapter auto-detection, `-Background` to return immediately, or `-Autostart` to register a login Scheduled Task.
+5. On open/shared Wi-Fi (`LAN_MODE=true`), uploads are enabled only when MySQL staff sign-in is active or `-AllowUploads` is explicitly passed. The backend role check restricts guests when staff sign-in is active; manager approval is required before publication. Diagnostic endpoints (`/api/metrics`, `/api/trace/*`) remain localhost-only. Backend `:8000` and Ollama `:11434` bind only to `127.0.0.1`. Use `-HostIp <ip>` to override adapter auto-detection, `-Background` to return immediately, or `-Autostart` to register a login Scheduled Task.
 
 ### Fresh Clean-Clone Installation
 

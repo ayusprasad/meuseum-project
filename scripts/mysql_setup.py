@@ -131,8 +131,7 @@ def main() -> int:
             app_connection.close()
         if version < 2:
             raise RuntimeError('Expected insight view migration was not applied')
-        readonly_views = ('v_dashboard_artifacts', 'v_dashboard_visitors', 'v_dashboard_scans',
-                          'v_dashboard_questions', 'v_dashboard_failed')
+        from scripts.mysql_readonly_setup import READONLY_VIEWS, verify_readonly_connection, verify_readonly_grants
         root = pymysql.connect(host='127.0.0.1', port=3306, user='root', password=root_password,
                                charset='utf8mb4', autocommit=True, connect_timeout=3, read_timeout=3, write_timeout=3)
         try:
@@ -144,15 +143,16 @@ def main() -> int:
                 except pymysql.err.OperationalError as exc:
                     if not exc.args or exc.args[0] != 1141:
                         raise
-                for view in readonly_views:
+                for view in READONLY_VIEWS:
                     cur.execute(f"GRANT SELECT ON museum_logs.{view} TO 'museum_readonly'@'localhost'")
+                cur.execute("SHOW GRANTS FOR 'museum_readonly'@'localhost'")
+                verify_readonly_grants([str(row[0]) for row in cur.fetchall()], 'museum_logs')
         finally:
             root.close()
         readonly = mysql_connection(host='127.0.0.1', port=3306, database='museum_logs',
                                     user='museum_readonly', password=readonly_password, timeout=3)
         try:
-            with readonly.cursor() as cur:
-                cur.execute('SELECT COUNT(*) FROM v_dashboard_visitors')
+            verify_readonly_connection(readonly)
         finally:
             readonly.close()
         print('OK: localhost MySQL connection, scoped grants, generated app credentials, and schema verified.')

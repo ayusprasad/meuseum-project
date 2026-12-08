@@ -240,3 +240,59 @@ def test_scan_and_report_buffer_retention(tmp_path):
     path.write_text(json.dumps(old) + '\n' + json.dumps(recent) + '\n', encoding='utf8')
     assert purge_buffer(path, 365, now=datetime(2026, 12, 8)) == 1
     assert json.loads(path.read_text())['kind'] == 'report'
+
+
+def test_mysql_readonly_setup_idempotent_grants_and_no_secret_leak(tmp_path, capsys):
+    from scripts import mysql_readonly_setup as ro_setup
+
+    env_path = tmp_path / '.env'
+    env_path.write_text('MYSQL_HOST=127.0.0.1\nMYSQL_PORT=3306\nMYSQL_DB=museum_logs\n'
+                        'MYSQL_READONLY_USER=museum_readonly\nMYSQL_READONLY_PASSWORD=\n', encoding='utf8')
+    executed = []
+
+    class FakeCursor:
+        def __init__(self, user):
+            self.user = user
+            self.rows = []
+        def execute(self, sql, params=()):
+            executed.append((self.user, sql, params))
+            if self.user == 'root' and sql.startswith('SHOW GRANTS'):
+                self.rows = [('GRANT USAGE ON *.* TO `museum_readonly`@`localhost`',)] + [
+                    (f'GRANT SELECT ON `museum_logs`.`{view}` TO `museum_readonly`@`localhost`',)
+                    for view in ro_setup.READONLY_VIEWS
+                ]
+            elif self.user == 'museum_readonly':
+                if any(tbl in sql for tbl in ('FROM users', 'FROM qa_log', 'FROM user_sessions',
+                                              'INSERT ', 'UPDATE ', 'DELETE ', 'CREATE ')):
+                    raise PermissionError('SELECT/WRITE command denied')
+                self.rows = [(1,)]
+        def fetchall(self): return self.rows
+        def __enter__(self): return self
+        def __exit__(self, *_): return False
+
+    class FakeConn:
+        def __init__(self, user): self.user = user
+        def cursor(self): return FakeCursor(self.user)
+        def commit(self): pass
+        def close(self): pass
+
+    def fake_connect(**kw):
+        return FakeConn(kw['user'])
+
+    assert ro_setup.setup_readonly(root_password='hidden-root-password', env_path=env_path,
+                                   connect_fn=fake_connect, check_gitignore=False) == 0
+    written = ro_setup.env_values(ro_setup.read_env(env_path))
+    first_pw = written['MYSQL_READONLY_PASSWORD']
+    assert len(first_pw) >= 32 and written['MYSQL_READONLY_USER'] == 'museum_readonly'
+    # Idempotent second run keeps the existing generated password unless rotate=True
+    assert ro_setup.setup_readonly(root_password='hidden-root-password', env_path=env_path,
+                                   connect_fn=fake_connect, check_gitignore=False) == 0
+    written2 = ro_setup.env_values(ro_setup.read_env(env_path))
+    assert written2['MYSQL_READONLY_PASSWORD'] == first_pw
+    captured = capsys.readouterr()
+    assert first_pw not in captured.out + captured.err
+    assert 'hidden-root-password' not in captured.out + captured.err
+    with pytest.raises(RuntimeError):
+        ro_setup.verify_readonly_grants(['GRANT ALL PRIVILEGES ON *.* TO `museum_readonly`@`localhost`'])
+    with pytest.raises(RuntimeError):
+        ro_setup.verify_readonly_grants(['GRANT SELECT ON `museum_logs`.`users` TO `museum_readonly`@`localhost`'])
