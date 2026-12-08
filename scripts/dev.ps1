@@ -11,6 +11,22 @@ $projectRoot = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $projectRoot
 . (Join-Path $PSScriptRoot 'common.ps1')
 
+$launchFlags = @()
+if ($Https) { $launchFlags += '-Https' }
+if ($Lan) { $launchFlags += '-Lan' }
+if ($Open) { $launchFlags += '-Open' }
+if ($NonInteractive) { $launchFlags += '-NonInteractive' }
+$launchCommand = "powershell -NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Port $Port -BackendPort $BackendPort"
+if ($launchFlags.Count) { $launchCommand += ' ' + ($launchFlags -join ' ') }
+Write-Host "Working command: $launchCommand"
+try {
+    $selfProcess = Get-CimInstance Win32_Process -Filter "ProcessId = $PID" -ErrorAction Stop
+    $parentProcess = Get-Process -Id $selfProcess.ParentProcessId -ErrorAction Stop
+    if ($parentProcess.ProcessName -ieq 'cmd') {
+        Write-Warning "Launched from cmd.exe. Open PowerShell and run: $launchCommand"
+    }
+} catch { }
+
 $logDir = Initialize-LogDirectory -ProjectRoot $projectRoot
 
 # 1. Execution policy & host power/battery advisories
@@ -54,6 +70,11 @@ if (-not (Test-Path -LiteralPath '.env')) {
     throw 'Missing .env. Fix: Copy-Item .env.example .env and set DATASET_DIR, LLM_BASE_URL, and LLM_MODEL.'
 }
 $settings = Read-EnvMap -EnvPath (Join-Path $projectRoot '.env')
+foreach ($name in $settings.Keys) {
+    if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name, [EnvironmentVariableTarget]::Process))) {
+        [Environment]::SetEnvironmentVariable($name, [string]$settings[$name], [EnvironmentVariableTarget]::Process)
+    }
+}
 if (-not $settings['LLM_MODEL'] -or -not $settings['LLM_BASE_URL']) {
     throw 'Set LLM_BASE_URL and LLM_MODEL in .env before starting.'
 }
