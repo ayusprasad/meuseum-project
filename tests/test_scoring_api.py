@@ -37,23 +37,29 @@ def test_scores_follow_done_for_every_path(client,traced_plan,case):
     response=ask(client,question);names=[x[0] for x in response];scores=dict(response)['scores']
     assert names.index('status')<names.index('token')<names.index('done')<names.index('scores')
     assert names.index('scores')==names.index('done')+1
-    assert scores['status']=='ready' and 0<=scores['faithfulness']<=100
-    if case=='refusal':assert scores['refusal']=={'refused':True,'reason_code':'off_topic'} and scores['estimated_accuracy'] is None and scores['calibrated'] is False
-    else:assert 0<=scores['estimated_accuracy']<=100 and scores['calibrated'] is True
+    assert scores['status']=='ready'
+    if case=='refusal':assert scores['faithfulness'] is None and scores['refusal']=={'refused':True,'reason_code':'off_topic'} and scores['estimated_accuracy'] is None and scores['calibrated'] is False
+    elif case=='structured':assert scores['estimated_accuracy'] is None and scores['calibrated'] is False
+    else:assert 0<=scores['faithfulness']<=100 and scores['estimated_accuracy'] is None and scores['calibrated'] is False
     if case=='structured':assert scores['sources']['structured'] and scores['faithfulness']>=80
 
 
-def test_fabricated_answer_gets_unsupported_claim(client,monkeypatch,traced_plan):
+def test_fabricated_answer_is_never_streamed(client,monkeypatch,traced_plan):
     traced_plan()
+    calls=[]
     async def fake(*args,**kwargs):
+        calls.append(kwargs.get('strict',False))
         stats=request_stats.get();stats['llm_calls']+=1;stats['generation_calls']=1
         stats['response_model']='mock';stats['usage']={'prompt_tokens':20,'completion_tokens':8}
         trace=kwargs['trace']; trace.data['generation']['chunk_ids']=list(trace.data['refinement']['selected_chunk_ids'])
         trace.data['generation']['evidence']=list(trace.data['refinement']['selected_chunks'])
         yield 'Zephyria invented this object in 987654.'
     monkeypatch.setattr(main,'stream_answer',fake)
-    scores=dict(ask(client,'Describe the figure on the horse'))['scores']
-    assert scores['faithfulness']<50 and scores['unsupported_claims']
+    response=ask(client,'Describe the figure on the horse')
+    streamed=''.join(x for kind,x in response if kind=='token')
+    scores=dict(response)['scores']
+    assert calls==[False,True]
+    assert 'Zephyria' not in streamed and scores['refusal']['refused']
 
 
 def test_unavailable_does_not_break_stream(client,monkeypatch):
@@ -68,7 +74,8 @@ def test_scorer_timeout_still_finishes_stream(client,monkeypatch):
     monkeypatch.setattr(main.state['scoring'],'submit',lambda *args:Future())
     response=ask(client,'What materials were used?')
     assert [x[0] for x in response][-2:]==['done','scores']
-    assert dict(response)['scores']=={'status':'unavailable','reason':'Scoring timed out'}
+    scores=dict(response)['scores']
+    assert {key:value for key,value in scores.items() if key!='qa_id'}=={'status':'unavailable','reason':'Scoring timed out'}
 
 
 def test_worker_has_no_queue_and_limits_session():

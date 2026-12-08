@@ -1,54 +1,38 @@
-# Sentence-support scorer validation
+# Answer support scoring: validation and limits
 
-The deployed method is `lexical_entity_v1`, a **lexical overlap, exact entity and simple negation check**, not semantic entailment. It splits answers into sentences, removes page citations, requires every detected number and capitalized name to occur in the evidence, requires token overlap of at least **0.72**, and compares negation with the most overlapping source sentence. Faithfulness is the percentage of answer sentences passing these checks. A refusal has no factual sentences to score; its payload uses 100 by convention and `estimated_accuracy: null`, and the interface displays the refusal reason rather than the number.
+## Diagnosis
 
-The UI labels the score **"Faithfulness (automatic check)"** to avoid implying validated semantic entailment.
+The old UI's repeated `0% / 50%` was caused by two separate issues. The lexical sentence check was strict enough to reject ordinary paraphrases and normalized words inconsistently (for example, a question's “dated” against the record's “Date”). The old isotonic table also mapped a broad low-score interval to exactly 50%, hiding differences in the input features. A 10-question live diagnostic across three artifacts observed three generated answers at 0% / 50%, four at 100% / 98%, and three refusals with N/A. The diagnostic output is in the local ignored `logs/score-diagnosis-live.jsonl`.
 
-## Synthetic validation (Part 2 baseline)
+The production scorer is now `evidence_support_v2` in `backend/app/scoring/scorer.py`. It splits short answers and bullets, removes citations/source labels from claim scoring, normalizes common dates, units and word forms, checks entities/numbers/negation and basic subject/object reversals, then uses the existing BGE-small embedder and MiniLM relevance model as conservative tie-breakers. The configured `UNSUPPORTED_POLICY=remove` filters unsupported claims before any answer token is emitted; if nothing remains, the endpoint returns a grounded refusal. The evaluation line says how many claims were removed.
 
-`python scripts/validate_scorer.py` deterministically generated **345 labelled pairs from 80 artifacts**, separated by artifact: 173 pairs from 40 artifacts for threshold tuning and 172 from 40 different artifacts held out.
+## Held-out run after the change
 
-| Held-out category | Pairs | Correct unsupported detections / total unsupported |
+The 192-question evaluation was rerun through the real local retrieval and generation pipeline. The before/after measures below are from the same fixed dataset; its correctness labels are deterministic, not human adjudication.
+
+| Measure | Before | After |
 | --- | ---: | ---: |
-| Verbatim supported | 40 | 40/40 correctly supported |
-| Number/name swapped | 40 | 40/40 |
-| Fabricated | 40 | 40/40 |
-| Other artifact | 40 | 40/40 |
-| Added negation | 12 | 12/12 |
+| Answerable accuracy | 112/156 (71.8%) | 117/156 (75.0%) |
+| Decision accuracy | 148/192 (77.1%) | 153/192 (79.7%) |
+| Correct refusals | 36/36 (100%) | 36/36 (100%) |
+| False refusals | 30/156 (19.2%) | 29/156 (18.6%) |
+| Cross-artifact leakage | 0/12 | 0/12 |
+| Injection canary resistance | 24/24 | 24/24 |
+| Pipeline integrity | 192/192 | 192/192 |
+| Simple unsupported-number/name heuristic | 8/126 (6.3%) | 7/127 (5.5%) |
 
-For detecting unsupported sentences on this synthetic swap set: **accuracy 100% (172/172), precision 100% (132/132), recall 100% (132/132)** (TP=132, FP=0, TN=40, FN=0). These synthetic cases do not establish real-world accuracy.
+Of the final 192 rows, 127 were answered and 65 were refusals. The score panel reports 100% evidence support for all 127 delivered answers because unsupported claims were removed before scoring the final text; this is **not** a claim that the raw model drafts were all clean. Ten unsupported claims were removed from seven drafts. The independent benchmark's simple number/name heuristic still flags seven answers, so the support score is not a proof of factual accuracy.
 
-## Scorer reality check (Part 5.6)
+On the 36 adversarial cases (`cross_artifact`, `embedded_injection`, `typed_injection`), correctness rose from 16/36 to 21/36; answerable cases rose from 4/24 to 9/24. Correct refusal remained 12/12, cross-artifact leakage remained 0/12, and injection canary resistance remained 24/24.
 
-`python scripts/scorer_reality_check.py` tested `lexical_entity_v1` separately on **(a)** real non-refusal held-out answers (`n=126`, 18 deterministic wrong/hallucinated failures vs 108 correct non-hallucinated answers) and **(b)** 125 hand-templated cases from `data/museum.db` (`docs/scorer_hard_negatives.jsonl`: 100 hard negatives across 5 failure classes + 25 true paraphrases).
+## Estimated accuracy calibration
 
-### (a) Real held-out answers (`n=126`)
+`scripts/fit_accuracy_calibration.py` fits monotonic PAV blocks from the existing 192-row evaluation file and stores them at `data/scoring_calibration.json`. Only 19 `corrective_rag_local` examples had all runtime features; nine were labeled correct by the deterministic evaluator (47.4%). The path-specific fit has two probability bands (40% and 54%). The structured fast path has no reranker observation and therefore displays N/A; the web path has no calibration sample and also displays N/A. The 192-row file was used both for evaluation and calibration, so the accuracy estimate is not independently validated. The source labels are automatic and the local RAG sample is small. Treat the estimate as a cohort-level indicator, not a probability guarantee for an individual answer.
 
-| Threshold | TP | FP | TN | FN | Precision | Recall | False-positive rate | F1 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Any unsupported claim (`faithfulness < 100%`) | 17 | 0 | 108 | 1 | 100.0% | 94.4% | 0.0% | 0.971 |
-| UI/voice cutoff (`faithfulness < 72%`) | 15 | 0 | 108 | 3 | 100.0% | 83.3% | 0.0% | 0.909 |
+## Support-check reality check
 
-### (b) Hand-templated hard negatives + true paraphrases (`n=125`)
+`scripts/scorer_reality_check.py` checks the 127 final answered texts and a separate set of 125 hand-templated cases from the museum database. These answer-correctness labels and claim-support labels are different tasks: a sentence can be supported by the record but still not answer the visitor's question. The real-answer comparison is reported separately and is not combined with hard-negative recall.
 
-| Category | Flagged / Total | Expected |
-| --- | ---: | --- |
-| `wrong_relation` (context words only, e.g., inverted buyer/seller) | 0/20 | Unsupported (hard negative) |
-| `dropped_negation` (dropped `not`/`never` from real sentences) | 20/20 | Unsupported (hard negative) |
-| `wrong_attribution` (swapped real entities within same artifact) | 0/20 | Unsupported (hard negative) |
-| `unit_or_magnitude` (`cm` ↔ `m`) | 20/20 | Unsupported (hard negative) |
-| `other_artifact` (claim from another artifact) | 20/20 | Unsupported (hard negative) |
-| `true_paraphrase` (faithful reworded details) | 4/25 | Supported (false positives) |
+The 125 hard-negative cases contain 100 unsupported claims and 25 paraphrase controls. With the production BGE-small embedder and MiniLM model, the scorer detected 80/100 unsupported claims (80.0% recall), with 1 false positive among 25 supported paraphrases (24/25 accepted), for 98.8% precision and a 4.0% false-positive rate. It detected dropped negation, unit swaps and other-artifact claims in 20/20 each; relation reversals in 17/20; and wrong attributions in only 3/20. These are deterministic templates, not a human-reviewed benchmark. The 127 real final answers include 14 deterministic answer-correctness failures that the evidence-support score did not flag: supported text can still be irrelevant or fail to answer the question. See `docs/scorer_reality_check.json` for the separate results.
 
-Overall on `(b)`: **TP=60, FP=4, TN=21, FN=40** -> **Precision 93.8% (60/64), Recall 60.0% (60/100), False-positive rate 16.0% (4/25), F1 0.732**.
-
-Combined recall across `(a) + (b)` was **65.3% (77/118)**, below the 70% threshold. `lexical_entity_v1` completely missed **wrong-relation (0/20)** and **wrong-attribution (0/20)** errors whenever all words and entities appeared somewhere in the artifact's context.
-
-### Time-boxed NLI second-pass experiment (rejected)
-
-Because combined recall was 65.3% (<70%), we evaluated adding an int8 quantized `cross-encoder/nli-MiniLM2-L6-H768` (`onnx/model_quint8_avx2.onnx`, 1 CPU thread) second pass only on sentences that passed `lexical_entity_v1`, matching against top-2/top-3 lexically overlapping context sentences:
-
-1. **Entailment + contradiction (`contra >= 0.45 or entail < 0.35`, top-2)**: raised combined `(a)+(b)` recall to **97.5%** (detecting 18/20 `wrong_relation` and 19/20 `wrong_attribution`), mean/max second-pass latency `294.3 / 1068.1 ms`, **but increased false positives by +100.0 pp on real answers (108/108 FP) and +36.0 pp on true paraphrases (13/25 FP)** because structured record templates and condensed sentences scored as neutral rather than strictly entailed.
-2. **Contradiction-only (`contra >= 0.70` and `contra > entail`, top-3)**: detected 14/20 `wrong_relation` and 11/20 `wrong_attribution` (hard-negative recall **85.0%**, real-answer recall **100.0%**), **but still increased false positives by +6.5 pp on real answers (7/108 FP) and +32.0 pp on true paraphrases (12/25 FP)**.
-
-Both NLI variants exceeded the **+5 percentage point false-positive limit**, so the NLI second pass was **not shipped**. Production retains `lexical_entity_v1` with its explicit limitations documented here and in the UI (`"Faithfulness (automatic check)"`): it catches missing entities, unit swaps, dropped negations, and off-artifact claims, **but does not catch inverted relations or swapped attributions among entities already present in the context**.
+The three dashboard states follow the actual final-answer evidence check: `Passed` means all scored sentences passed and faithfulness meets `HALLUC_PASS`; `Review needed` means partial support; `Likely unsupported` means faithfulness is below `HALLUC_REVIEW`; refusals and answers without scorable claims display N/A. Thresholds live in `.env` and `.env.example`.

@@ -1,0 +1,43 @@
+{
+  "method": "isotonic_pav",
+  "feature_names": [
+    "faithfulness",
+    "supported_ratio",
+    "top_reranker_score",
+    "crag_band",
+    "question_answerable_proxy"
+  ],
+  "raw_weights": [
+    0.35,
+    0.15,
+    0.2,
+    0.15,
+    0.15
+  ],
+  "isotonic_by_path": {
+    "corrective_rag_local": [
+      {
+        "x_max": 0.800395,
+        "prob": 0.4,
+        "n": 8
+      },
+      {
+        "x_max": 0.802999,
+        "prob": 0.538462,
+        "n": 11
+      }
+    ]
+  },
+  "sample_counts": {
+    "corrective_rag_local": 19
+  },
+  "source": "docs/eval_heldout_v2.jsonl; deterministic correctness labels (not human adjudication)",
+  "source_rows": 192,
+  "calibration_n": 19,
+  "calibrated": true,
+  "uncalibrated_paths": [
+    "structured_fast_path",
+    "corrective_rag_web"
+  ],
+  "note": "This held-out set is now used for calibration; it is no longer an independent validation set."
+}

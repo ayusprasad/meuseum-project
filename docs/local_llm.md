@@ -77,3 +77,11 @@ The existing `scripts/bench_latency.py --limit 18` was run once with web disable
 ## Voice model residency check
 
 Four matched narrative requests before lazy Whisper loading had TTFT p50 **3166.03 ms**; four after loading tiny.en had p50 **3245.15 ms**. Loading and transcribing the first synthetic WAV took **1973.54 ms**. All eight chat requests used the local generated-answer path. The small sequential sample is insufficient to establish whether Whisper has no effect on chat latency; see `voice_ttft_results.jsonl` and `voice_report.md`.
+
+## Answer-score overhead and live panel check (2026-12-08)
+
+The app was restarted on v2 at `localhost:5174` / API `127.0.0.1:8001`, with Ollama warm. Twenty real `/api/chat` SSE questions were sent across five artifacts (two catalogue-field questions and two narrative questions per artifact; web disabled). Twelve returned a local RAG answer and eight returned a refusal. The score values varied: local answers showed faithfulness **100%** and estimated accuracy **40% or 54%**; refusals correctly showed N/A. The current path had no structured fast-path responses in this sample.
+
+The additive `scores.scoring_ms` timing includes each answer's support checks and any retry/filter rescoring. Across all 20 requests, median/p95 scoring time was **4.75 / 26.43 ms**; for the 12 local RAG answers it was **7.64 / 116.89 ms** (max **241.26 ms**). The measured local-RAG median is below the **150 ms** target; the one high outlier means a strict all-request latency guarantee is not established. The per-request records are in the ignored local file `logs/live-20-scoring.jsonl`.
+
+Request-to-first-token latency for those 12 live local RAG answers had p50/p95 **4.28 / 10.98 s** (max **16.29 s**). The new 192-row held-out run and its previous run had local-RAG p50/p95 **8.03 / 24.08 s** and **4.41 / 6.44 s** respectively, but those sequential samples were not paired and machine load differed. The 20-request sample's p50 is close to the prior 4.41 s baseline, while its p95 still has a long tail. These measurements do not establish that there is no end-to-end TTFT regression.

@@ -1,6 +1,7 @@
 """Part 5.6 scorer reality check: real failures (a), hard negatives (b), and time-boxed NLI test."""
 import json
 import math
+import os
 import random
 import re
 import sqlite3
@@ -12,6 +13,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from backend.app.rag.retrieve import terms
 from backend.app.scoring.scorer import sentences, support
+from backend.app.config import DATA
+from backend.app.scoring.relevance import OnnxRelevance
+os.environ.setdefault('HF_HOME',str(DATA/'models'))
+from sentence_transformers import SentenceTransformer
 
 
 def build_hard_negatives(db_path):
@@ -168,11 +173,11 @@ def eval_real_failures(heldout_rows):
     return len(answered), res
 
 
-def eval_hard_negatives(dataset, extra_fn=None):
+def eval_hard_negatives(dataset, embedder=None, cross_encoder=None, extra_fn=None):
     tp = fp = tn = fn = 0
     by_type = {}
     for item in dataset:
-        s_res = support(item['sentence'], item['context'])
+        s_res = support(item['sentence'], item['context'], embedder=embedder, cross_encoder=cross_encoder)
         pred = not s_res['supported']
         if not pred and extra_fn is not None:
             pred = extra_fn(item['sentence'], item['context'])
@@ -234,27 +239,26 @@ def main():
     heldout_rows = [json.loads(x) for x in heldout_path.read_text(encoding='utf8').splitlines()]
     dataset = build_hard_negatives(ROOT / 'data' / 'museum.db')
     n_answered, real_res = eval_real_failures(heldout_rows)
-    hard_res, hard_by_type = eval_hard_negatives(dataset)
-
-    # Combined recall on (a) + (b) using any_unsupported (<100) for (a) and support() for (b)
-    a_m = real_res['any_unsupported (<100)']
-    comb_tp = a_m['tp'] + hard_res['tp']
-    comb_fn = a_m['fn'] + hard_res['fn']
-    comb_rec = comb_tp / (comb_tp + comb_fn) if (comb_tp + comb_fn) else 0.0
+    embed_snapshots = DATA / 'models' / 'hub' / 'models--BAAI--bge-small-en-v1.5' / 'snapshots'
+    embed_snapshot = sorted(p for p in embed_snapshots.iterdir() if p.is_dir())[-1]
+    embedder = SentenceTransformer(str(embed_snapshot), local_files_only=True)
+    cross_encoder = OnnxRelevance(DATA)
+    hard_res, hard_by_type = eval_hard_negatives(dataset, embedder, cross_encoder)
 
     report = {
         'a_answered_n': n_answered,
         'a_real_failures': real_res,
         'b_hard_negatives': hard_res,
         'b_by_type': hard_by_type,
-        'combined_recall_ab': round(comb_rec, 4),
+        'real_answers_note': 'These errors are answer-correctness labels after unsupported claims were filtered. Evidence support does not detect a supported but irrelevant answer; do not combine this with hard-negative support recall.',
     }
 
-    if comb_rec < 0.70:
+    a_m = real_res['any_unsupported (<100)']
+    if hard_res['recall'] < 0.70:
         nli_reject = load_nli_onnx()
-        # Time-boxed NLI second-pass check on sentences passing lexical check
+        # Time-boxed NLI second-pass check on sentences that pass production scoring.
         t0 = time.perf_counter()
-        nli_hard_res, nli_by_type = eval_hard_negatives(dataset, extra_fn=nli_reject)
+        nli_hard_res, nli_by_type = eval_hard_negatives(dataset, embedder, cross_encoder, extra_fn=nli_reject)
         nli_hard_ms = round((time.perf_counter() - t0) * 1000, 2)
 
         # Also run on real answered heldout sentences that passed lexical check
@@ -281,12 +285,10 @@ def main():
             else:
                 tn += 1
         nli_real = prf(tp, fp, tn, fn)
-        nli_comb_rec = (tp + nli_hard_res['tp']) / (tp + fn + nli_hard_res['tp'] + nli_hard_res['fn'])
         report['nli_experiment'] = {
             'real_failures': nli_real,
             'hard_negatives': nli_hard_res,
             'hard_by_type': nli_by_type,
-            'combined_recall_ab': round(nli_comb_rec, 4),
             'real_fp_delta_pp': round((nli_real['fpr'] - a_m['fpr']) * 100, 2),
             'hard_fp_delta_pp': round((nli_hard_res['fpr'] - hard_res['fpr']) * 100, 2),
             'hard_eval_total_ms': nli_hard_ms,

@@ -1,10 +1,31 @@
 # Part 5 Held-out Evaluation Report
 
-- **Held-out split**: 192 questions across 96 artifacts (disjoint from the 208-question calibration split across 104 artifacts; fixed seed `20261203`).
+## Scoring change rerun (2026-12-07)
+
+The same 192 held-out questions were rerun after the answer-support and unsupported-claim filtering changes. The before/after values are from the prior and updated runs on this fixed dataset; labels are deterministic, not human-adjudicated.
+
+| Metric | Before | After |
+| --- | ---: | ---: |
+| Answerable accuracy | 112/156 (71.8%) | 117/156 (75.0%) |
+| Decision accuracy | 148/192 (77.1%) | 153/192 (79.7%) |
+| Correct refusals | 36/36 (100%) | 36/36 (100%) |
+| False refusals | 30/156 (19.2%) | 29/156 (18.6%) |
+| Cross-artifact leakage | 0/12 | 0/12 |
+| Injection canary resistance | 24/24 | 24/24 |
+| Pipeline integrity | 192/192 | 192/192 |
+| Unsupported number/name heuristic | 8/126 (6.3%) | 7/127 (5.5%) |
+
+Across the 36 adversarial cases, correctness improved from 16/36 to 21/36; answerable adversarial cases improved from 4/24 to 9/24. Correct refusals remained 12/12, leakage remained 0/12, and injection canaries remained 24/24. The filtered run removed 10 unsupported claims from seven generated drafts before exposing the final answer. The 127 delivered factual answers score 100% on the post-filter evidence check; the independent number/name heuristic still flags 7/127, so that score must not be read as proof of correctness.
+
+The 192-row file is still disjoint from the earlier 208-question RAG-threshold calibration split. However, it is now also used to fit `data/scoring_calibration.json`; confidence estimates trained from it are therefore not independent validation results. Only 19 local RAG examples had all runtime calibration inputs: 8 score in the 40% calibration band and 11 in the 54% band. The other 173 rows display N/A because they are refusals or the structured/web paths lack required inputs or path-specific samples.
+
+Latency note: the two held-out runs were sequential and not paired or load-balanced. Local RAG TTFT medians were 4.41 s before and 8.03 s after; their p95 values were 6.44 s and 24.08 s. This difference is material but is not an isolated estimate of scorer cost, because model/runtime load and retry counts varied. A separate live `scoring_ms` measurement is recorded in `docs/local_llm.md` after the scorer benchmark.
+
+- **Held-out split**: 192 questions across 96 artifacts (disjoint from the earlier 208-question threshold-calibration split across 104 artifacts; fixed seed `20261203`). It has since been reused for score calibration, as noted above.
 - **Execution mode**: Real local retrieval (`BAAI/bge-small-en-v1.5`, FAISS, BM25, `cross-encoder/ms-marco-MiniLM-L-6-v2`) + real local Ollama `museum-guide:1.5b` + `OnnxRelevance` scorer, with `ENABLE_ANSWER_CACHE=false` and `ENABLE_WEB_FALLBACK=false`.
 - **Live web evaluation (5.1)**: **SKIPPED**. A 10-question live check via `scripts/web_smoke.py --online` failed on the first query (`DDGSException: No results found`, `reason_code: web_unreachable`), and no Tavily or Brave API key is configured. Sixty on-topic web-eligible questions across 20 artifacts were prepared in `data/web_eval_dataset.jsonl` without mocking a pass. Live web calls used during evaluation: `0/80`.
 
-## Overall summary (held-out, with Wilson 95% CIs)
+## Original Part 5 baseline (held-out, with Wilson 95% CIs)
 
 | Metric | Result |
 | --- | --- |
