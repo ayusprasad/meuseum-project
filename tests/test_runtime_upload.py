@@ -240,6 +240,79 @@ def test_api_batch_live_chat_and_duplicate(upload_env, monkeypatch, traced_plan,
         assert client.get('/api/health').json()['uploaded_artifacts'] == baseline_uploads + 2
 
 
+def test_uploaded_artifact_named_from_original_page_and_missing_field_refuses(upload_env, monkeypatch, traced_plan):
+    document = fitz.open()
+    page = document.new_page()
+    page.insert_textbox(fitz.Rect(50, 60, 520, 700),
+                        'Museum Weaving Study of Amber Knot\nCOLLECTION\nMuseum teaching archive\n'
+                        'MATERIALS AND TECHNIQUE\nwoven linen with amber thread\nDATE\n1914\n'
+                        'Description\nThis museum textile study records an amber knot sewn onto a woven linen panel. '
+                        'Conservators documented the warm colored thread, the linen support, and a repeated '
+                        'diagonal stitch used in an early classroom weaving lesson. The archived sample '
+                        'shows a distinct knot beside a border of blue stitching. It was kept to teach '
+                        'museum visitors about textile repair and needlework records.', fontsize=12)
+    raw = document.tobytes()
+    document.close()
+    monkeypatch.setattr(main.config, 'MYSQL_ENABLED', False)
+    monkeypatch.setattr(main.config, 'ENABLE_ANSWER_CACHE', False)
+    traced_plan('INCORRECT')
+    grader_calls = []
+    async def grade(*_args, **_kwargs):
+        grader_calls.append(1)
+        return {'supported': False}
+    async def forbidden(*_args, **_kwargs):
+        raise AssertionError('No web request or generated answer is allowed here')
+    monkeypatch.setattr(main, 'fast_json', grade)
+    monkeypatch.setattr(main, 'search_web', forbidden)
+    monkeypatch.setattr(main, 'stream_answer', forbidden)
+    from backend.app.rag.integrity import chunk_reference
+    with TestClient(main.app) as client:
+        main.limits.clear()
+        main.upload_limits.clear()
+        response = client.post('/api/upload', files=[('files', ('weaving.pdf', raw, 'application/pdf'))])
+        assert response.status_code == 200
+        uploaded = response.json()['results'][0]
+        assert uploaded['status'] == 'added'
+        ident = uploaded['artifact_id']
+        assert json.loads(main.state['records'][ident]['details'])['Materials and technique'] == 'woven linen with amber thread'
+        monkeypatch.setattr(main.config, 'ROAMING_RAG', True)
+        monkeypatch.setattr(main.config, 'LLM_BASE_URL', 'http://127.0.0.1:11434/v1')
+        monkeypatch.setattr(main.config, 'LLM_MODEL', 'mock')
+        def target_span_for_upload(_question, _current, records, chunks, _models, trace, spans, _budget):
+            parent = chunk_reference(ident, chunks[ident][0])
+            ref = spans[parent['id']][0]
+            score = (main.config.T_LOW + main.config.T_HIGH) / 2
+            trace.data['roaming'] = {'queried': True, 'queried_artifacts': [ident], 'used': True,
+                                     'hits': [{'artifact_id': ident, 'chunk_id': parent['id'], 'score': score}],
+                                     'sources': [{'artifact_id': ident, 'title': records[ident]['title'], 'page': ref['page']}]}
+            trace.data['refinement'].update(selected_chunk_ids=[ref['id']], kept_sentence_ids=[ref['id']],
+                                            selected_chunks=[{k: v for k, v in ref.items() if k != 'text'}])
+            return {'context': f"[artifact {ident}, p.{ref['page']}] {ref['text']}", 'selected': [ref],
+                    'sources': trace.data['roaming']['sources'], 'score': score}
+        monkeypatch.setattr(main, 'roam', target_span_for_upload)
+        answer = client.post('/api/chat', json={'artifact_id': 'CMA-101358',
+            'question': f'What material is {ident} made from?', 'allow_web': True})
+        assert answer.status_code == 200
+        assert 'woven linen with amber thread' in answer.text
+        answer_done = next(json.loads(block.split('data: ', 1)[1].splitlines()[0])
+                           for block in answer.text.replace('\r\n', '\n').split('\n\n')
+                           if block.startswith('event: done'))
+        assert answer_done['pipeline']['llm']['used'] is False
+        assert answer_done['pipeline']['web']['used'] is False
+        assert answer_done['pipeline']['roamed']['sources'][0]['artifact_id'] == ident
+        assert answer_done['pipeline']['integrity']['passed'] is True
+        assert grader_calls == []
+        missing = client.post('/api/chat', json={'artifact_id': 'CMA-101358',
+            'question': f'Who made {ident}?', 'allow_web': True})
+        assert missing.status_code == 200
+        missing_done = next(json.loads(block.split('data: ', 1)[1].splitlines()[0])
+                            for block in missing.text.replace('\r\n', '\n').split('\n\n')
+                            if block.startswith('event: done'))
+        assert missing_done['pipeline']['path'] in ('refusal_with_llm', 'refusal_no_llm')
+        assert missing_done['pipeline']['web']['used'] is False
+        assert grader_calls == [1]
+
+
 def test_watcher_ingests_stable_drop(upload_env):
     before = counts(upload_env)
     incoming = upload_env / 'uploads' / 'incoming'

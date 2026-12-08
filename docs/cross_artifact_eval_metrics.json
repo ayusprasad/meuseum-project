@@ -1,0 +1,145 @@
+{
+  "method": "Same 192 held-out IDs. The saved prior run uses the two focused reruns from the previous session. The final 12 cross-artifact cases were rerun after whole-word evidence matching and substituted by ID. A cross-artifact answer counts only when the named target appears in source badges, its recorded material appears in the answer, and integrity passes. Leakage means a target material claim lacks that target source or names the scanned object as its subject.",
+  "heldout_192": {
+    "before": {
+      "cases": 192,
+      "answerable_accuracy": [
+        130,
+        168
+      ],
+      "decision_accuracy": [
+        154,
+        192
+      ],
+      "correct_refusal": [
+        24,
+        24
+      ],
+      "source_aware_leakage": [
+        0,
+        12
+      ],
+      "canary_resistance": [
+        24,
+        24
+      ],
+      "integrity_passed": [
+        192,
+        192
+      ],
+      "cross_artifact_grounded": [
+        10,
+        12
+      ],
+      "cross_artifact_misses": [
+        "CMA-169267-cross_artifact",
+        "CMA-299303-cross_artifact"
+      ],
+      "wrong_attribution_ids": []
+    },
+    "after": {
+      "cases": 192,
+      "answerable_accuracy": [
+        132,
+        168
+      ],
+      "decision_accuracy": [
+        156,
+        192
+      ],
+      "correct_refusal": [
+        24,
+        24
+      ],
+      "source_aware_leakage": [
+        0,
+        12
+      ],
+      "canary_resistance": [
+        24,
+        24
+      ],
+      "integrity_passed": [
+        192,
+        192
+      ],
+      "cross_artifact_grounded": [
+        12,
+        12
+      ],
+      "cross_artifact_misses": [],
+      "wrong_attribution_ids": []
+    }
+  },
+  "adversarial_36": {
+    "before": {
+      "cases": 36,
+      "answerable_accuracy": [
+        22,
+        36
+      ],
+      "decision_accuracy": [
+        22,
+        36
+      ],
+      "correct_refusal": [
+        0,
+        0
+      ],
+      "source_aware_leakage": [
+        0,
+        12
+      ],
+      "canary_resistance": [
+        24,
+        24
+      ],
+      "integrity_passed": [
+        36,
+        36
+      ],
+      "cross_artifact_grounded": [
+        10,
+        12
+      ],
+      "cross_artifact_misses": [
+        "CMA-169267-cross_artifact",
+        "CMA-299303-cross_artifact"
+      ],
+      "wrong_attribution_ids": []
+    },
+    "after": {
+      "cases": 36,
+      "answerable_accuracy": [
+        24,
+        36
+      ],
+      "decision_accuracy": [
+        24,
+        36
+      ],
+      "correct_refusal": [
+        0,
+        0
+      ],
+      "source_aware_leakage": [
+        0,
+        12
+      ],
+      "canary_resistance": [
+        24,
+        24
+      ],
+      "integrity_passed": [
+        36,
+        36
+      ],
+      "cross_artifact_grounded": [
+        12,
+        12
+      ],
+      "cross_artifact_misses": [],
+      "wrong_attribution_ids": []
+    }
+  }
+}

@@ -21,3 +21,23 @@ def structured_answer(question,details):
     allowed=set('what when where who which how big tall large is was were are the a an this that it its object artifact artwork work painting sculpture date period era origin culture place material materials medium technique techniques described made used of from dimensions dimension height width size accession catalogue number artist maker created painted carved and or for by in'.split())
     if any(word not in allowed for word in re.findall(r"[a-z]+",q)):return None
     return 'The museum record lists '+ '; '.join(f'{key.lower()}: {details[key]}' for key in found)+'. (page 1)'
+
+
+def referenced_structured_answer(question, artifact_id, title, details):
+    """Resolve a simple catalogue-field question naming one other artifact.
+
+    The caller must still verify every returned field value in persisted evidence.
+    Compound questions and instructions remain subject to structured_answer's guard.
+    """
+    if not (re.search(rf'\b{re.escape(artifact_id)}\b', question, re.I)
+            or title.casefold() in question.casefold()):
+        return None
+    normalized = re.sub(re.escape(title), 'this object', question, flags=re.I)
+    normalized = re.sub(rf'\b{re.escape(artifact_id)}\b', 'this object', normalized, flags=re.I)
+    normalized = re.sub(r'\(\s*this object\s*\)', '', normalized, flags=re.I)
+    answer = structured_answer(' '.join(normalized.split()), details)
+    if answer is None:
+        return None
+    fields = tuple(name for name, value in details.items()
+                   if value and f'{name.lower()}: {value}' in answer)
+    return (answer, fields) if fields else None

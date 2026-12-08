@@ -79,14 +79,24 @@ def sample_stratified(rows, n):
 
 
 def make_temp_data_dir():
-    tmp = Path(tempfile.mkdtemp(prefix='museum-eval-'))
+    scratch = ROOT / 'logs'
+    scratch.mkdir(exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix='museum-eval-', dir=scratch))
     shutil.copy2(ROOT / 'data' / 'museum.db', tmp / 'museum.db')
     for sub in ('models', 'vectors', 'tokenizers'):
         src = ROOT / 'data' / sub
         if src.exists():
             dst = tmp / sub
             if sys.platform == 'win32':
-                subprocess.run(['cmd', '/c', 'mklink', '/J', str(dst), str(src)], check=True, stdout=subprocess.DEVNULL)
+                try:
+                    subprocess.run(['cmd', '/c', 'mklink', '/J', str(dst), str(src)],
+                                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                except subprocess.CalledProcessError:
+                    # Restricted Windows sessions cannot create junctions. An
+                    # isolated copy keeps the real model files read-only.
+                    if dst.exists():
+                        raise RuntimeError(f'Failed junction left a destination: {dst}')
+                    shutil.copytree(src, dst)
             else:
                 dst.symlink_to(src)
     return tmp
@@ -313,6 +323,8 @@ def main_eval():
                     dst.rmdir()
                 except OSError:
                     pass
+        if temp_data.parent.resolve() != (ROOT / 'logs').resolve() or not temp_data.name.startswith('museum-eval-'):
+            raise RuntimeError('Evaluation scratch directory moved outside logs/')
         shutil.rmtree(temp_data, ignore_errors=True)
 
 

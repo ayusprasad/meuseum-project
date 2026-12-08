@@ -1,0 +1,104 @@
+{
+  "request_id": "4679d4e1a8a843faa9e51192ca6ad486",
+  "scanned_artifact": "CMA-101358",
+  "target_artifact": "UPL-000008",
+  "question": "What material is UPL-000008 made from?",
+  "answer": "I don't know; the museum records available for this object don't cover that question.",
+  "path": "refusal_with_llm",
+  "retrieved_chunks": [
+    {
+      "chunk_id": "structured:CMA-101358",
+      "distance": 0.48068785667419434,
+      "similarity": 0.5193121433258057,
+      "chunk": null
+    },
+    {
+      "chunk_id": "fff61bb389bd34441d9040acaf851e947d41842190c8bdf5d90435c35d67678f",
+      "distance": 0.48755156993865967,
+      "similarity": 0.5124484300613403,
+      "chunk": {
+        "artifact_id": "CMA-101358",
+        "page": 1,
+        "section": "catalogue",
+        "preview": "cofounder of CMA. Other catalogue details Alternate title | Portrait of Emperor Shah Jahan About the maker active mid-1600s Inscriptions signed: amal-i Muhammad Hashin Selected exhibition history The Silver Jubilee Exhibition. The Cleveland"
+      }
+    },
+    {
+      "chunk_id": "684dd5c37d10bb56b5099791d90ccbef898a9f444397f06ec2dfe9ef9aac9589",
+      "distance": 0.4942849278450012,
+      "similarity": 0.5057150721549988,
+      "chunk": {
+        "artifact_id": "CMA-101358",
+        "page": 1,
+        "section": "catalogue",
+        "preview": "MUSEUM COLLECTION PROFILE CMA-101358 CMA-101358 / 1920.1969 Page 1 Shah Jahan The Cleveland Museum of Art ACCESSION NUMBER 1920.1969 DATE c. 1630 MAKER Hashim (Indian, active 1598-c.1650) CULTURE OR PLACE India, Mughal Period (1526-1756) MA"
+      }
+    },
+    {
+      "chunk_id": "11c6c225a1091b830b02e0de462b201733b87ca9afa6f3418699557391845cc8",
+      "distance": 0.5185659825801849,
+      "similarity": 0.48143401741981506,
+      "chunk": {
+        "artifact_id": "CMA-101358",
+        "page": 2,
+        "section": "catalogue",
+        "preview": "MUSEUM COLLECTION PROFILE CMA-101358 CMA-101358 / 1920.1969 Page 2 The Cleveland Museum of Art (7/31-10/23/2016): \"Art and Stories from Mughal India\" J. Paul Getty Museum, Los Angeles, CA (3/13/2018 - 6/24/2018): 'Rembrandt and the Inspirat"
+      }
+    }
+  ],
+  "bm25_hits": [
+    {
+      "chunk_id": "11c6c225a1091b830b02e0de462b201733b87ca9afa6f3418699557391845cc8",
+      "score": 1.1015554580222178
+    }
+  ],
+  "local_rerank_scores": [
+    {
+      "chunk_id": "11c6c225a1091b830b02e0de462b201733b87ca9afa6f3418699557391845cc8",
+      "score": 1.2968113227174497e-05
+    },
+    {
+      "chunk_id": "structured:CMA-101358",
+      "score": 5.020286217689878e-05
+    },
+    {
+      "chunk_id": "fff61bb389bd34441d9040acaf851e947d41842190c8bdf5d90435c35d67678f",
+      "score": 1.3249811567550259e-05
+    }
+  ],
+  "roaming_hits": [
+    {
+      "artifact_id": "UPL-000008",
+      "chunk_id": "26b971580aa0bc1f567df0a9b67a682db7eb57f51aa20fd34b4fdef2c5b8b079",
+      "score": 3.1980864302586216e-05,
+      "chunk": {
+        "artifact_id": "UPL-000008",
+        "page": 1,
+        "section": "catalogue",
+        "preview": "Museum Textile Study of a Green Triangle, Site 483 COLLECTION Museum teaching archive MATERIALS AND TECHNIQUE embroidered linen DATE 1912 Description This museum record documents a green triangle on an embroidered linen sampler found in a s"
+      }
+    }
+  ],
+  "roaming_sources": [
+    {
+      "artifact_id": "UPL-000008",
+      "title": "Museum Textile Study of a Green Triangle, Site 483",
+      "page": 1
+    }
+  ],
+  "initial_crag_band": "INCORRECT",
+  "final_crag_band": "INCORRECT",
+  "thresholds": {
+    "T_HIGH": 0.0013155080333820098,
+    "T_LOW": 2.4650301083548128e-05,
+    "T_VERY_LOW": 1.267166202395207e-05
+  },
+  "structured_fast_path_result": null,
+  "target_material_field": "embroidered linen",
+  "target_date_field": "1912",
+  "target_maker_field": null,
+  "refusal_reason": "not_in_records",
+  "llm_calls": 1,
+  "integrity_passed": true,
+  "web_used": false
+}

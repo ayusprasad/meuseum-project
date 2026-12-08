@@ -19,7 +19,7 @@ from .rag.generate import ProviderError, build_messages, fast_json, request_stat
 from .rag.integrity import pre_generation_gate
 from .rag.roam import roam
 from .rag.spans import materialize_spans
-from .rag.structured import structured_answer
+from .rag.structured import referenced_structured_answer, structured_answer
 from .rag.trace import PipelineTrace, append_trace, find_trace
 from .rag.web_fallback import OFF_TOPIC, init_registry, on_topic, search_web, tier2_plan, web_runtime_config, web_search_budget_s
 from .qa_logging import QALogger, build_qa_record
@@ -871,6 +871,7 @@ async def chat(body: Chat, request: Request):
         web_docs = []
         web_failure = None
         final_scores = None
+        targeted_field_answer = None
         qa_logged = False
 
         def mark_first():
@@ -1029,6 +1030,19 @@ async def chat(body: Chat, request: Request):
                         context, selected, pages = roamed['context'], roamed['selected'], []
                         result['score'] = roamed['score']
                         result['branch'] = 'CORRECT' if roamed['score'] >= config.T_HIGH else 'AMBIGUOUS'
+                        if len(foreign_ids) == 1:
+                            target_id = next(iter(foreign_ids))
+                            target_record = state['records'][target_id]
+                            target_details = json.loads(target_record['details'])
+                            field_result = referenced_structured_answer(
+                                visitor_question, target_id, target_record['title'], target_details)
+                            if field_result and all(ref['artifact_id'] == target_id for ref in selected):
+                                field_answer, field_names = field_result
+                                normalized_evidence = ' ' + re.sub(
+                                    r'\W+', ' ', ' '.join(ref['text'] for ref in selected).casefold()).strip() + ' '
+                                if all((' ' + re.sub(r'\W+', ' ', str(target_details[name]).casefold()).strip() + ' ')
+                                       in normalized_evidence for name in field_names):
+                                    targeted_field_answer = (field_answer, field_names)
                 web_eligible = (not config.ROAMING_RAG and configured and config.ENABLE_WEB_FALLBACK and body.allow_web and not off_topic and original_branch in ('INCORRECT', 'AMBIGUOUS') and on_topic(visitor_question, r) and t['vector_db']['queried'] and bool(t['vector_db']['hits']))
                 if web_eligible:
                     context, pages, selected = select_verified_context(body.artifact_id, question, result['ranked'], max(50, budget // 3), trace, state['spans'])
@@ -1101,6 +1115,31 @@ async def chat(body: Chat, request: Request):
                     t['path'] = 'refusal_no_llm'
                     corrective = 'off-topic or very low confidence'
                     answer = "I don't know; the museum records available for this object don't cover that question."
+                elif targeted_field_answer:
+                    # A foreign catalogue field is present verbatim in the selected,
+                    # hash-checked local spans. The ambiguous reranker score does not
+                    # need an LLM grader to decide this exact field lookup.
+                    answer, field_names = targeted_field_answer
+                    t['path'] = 'corrective_rag_local'
+                    t['source'] = 'museum record'
+                    t['crag_label'] = t['final_crag_label'] = 'CORRECT'
+                    t['generation'].update(
+                        chunk_ids=[ref['id'] for ref in selected],
+                        evidence=[{key: value for key, value in ref.items() if key != 'text'} for ref in selected],
+                        structured_field_names=list(field_names),
+                    )
+                    corrective = 'verified named-artifact catalogue field'
+                    final_scores = await score_with_timing(
+                        config.DATA / 'museum.db', body.artifact_id, visitor_question, answer,
+                        copy.deepcopy(t), artifact_prefix(r), chunks_context(details), None,
+                        state.get('scoring_relevance'), getattr(state.get('models'), 'embed', None))
+                    if final_scores.get('unsupported_count') or not final_scores.get('scored_sentence_count'):
+                        t['path'] = 'refusal_no_llm'
+                        t['refusal_reason'] = 'structured_field_not_supported'
+                        answer = "I can't verify that from the available museum evidence. Please try another question."
+                        final_scores = await score_with_timing(
+                            config.DATA / 'museum.db', body.artifact_id, visitor_question, answer,
+                            copy.deepcopy(t), artifact_prefix(r), chunks_context(details), t['refusal_reason'])
                 else:
                     cache_key = (body.artifact_id, question.casefold())
                     cached = _cache_get(cache_key) if configured and not followup and config.ENABLE_ANSWER_CACHE and not web_docs and not web_failure and not t.get('roaming', {}).get('used') else None
@@ -1271,7 +1310,7 @@ async def chat(body: Chat, request: Request):
                 t['disconnected'] = True
             if t['path'] is None:
                 t['path'] = 'refusal_with_llm' if stats['llm_calls'] else 'refusal_no_llm'
-            if t['path'] in ('refusal_no_llm', 'refusal_with_llm'):
+            if t['path'] in ('refusal_no_llm', 'refusal_with_llm') and not t.get('refusal_reason'):
                 if off_topic:
                     t['refusal_reason'] = 'off_topic'
                 elif web_failure:

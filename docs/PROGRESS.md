@@ -1,5 +1,12 @@
 # Progress
 
+## Named cross-artifact field refusal — fixed locally (2026-12-08)
+
+- A real HTTP question from `CMA-101358` about `UPL-000008` retrieved the target's page-1 material span, but the scanned-artifact-only structured lookup returned no result. The span's score was above `T_LOW` and below `T_HIGH`; the ambiguous branch then refused. Roaming had completed, integrity had passed, and cache was bypassed. See `docs/cross_artifact_fix_report.md` and the before/after HTTP traces.
+- Named material, date and maker questions now resolve one explicit target record and answer only when the requested catalogue value appears in the selected, integrity-checked target spans. No global thresholds changed. The route remains fully offline, with the target artifact shown in sources and zero LLM/web calls for a verified exact field.
+- On the same 192 held-out IDs, source-aware answerable accuracy changed from **130/168 to 132/168**, decision accuracy from **154/192 to 156/192**, correct refusal stayed **24/24**, wrong-attribution leakage stayed **0/12**, and injection canary resistance stayed **24/24**. On the fixed 36-case adversarial subset, decision accuracy changed from **22/36 to 24/36**. The historical labels mark all cross-artifact questions as refusals; the report explains the source-aware rule and the catalog/version limits of this comparison.
+- Endpoint regressions cover foreign material/date/maker, title and ID references, an uploaded artifact queried from an original page, and a genuinely missing maker field. The final full suite passed **182 tests, with 1 skipped and 1 optional-dependency warning**, using a repo-local pytest temp directory. The earlier 177-test result below is historical; details are in `docs/cross_artifact_fix_report.md`.
+
 ## Offline roaming RAG, document intake and MySQL integration — verified locally (2026-12-08)
 
 - Deterministic multi-file intake now streams per-file phases and reports. Original-byte, normalized-text, embedding, chunk-overlap and title/accession checks cover the shared catalog; a real new PDF was published as a UPL artifact and remained available after restart. An exact duplicate returned the existing link. The existing soft-delete and approval controls remain available.
