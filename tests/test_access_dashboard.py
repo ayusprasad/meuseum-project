@@ -257,6 +257,145 @@ def test_scan_and_report_buffer_retention(tmp_path):
     assert json.loads(path.read_text())['kind'] == 'report'
 
 
+def test_full_route_authorization_matrix_global_error_json(monkeypatch):
+    """Every /api/ route x (anonymous, AUDIENCE, CURATOR, MANAGER) enforces allow/deny with global error JSON."""
+    from fastapi.testclient import TestClient
+    import backend.app.main as main
+
+    def walk(routes):
+        for route in routes:
+            if hasattr(route, 'original_router'):
+                yield from walk(route.original_router.routes)
+            elif getattr(route, 'path', None) and route.path.startswith('/api/'):
+                for method in sorted((getattr(route, 'methods', None) or set()) - {'HEAD', 'OPTIONS'}):
+                    yield (method, route.path)
+
+    discovered = set(walk(main.app.routes))
+    expected_min = {
+        ('GET', '/api/health'): 'AUDIENCE',
+        ('GET', '/api/site-settings'): 'AUDIENCE',
+        ('GET', '/api/voice/config'): 'AUDIENCE',
+        ('POST', '/api/stt'): 'AUDIENCE',
+        ('POST', '/api/feedback'): 'AUDIENCE',
+        ('POST', '/api/match'): 'AUDIENCE',
+        ('GET', '/api/artifacts'): 'AUDIENCE',
+        ('GET', '/api/artifacts/{ident}'): 'AUDIENCE',
+        ('POST', '/api/artifacts/{ident}/warm'): 'AUDIENCE',
+        ('POST', '/api/decode-qr'): 'AUDIENCE',
+        ('POST', '/api/chat'): 'AUDIENCE',
+        ('POST', '/api/reports'): 'AUDIENCE',
+        ('GET', '/api/auth/me'): 'AUDIENCE',
+        ('GET', '/api/auth/setup'): 'AUDIENCE',
+        ('POST', '/api/auth/login'): 'AUDIENCE',
+        ('POST', '/api/auth/logout'): 'AUDIENCE',
+        ('POST', '/api/auth/bootstrap'): 'AUDIENCE',
+        ('POST', '/api/auth/password'): 'AUDIENCE',
+        ('POST', '/api/upload'): 'CURATOR',
+        ('POST', '/api/upload-events'): 'CURATOR',
+        ('POST', '/api/upload-and-ask'): 'CURATOR',
+        ('GET', '/api/curator/uploads'): 'CURATOR',
+        ('POST', '/api/curator/uploads/{ident}/{action}'): 'CURATOR',
+        ('GET', '/api/curator/uploads/{ident}/pdf'): 'CURATOR',
+        ('GET', '/api/metrics'): 'MANAGER',
+        ('GET', '/api/trace/{request_id}'): 'MANAGER',
+        ('GET', '/api/manager/users'): 'MANAGER',
+        ('POST', '/api/manager/users'): 'MANAGER',
+        ('PATCH', '/api/manager/users/{ident}'): 'MANAGER',
+        ('GET', '/api/manager/dashboard'): 'MANAGER',
+        ('GET', '/api/manager/scans/stream'): 'MANAGER',
+        ('GET', '/api/manager/export'): 'MANAGER',
+        ('POST', '/api/manager/failed/{qa_id}/review'): 'MANAGER',
+        ('POST', '/api/manager/tasks'): 'MANAGER',
+        ('GET', '/api/manager/tasks'): 'MANAGER',
+        ('POST', '/api/manager/ask'): 'MANAGER',
+        ('GET', '/api/manager/reports'): 'MANAGER',
+        ('PATCH', '/api/manager/reports/{ident}'): 'MANAGER',
+        ('GET', '/api/manager/reports/{ident}/screenshot'): 'MANAGER',
+        ('GET', '/api/manager/settings'): 'MANAGER',
+        ('PATCH', '/api/manager/settings'): 'MANAGER',
+    }
+    assert discovered == set(expected_min), f'Route matrix mismatch: {discovered ^ set(expected_min)}'
+
+    def concrete_path(path):
+        return (path.replace('{ident}', 'UPL-000001')
+                    .replace('{action}', 'unpublish')
+                    .replace('{qa_id}', 'a' * 32)
+                    .replace('{request_id}', 'b' * 32))
+
+    monkeypatch.setattr(access, 'enabled', lambda: True)
+    monkeypatch.setattr(main.config, 'AUDIENCE_LOGIN_REQUIRED', False)
+    with TestClient(main.app) as client:
+        for (method, template), minimum in sorted(expected_min.items()):
+            path = concrete_path(template)
+            # Anonymous (guest)
+            async def guest(_req):
+                return {'role': 'AUDIENCE', 'id': None, 'username': None, 'guest': True}
+            monkeypatch.setattr(access, 'principal_for', guest)
+            if minimum != 'AUDIENCE':
+                res = client.request(method, path, headers={'X-CSRF-Token': 'tok'})
+                assert res.status_code == 401, (method, path, res.status_code)
+                body = res.json()
+                assert set(body) >= {'code', 'message', 'detail', 'request_id'}
+                assert body['code'] == 'http_401' and res.headers.get('x-request-id') == body['request_id']
+            else:
+                req = Request({'type': 'http', 'method': method, 'path': path, 'headers': [], 'query_string': b'', 'scheme': 'http'})
+                asyncio.run(access.authorize(req))
+
+            # Signed-in roles: AUDIENCE, CURATOR, MANAGER
+            for role in access.ROLES:
+                async def staff(_req, r=role):
+                    return {'id': 7, 'role': r, 'username': r.lower(), 'csrf_hash': access.digest('tok')}
+                monkeypatch.setattr(access, 'principal_for', staff)
+                if access.ROLES.index(role) < access.ROLES.index(minimum):
+                    res = client.request(method, path, headers={'X-CSRF-Token': 'tok'})
+                    assert res.status_code == 403, (role, method, path, res.status_code)
+                    body = res.json()
+                    assert set(body) >= {'code', 'message', 'detail', 'request_id'}
+                    assert body['code'] == 'http_403' and res.headers.get('x-request-id') == body['request_id']
+                else:
+                    req = Request({'type': 'http', 'method': method, 'path': path,
+                                   'headers': [(b'x-csrf-token', b'tok')], 'query_string': b'', 'scheme': 'http'})
+                    asyncio.run(access.authorize(req))
+
+
+def test_privacy_no_ips_plaintext_passwords_or_secrets_in_logs_and_git(tmp_path):
+    import subprocess
+    from pathlib import Path
+    from backend.app import config
+
+    root = Path(__file__).resolve().parents[1]
+    tracked = subprocess.check_output(['git', 'ls-files', '.env', 'openai.local.env'], cwd=root, text=True).strip()
+    assert tracked == ''
+
+    logger = QALogger(data_dir=tmp_path, queue_size=10)
+    logger.enqueue_scan('CMA-101358', 'raw-visitor-cookie-123', 'camera', session_salt='salt' * 16)
+    logger.enqueue_report({
+        'id': 'c' * 32, 'created_at': '2026-12-08 12:00:00',
+        'session_hash': 'h' * 64, 'category': 'other',
+        'message': 'password=supersecret123 email me at guest@example.com from 203.0.113.5',
+        'page_url': 'http://localhost:5174/artifact/CMA-101358',
+    })
+    events = [logger.queue.get_nowait(), logger.queue.get_nowait()]
+    serialized = json.dumps(events)
+    assert 'raw-visitor-cookie-123' not in serialized
+    assert 'supersecret123' not in serialized
+    assert 'guest@example.com' not in serialized
+    assert 'ip_address' not in serialized and 'client_ip' not in serialized
+
+    hashed = access.passwords.hash('CorrectHorseBatteryStaple!')
+    assert 'CorrectHorseBatteryStaple!' not in hashed and hashed.startswith('$argon2id$')
+
+    secret_values = [v for v in (config.MYSQL_PASSWORD, config.MYSQL_READONLY_PASSWORD,
+                                 config.MYSQL_SESSION_SALT, config.SMTP_PASSWORD)
+                     if v and not v.startswith('replace-')]
+    logs_dir = root / 'logs'
+    if logs_dir.is_dir():
+        for log_file in logs_dir.glob('*.log'):
+            text = log_file.read_text(encoding='utf8', errors='ignore')
+            for secret in secret_values:
+                assert secret not in text, f'Secret leaked in {log_file.name}'
+
+
 def test_mysql_readonly_setup_idempotent_grants_and_no_secret_leak(tmp_path, capsys):
     from scripts import mysql_readonly_setup as ro_setup
 
