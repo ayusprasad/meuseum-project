@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { apiFetch } from './auth';
 
 type JsQRType = typeof import('jsqr')['default'];
 let jsQRMod: JsQRType | null = null;
@@ -130,7 +131,7 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
             const qr = jsQRMod(pixels.data, canvas.width, canvas.height, { inversionAttempts: 'dontInvert' });
             if (qr) {
               stopCamera();
-              void matched(qr.data);
+              void matched(qr.data, 'camera');
               return;
             }
           }
@@ -152,7 +153,7 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
     }
   }
 
-  async function matched(payload: string) {
+  async function matched(payload: string, source: 'camera' | 'upload' | 'paste') {
     stopCamera();
     const now = Date.now();
     if (busy.current) return;
@@ -163,10 +164,10 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
     const ctrl = new AbortController();
     const tid = window.setTimeout(() => ctrl.abort(), 12000);
     try {
-      const r = await fetch('/api/match', {
+      const r = await apiFetch('/api/match', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ payload }),
+        body: JSON.stringify({ payload, source }),
         signal: ctrl.signal,
       });
       if (r.status >= 500) onBackendState?.(false);
@@ -199,7 +200,7 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
     }
   }
 
-  async function decodeFile(file: File) {
+  async function decodeFile(file: File, source: 'upload' | 'paste' = 'upload') {
     const mime = (file.type || '').toLowerCase();
     if (mime === 'image/svg+xml' || mime === 'application/pdf' || !mime.startsWith('image/')) {
       setStatus('Please choose a raster image (PNG, JPEG, or WebP). SVG and PDF are not supported.');
@@ -229,16 +230,16 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
       const jsQR = await loadJsQR();
       const decoded = jsQR(pixels.data, c.width, c.height, { inversionAttempts: 'attemptBoth' });
       if (decoded) {
-        await matched(decoded.data);
+        await matched(decoded.data, source);
         return;
       }
       const data = new FormData();
       data.append('file', file);
-      const r = await fetch('/api/decode-qr', { method: 'POST', body: data, signal: ctrl.signal });
+      const r = await apiFetch('/api/decode-qr', { method: 'POST', body: data, signal: ctrl.signal });
       if (r.status >= 500) onBackendState?.(false);
       else onBackendState?.(true);
       if (!r.ok) throw Error('We couldn’t find a QR code in that image. Try a clearer picture.');
-      await matched((await r.json()).payload);
+      await matched((await r.json()).payload, source);
     } catch (e) {
       if (e instanceof TypeError || (e instanceof DOMException && e.name === 'AbortError')) {
         onBackendState?.(false);
@@ -267,7 +268,7 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
     };
     const paste = (e: ClipboardEvent) => {
       const image = Array.from(e.clipboardData?.files || []).find((f) => f.type.startsWith('image/'));
-      if (image) void decodeFile(image);
+      if (image) void decodeFile(image, 'paste');
     };
 
     document.addEventListener('visibilitychange', onVisibility);

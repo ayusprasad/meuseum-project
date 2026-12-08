@@ -3,6 +3,7 @@ import { Link, useLocation, useParams } from 'react-router-dom';
 import { SupportedText } from './safeText';
 import { EvaluationLine } from './EvaluationLine';
 import { useSpeaker, useVoiceCapture } from './voice';
+import { apiFetch } from './auth';
 
 export type Artifact = {
   id: string;
@@ -102,7 +103,7 @@ function FeedbackButtons({ qaId }: { qaId: string }) {
     if (busy || sent) return;
     setBusy(true);
     try {
-      await fetch('/api/feedback', {
+      await apiFetch('/api/feedback', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ qa_id: qaId, rating }),
@@ -376,7 +377,7 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
     if (!item) return;
     const ctrl = new AbortController();
     const tid = window.setTimeout(() => ctrl.abort(), 5000);
-    void fetch('/api/artifacts/' + encodeURIComponent(item.id) + '/warm', {
+    void apiFetch('/api/artifacts/' + encodeURIComponent(item.id) + '/warm', {
       method: 'POST',
       signal: ctrl.signal,
     })
@@ -476,7 +477,7 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
     };
 
     try {
-      const res = await fetch('/api/chat', {
+      const res = await apiFetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

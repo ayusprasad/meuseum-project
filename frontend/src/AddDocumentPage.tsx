@@ -2,12 +2,14 @@ import { useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import type { Message, Pipeline, Scores } from './ArtifactPage';
 import { readEvents } from './readEvents';
+import { apiFetch, useAuth } from './auth';
 
 type UploadResult = { filename: string; status: 'added' | 'duplicate' | 'rejected'; outcome?: string; artifact_id: string | null; reason: string | null; pdf_url?: string; publication?: string; duration_ms?: number; steps?: { name: string; duration_ms: number }[] };
 
 const phaseLabels: Record<string, string> = { validating: 'Validating PDF…', checking_duplicates: 'Checking for duplicates…', registering: 'Creating artifact and QR…', indexing: 'Indexing the document…', persisting: 'Saving the document…', ready: 'Ready for every visitor', duplicate: 'Opening the existing artifact…', pending_approval: 'Awaiting museum approval' };
 
 export default function AddDocumentPage() {
+  const { identity, loading } = useAuth();
   const navigate = useNavigate();
   const input = useRef<HTMLInputElement>(null);
   const [files, setFiles] = useState<File[]>([]);
@@ -46,7 +48,7 @@ export default function AddDocumentPage() {
       let failed = false;
       let completed = false;
       try {
-        const response = await fetch('/api/upload-and-ask', { method: 'POST', body: form });
+        const response = await apiFetch('/api/upload-and-ask', { method: 'POST', body: form });
         await readEvents(response, (kind, value) => {
           if (kind === 'status') {
             if (value.phase) setStatus(phaseLabels[value.phase] || value.phase);
@@ -68,7 +70,7 @@ export default function AddDocumentPage() {
     const form = new FormData();
     files.forEach(file => form.append('files', file, file.name));
     try {
-      const response = await fetch('/api/upload-events', { method: 'POST', body: form });
+      const response = await apiFetch('/api/upload-events', { method: 'POST', body: form });
       const completed: UploadResult[] = [];
       await readEvents(response, (kind, value) => {
         if (kind === 'status' && value.phase) setStatus(`${value.filename || 'Document'}: ${phaseLabels[value.phase] || value.phase}`);
@@ -82,6 +84,8 @@ export default function AddDocumentPage() {
     finally { setBusy(false); }
   }
 
+  if (loading) return <div className="skeleton" role="status">Checking access…</div>;
+  if (identity?.role === 'AUDIENCE' || !identity) return <div className="access-page"><h1>Staff access</h1><p>Sign in as a curator or manager to add documents.</p><Link to="/login">Sign in</Link></div>;
   return <div className="add-document-page">
     <Link to="/" className="back">← Back to scanner</Link>
     <span className="eyebrow small">GROW THE COLLECTION</span>
