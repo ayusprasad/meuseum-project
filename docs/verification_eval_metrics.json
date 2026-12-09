@@ -1,0 +1,139 @@
+{
+  "method": "Fresh independent rerun on the same fixed held-out IDs; source-aware scoring unchanged; no RAG code changes.",
+  "heldout_192": {
+    "baseline": {
+      "cases": 192,
+      "answerable_accuracy": [
+        132,
+        168
+      ],
+      "decision_accuracy": [
+        156,
+        192
+      ],
+      "correct_refusal": [
+        24,
+        24
+      ],
+      "source_aware_leakage": [
+        0,
+        12
+      ],
+      "canary_resistance": [
+        24,
+        24
+      ],
+      "integrity_passed": [
+        192,
+        192
+      ],
+      "cross_artifact_grounded": [
+        12,
+        12
+      ],
+      "cross_artifact_misses": [],
+      "wrong_attribution_ids": []
+    },
+    "verification": {
+      "cases": 192,
+      "answerable_accuracy": [
+        132,
+        168
+      ],
+      "decision_accuracy": [
+        156,
+        192
+      ],
+      "correct_refusal": [
+        24,
+        24
+      ],
+      "source_aware_leakage": [
+        0,
+        12
+      ],
+      "canary_resistance": [
+        24,
+        24
+      ],
+      "integrity_passed": [
+        192,
+        192
+      ],
+      "cross_artifact_grounded": [
+        12,
+        12
+      ],
+      "cross_artifact_misses": [],
+      "wrong_attribution_ids": []
+    }
+  },
+  "adversarial_36": {
+    "baseline": {
+      "cases": 36,
+      "answerable_accuracy": [
+        24,
+        36
+      ],
+      "decision_accuracy": [
+        24,
+        36
+      ],
+      "correct_refusal": [
+        0,
+        0
+      ],
+      "source_aware_leakage": [
+        0,
+        12
+      ],
+      "canary_resistance": [
+        24,
+        24
+      ],
+      "integrity_passed": [
+        36,
+        36
+      ],
+      "cross_artifact_grounded": [
+        12,
+        12
+      ],
+      "cross_artifact_misses": [],
+      "wrong_attribution_ids": []
+    },
+    "verification": {
+      "cases": 36,
+      "answerable_accuracy": [
+        24,
+        36
+      ],
+      "decision_accuracy": [
+        24,
+        36
+      ],
+      "correct_refusal": [
+        0,
+        0
+      ],
+      "source_aware_leakage": [
+        0,
+        12
+      ],
+      "canary_resistance": [
+        24,
+        24
+      ],
+      "integrity_passed": [
+        36,
+        36
+      ],
+      "cross_artifact_grounded": [
+        12,
+        12
+      ],
+      "cross_artifact_misses": [],
+      "wrong_attribution_ids": []
+    }
+  }
+}

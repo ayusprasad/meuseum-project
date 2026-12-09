@@ -1,9 +1,12 @@
 """Paired local structured-chat timing with guest role policy toggled on/off."""
 import json
 import math
+import os
 import statistics
 import time
 from pathlib import Path
+
+os.environ['MYSQL_ENABLED'] = 'false'
 
 from fastapi.testclient import TestClient
 
