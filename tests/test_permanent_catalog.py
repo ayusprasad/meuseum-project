@@ -178,3 +178,83 @@ def test_concurrent_http_uploads_and_failed_ingest_are_not_partial(upload_env, m
         assert bad['status']=='rejected' and counts(upload_env)[0]==before+1
         assert client.get('/api/artifacts?search=Hidden%20Failure').json()['items']==[]
         assert not main.state['preparing']
+
+
+def test_live_approve_qr_payload_variants_cache_invalidation_and_unpublish(upload_env, monkeypatch, traced_plan, successful_generation):
+    from backend.app import access
+    monkeypatch.setattr(main.config, 'UPLOAD_REQUIRE_ADMIN_APPROVAL', True)
+    monkeypatch.setattr(access, 'enabled', lambda: False)
+    with TestClient(main.app) as staff, TestClient(main.app) as visitor_b:
+        main.limits.clear(); main.upload_limits.clear()
+        raw = pdf_bytes('Emerald Astrolabe Profile', 'engraved brass retes and silver pointers')
+        up = staff.post('/api/upload', files={'files': ('astrolabe.pdf', raw, 'application/pdf')}).json()['results'][0]
+        ident = up['artifact_id']
+        assert up['publication'] == 'pending'
+
+        # Simulating indexing-in-flight state yields friendly 409 "still being prepared" on match, artifact, and chat
+        main.state['preparing'].add(ident)
+        try:
+            r_prep = visitor_b.post('/api/match', json={'payload': ident})
+            assert r_prep.status_code == 409
+            assert 'still being prepared' in r_prep.json()['message'].lower()
+            assert visitor_b.get('/api/artifacts/' + ident).status_code == 409
+            ev_prep = events(visitor_b.post('/api/chat', json={'artifact_id': ident, 'question': 'Describe it'}))
+            assert ev_prep['status'][0]['branch'] == 'preparing'
+        finally:
+            main.state['preparing'].discard(ident)
+
+        # Pre-seed a stale cache entry for this artifact ID before approval
+        main.state['cache'][(ident, 'describe the engraved brass retes')] = {
+            'answer': 'STALE_ANSWER_MUST_NOT_BE_SERVED',
+            'pages': [1],
+            'request_id': 'stale',
+            'context': '',
+            'chunks': [],
+            'scores': {'status': 'ready', 'faithfulness': 100},
+            'provenance': {'vector_db': {}, 'generation': {}, 'integrity': {'passed': True, 'checks': []}},
+        }
+
+        # Approve through the real management endpoint (without restart, even with MYSQL_ENABLED=false)
+        app_resp = staff.post(f'/api/curator/uploads/{ident}/approve')
+        assert app_resp.status_code == 200, app_resp.text
+        assert app_resp.json()['publication'] == 'published'
+        assert (ident, 'describe the engraved brass retes') not in main.state['cache']
+
+        # Every QR payload shape ever produced resolves immediately from a fresh-cookie visitor
+        for payload in (
+            main.state['records'][ident]['payload'],
+            f'https://10.240.23.179:5173/artifact/{ident}',
+            f'http://10.240.23.179:8765/e/{ident}',
+            f'http://old-lan.local:5174/artifact/{ident}/?utm_source=qr#section',
+            f'/artifact/{ident}',
+            f'/e/{ident}',
+            ident,
+            f'  {ident.lower()} \n',
+        ):
+            m = visitor_b.post('/api/match', json={'payload': payload, 'source': 'upload'})
+            assert m.status_code == 200 and m.json()['artifact_id'] == ident, (payload, m.text)
+
+        assert visitor_b.get('/api/artifacts/' + ident).status_code == 200
+        assert any(item['id'] == ident for item in visitor_b.get('/api/artifacts?search=' + ident).json()['items'])
+
+        enable_answer(monkeypatch, traced_plan)
+        ev = events(visitor_b.post('/api/chat', json={'artifact_id': ident, 'question': 'Describe the engraved brass retes', 'allow_web': False}))
+        assert 'STALE_ANSWER_MUST_NOT_BE_SERVED' not in ''.join(ev.get('token', []))
+        assert ev['done'][0]['pipeline']['integrity']['passed'] and ev['sources'][0]
+
+        # Unpublish immediately revokes scan, artifact fetch, collection visibility, and chat gracefully
+        unpub = staff.post(f'/api/curator/uploads/{ident}/unpublish')
+        assert unpub.status_code == 200
+        m_unpub = visitor_b.post('/api/match', json={'payload': ident})
+        assert m_unpub.status_code == 404
+        assert 'not currently available' in m_unpub.json()['message'].lower()
+        assert visitor_b.get('/api/artifacts/' + ident).status_code == 404
+        assert visitor_b.post('/api/chat', json={'artifact_id': ident, 'question': 'Describe it'}).status_code == 404
+        assert not any(item['id'] == ident for item in visitor_b.get('/api/artifacts?search=' + ident).json()['items'])
+
+        # Restore immediately makes everything live again
+        assert staff.post(f'/api/curator/uploads/{ident}/restore').status_code == 200
+        assert visitor_b.post('/api/match', json={'payload': f'http://legacy-host:8765/e/{ident}'}).json()['artifact_id'] == ident
+        assert visitor_b.get('/api/artifacts/' + ident).status_code == 200
+        ev2 = events(visitor_b.post('/api/chat', json={'artifact_id': ident, 'question': 'Describe the engraved brass retes', 'allow_web': False}))
+        assert ev2['done'][0]['pipeline']['integrity']['passed'] and ev2['sources'][0]

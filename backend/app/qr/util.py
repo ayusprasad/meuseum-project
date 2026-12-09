@@ -1,9 +1,13 @@
 from io import BytesIO
+import re
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from PIL import Image, ImageOps
 import zxingcpp
 
 Image.MAX_IMAGE_PIXELS = 25000000
+_ARTIFACT_ID_RE = re.compile(r'^[A-Za-z][A-Za-z0-9]*-\d+$')
+_PATH_ID_RE = re.compile(r'(?:^|/)(?:artifact|exhibits?|e)/([A-Za-z][A-Za-z0-9]*-\d+)$', re.I)
+_EXT_ART_RE = re.compile(r'(?:^|/)(?:art|object)/([0-9]+(?:\.[0-9A-Za-z]+)+)$', re.I)
 
 
 def normalize(value: str) -> str:
@@ -14,6 +18,40 @@ def normalize(value: str) -> str:
                  if not (k.startswith('utm_') or k in {'gclid', 'fbclid', 'mc_cid', 'mc_eid'})]
         return urlunsplit((parts.scheme, parts.netloc, parts.path.rstrip('/'), urlencode(query), ''))
     return value.rstrip('/')
+
+
+def extract_artifact_candidate(payload: str) -> str | None:
+    """Extract a canonical artifact ID from bare IDs, relative paths, or URLs with any host/port."""
+    if not isinstance(payload, str) or '\x00' in payload:
+        return None
+    raw = ' '.join(payload.split()).strip()
+    if not raw:
+        return None
+    if _ARTIFACT_ID_RE.fullmatch(raw):
+        return raw.upper()
+    parts = urlsplit(raw)
+    path = (parts.path or raw).strip().strip('/')
+    if _ARTIFACT_ID_RE.fullmatch(path):
+        return path.upper()
+    hit = _PATH_ID_RE.search('/' + path)
+    if hit:
+        return hit.group(1).upper()
+    for key, val in parse_qsl(parts.query, keep_blank_values=False):
+        if key.lower() in {'id', 'artifact', 'artifact_id'} and _ARTIFACT_ID_RE.fullmatch(val.strip()):
+            return val.strip().upper()
+    return None
+
+
+def extract_accession_candidate(payload: str) -> str | None:
+    """Extract an accession number from external museum URLs like /art/1914.639."""
+    if not isinstance(payload, str) or '\x00' in payload:
+        return None
+    raw = ' '.join(payload.split()).strip()
+    if not raw:
+        return None
+    path = (urlsplit(raw).path or '').strip().strip('/')
+    hit = _EXT_ART_RE.search('/' + path)
+    return hit.group(1) if hit else None
 
 
 def decode_image(data: bytes):
@@ -42,6 +80,11 @@ def match(payload, index):
     key = normalize(payload)
     if key in index:
         return index[key]
+    cand = extract_artifact_candidate(payload)
+    if cand:
+        cand_key = normalize(cand)
+        if cand_key in index:
+            return index[cand_key]
     if len(key) < 12:
         return None
     values = {v for k, v in index.items() if k.startswith(key)}

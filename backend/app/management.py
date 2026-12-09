@@ -158,6 +158,13 @@ async def curator_uploads(request: Request):
 
 
 def _owned_upload(ident, actor):
+    if actor.get('role') == 'MANAGER':
+        from .db.sqlite_util import connect_db
+        with connect_db(config.DATA / 'museum.db', readonly=True) as db:
+            exists = db.execute("SELECT 1 FROM artifacts WHERE id=? AND source='uploaded'", (ident,)).fetchone()
+        if not exists:
+            raise HTTPException(404, 'Upload not found')
+        return
     l = mysql_db.upload_log
     with mysql_db.rw_connection() as conn:
         row = conn.execute(
@@ -166,7 +173,7 @@ def _owned_upload(ident, actor):
             .order_by(l.c.created_at.asc())
             .limit(1)
         ).first()
-        if not row or (actor['role'] != 'MANAGER' and row[0] != actor['id']):
+        if not row or row[0] != actor['id']:
             raise HTTPException(404, 'Upload not found')
 
 
@@ -184,8 +191,9 @@ async def manage_upload(ident: str, action: str, request: Request):
         result = await asyncio.to_thread(manage_artifact, ident, action, config.DATA)
     except ValueError:
         raise HTTPException(404, 'Upload not found')
-    await main._sync_catalog()
+    await main._apply_catalog_transition(ident, action)
     access.audit('upload_' + action, ident, principal=actor)
+    result['publication'] = 'published' if action in ('approve', 'restore') else 'unpublished'
     return result
 
 

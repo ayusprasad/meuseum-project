@@ -17,7 +17,7 @@ from . import reports
 from .db import mysql as mysql_db
 from .db.sqlite_util import connect_db, with_db_retry
 from .db.catalog import PUBLIC_SQL, ensure_footprint, published
-from .qr.util import decode_image, match, normalize
+from .qr.util import decode_image, extract_accession_candidate, extract_artifact_candidate, match, normalize
 from .rag.crag import groundedness, plan
 from .rag.context import artifact_prefix, is_broad, select_verified_context, token_count
 from .rag.generate import ProviderError, build_messages, fast_json, request_stats, stream_answer, warm_prefix
@@ -164,7 +164,8 @@ async def lifespan(app):
         metrics={'chat_requests': 0, 'cache_eligible': 0, 'cache_hits': 0},
         llm_state='not configured', chat_active=0, warm_task=None, last_warmed=None,
         upload_task=None, uploaded_artifacts=sum(ident.startswith('UPL-') for ident in records),
-        preparing=set(), qa_logger=None, qa_session_salt=config.MYSQL_SESSION_SALT or uuid.uuid4().hex,
+        preparing=set(), catalog_lock=asyncio.Lock(),
+        qa_logger=None, qa_session_salt=config.MYSQL_SESSION_SALT or uuid.uuid4().hex,
         mail_task=None,
     )
     if config.MYSQL_ENABLED:
@@ -184,7 +185,7 @@ async def lifespan(app):
             state['qa_logger'] = None
             log.warning('Anonymous Q&A logging could not start; chat remains available')
         try:
-            await asyncio.to_thread(dashboard.sync_catalog, records)
+            await asyncio.to_thread(dashboard.sync_catalog, records, True)
         except Exception:
             log.warning('Dashboard artifact catalog will refresh on next start')
         if reports._mail_configured():
@@ -310,7 +311,7 @@ async def guard_and_headers(request: Request, call_next):
     if 'text/html' in ctype:
         response.headers.setdefault(
             'Content-Security-Policy',
-            "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; connect-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'",
+            "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; connect-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'",
         )
 
     if (
@@ -500,14 +501,27 @@ async def get_trace(request_id: str, request: Request):
 async def match_qr(body: Match, request: Request):
     if '\x00' in body.payload:
         raise HTTPException(422, 'Invalid QR payload')
+    await _sync_catalog()
     ident = match(body.payload, state['index'])
     if not ident:
-        candidate = re.search(r'(?:^|/(?:artifact|e)/)([A-Za-z]+-\d+)(?:[/?#]|$)', body.payload, re.I)
-        if candidate:
-            record = await _resolve_artifact(candidate[1].upper())
-            ident = record['id'] if record else None
-    if ident and not await _resolve_artifact(ident):
-        ident = None
+        ident = extract_artifact_candidate(body.payload)
+    if not ident:
+        acc = extract_accession_candidate(body.payload)
+        if acc:
+            hits = []
+            for rec_id, rec in state['records'].items():
+                try:
+                    rec_acc = json.loads(rec.get('details') or '{}').get('Accession number')
+                except ValueError:
+                    rec_acc = None
+                if rec_acc and rec_acc.strip().casefold() == acc.strip().casefold():
+                    hits.append(rec_id)
+            if len(hits) == 1:
+                ident = hits[0]
+    if ident:
+        record = await _resolve_artifact(ident)
+        if not record:
+            ident = None
     if not ident:
         raise HTTPException(404, 'QR code not found in the museum records')
     _record_scan(ident, request, body.source)
@@ -527,8 +541,21 @@ def _record_scan(ident, request, source):
         log.warning('Scan analytics could not be queued')
 
 
-async def _register_uploaded(ident: str):
-    """Publish a committed upload to the in-memory paths used by match and chat."""
+def _invalidate_artifact_cache(ident: str):
+    with state['cache_lock']:
+        for key in list(state['cache']):
+            entry = state['cache'].get(key)
+            used_other = False
+            if isinstance(entry, dict):
+                used_other = any(isinstance(c, dict) and c.get('artifact_id') == ident for c in (entry.get('chunks') or []))
+                if not used_other and isinstance(entry.get('context'), str) and f'[artifact {ident} ' in entry['context']:
+                    used_other = True
+            if (isinstance(key, tuple) and key[0] == ident) or used_other:
+                del state['cache'][key]
+
+
+async def _register_uploaded(ident: str, sync_mysql: bool = True):
+    """Publish a committed upload to the in-memory paths used by match, collection, roam, and chat."""
     import faiss
     db = connect_db(config.DATA / 'museum.db', readonly=True)
     db.row_factory = sqlite3.Row
@@ -546,6 +573,7 @@ async def _register_uploaded(ident: str):
             ref = dict(row)
             ref['kind'] = 'span'
             spans[ref['parent_id']].append(ref)
+        init_registry(db)
     finally:
         db.close()
     manifest = json.loads((config.DATA / 'vectors' / 'manifest.json').read_text(encoding='utf8'))
@@ -565,14 +593,17 @@ async def _register_uploaded(ident: str):
     state['spans'].update(spans)
     state['index'][record['normalized']] = ident
     state['index'][normalize(ident)] = ident
+    state['index'][normalize(f'/artifact/{ident}')] = ident
+    state['index'][normalize(f'/e/{ident}')] = ident
+    if config.UPLOAD_QR_BASE_URL:
+        state['index'][normalize(f'{config.UPLOAD_QR_BASE_URL}/artifact/{ident}')] = ident
+        state['qr_urls'].add(normalize(f'{config.UPLOAD_QR_BASE_URL}/artifact/{ident}'))
     state['qr_urls'].add(normalize(record['payload']))
-    with state['cache_lock']:
-        for key in list(state['cache']):
-            if isinstance(key, tuple) and key[0] == ident:
-                del state['cache'][key]
+    _invalidate_artifact_cache(ident)
     state['records'][ident] = record
     state['uploaded_artifacts'] = sum(x.startswith('UPL-') for x in state['records'])
-    if config.MYSQL_ENABLED:
+    state.get('preparing', set()).discard(ident)
+    if sync_mysql and config.MYSQL_ENABLED:
         async def catalog_update():
             try:
                 await asyncio.to_thread(dashboard.sync_catalog, {ident: record})
@@ -584,10 +615,16 @@ async def _register_uploaded(ident: str):
 def _remove_uploaded(ident):
     state['records'].pop(ident, None)
     state['index'] = {key: value for key, value in state['index'].items() if value != ident}
-    with state['cache_lock']:
-        for key in list(state['cache']):
-            if isinstance(key, tuple) and key[0] == ident:
-                del state['cache'][key]
+    state['chunks'].pop(ident, None)
+    for key in [k for k in state.get('spans', {}) if str(k).startswith(f'{ident}#') or any(s.get('artifact_id') == ident for s in (state['spans'][k] or []))]:
+        state['spans'].pop(key, None)
+    models = state.get('models')
+    if models is not None:
+        models.indexes.pop(ident, None)
+        models.manifest.pop(ident, None)
+        if hasattr(models, 'corpora'):
+            models.corpora.pop(ident, None)
+    _invalidate_artifact_cache(ident)
     state['uploaded_artifacts'] = sum(x.startswith('UPL-') for x in state['records'])
 
 
@@ -597,6 +634,8 @@ async def _resolve_artifact(ident):
         return record
     if not ident.startswith('UPL-'):
         return record
+    if ident in state.get('preparing', set()):
+        raise HTTPException(409, 'This artifact is still being prepared. Please try again in a moment.')
     db = connect_db(config.DATA / 'museum.db', readonly=True)
     db.row_factory = sqlite3.Row
     try:
@@ -604,12 +643,18 @@ async def _resolve_artifact(ident):
         current = dict(row) if row else None
     finally:
         db.close()
-    if ident in state.get('preparing', set()) or (current and current['publication'] == 'pending' and not current['deleted_at']):
-        raise HTTPException(409, 'This artifact is still being prepared or awaiting approval. Please try again later.')
-    if not published(current):
+    if current is None:
         _remove_uploaded(ident)
         return None
-    if record is None:
+    if current['publication'] == 'pending' and not current['deleted_at']:
+        raise HTTPException(409, 'This artifact is awaiting museum approval. Please try again later.')
+    if not published(current):
+        _remove_uploaded(ident)
+        raise HTTPException(404, 'This artifact is not currently available.')
+    models = state.get('models')
+    has_faiss = (config.DATA / 'vectors' / f'{ident}.faiss').is_file()
+    index_missing = has_faiss and models is not None and ident not in getattr(models, 'indexes', {})
+    if record is None or ident not in state.get('chunks', {}) or index_missing:
         await _register_uploaded(ident)
     return state['records'].get(ident)
 
@@ -624,8 +669,39 @@ async def _sync_catalog():
     for ident in list(state['records']):
         if ident.startswith('UPL-') and ident not in visible:
             _remove_uploaded(ident)
-    for ident in visible - state['records'].keys():
-        await _register_uploaded(ident)
+    models = state.get('models')
+    for ident in visible:
+        has_faiss = (config.DATA / 'vectors' / f'{ident}.faiss').is_file()
+        missing_in_state = ident not in state['records'] or ident not in state.get('chunks', {})
+        missing_in_models = has_faiss and models is not None and ident not in getattr(models, 'indexes', {})
+        if missing_in_state or missing_in_models:
+            await _register_uploaded(ident)
+
+
+async def _apply_catalog_transition(ident: str, action: str):
+    """Synchronize SQLite publication change into memory, caches, and MySQL immediately."""
+    lock = state.get('catalog_lock')
+    if lock is None:
+        lock = asyncio.Lock()
+        state['catalog_lock'] = lock
+    async with lock:
+        if action in ('approve', 'restore'):
+            state.get('preparing', set()).discard(ident)
+            await _register_uploaded(ident, sync_mysql=False)
+            await _sync_catalog()
+            if config.MYSQL_ENABLED and ident in state['records']:
+                try:
+                    await asyncio.to_thread(dashboard.sync_catalog, {ident: state['records'][ident]})
+                except Exception:
+                    log.warning('Dashboard artifact catalog update delayed')
+        elif action in ('unpublish', 'delete'):
+            _remove_uploaded(ident)
+            await _sync_catalog()
+            if config.MYSQL_ENABLED:
+                try:
+                    await asyncio.to_thread(dashboard.remove_catalog, ident)
+                except Exception:
+                    log.warning('Dashboard artifact catalog removal delayed')
 
 
 @app.get('/api/artifacts')

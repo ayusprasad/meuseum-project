@@ -6,6 +6,7 @@ type Item = Record<string, any>;
 type TodayCounters = { visitors: number; scans: number; questions: number };
 type AskStatus = { status: 'ready' | 'not_configured' | 'connection_failed'; ready: boolean; message: string };
 type Dashboard = {
+  public_base_url?: string;
   date_range: { from: string; to: string };
   today_counters?: TodayCounters;
   visitors_per_day: Item[];
@@ -210,6 +211,9 @@ export default function ManagerPage() {
         } catch {
           /* ignore malformed event */
         }
+      });
+      feed.addEventListener('documents', () => {
+        if (active) void loadDashboardRef.current();
       });
       feed.onerror = () => {
         if (!active) return;
@@ -635,6 +639,11 @@ export default function ManagerPage() {
         <>
           <h2>Recently added documents</h2>
           <p><Link to="/curator">Open document management</Link> · <Link to="/add-document">Add document</Link></p>
+          {data.public_base_url && (
+            <p className="staff-note">
+              Configured QR base URL (<code>.env</code>): <code>{data.public_base_url}</code>
+            </p>
+          )}
           {data.new_documents.length ? (
             <div className="table-wrap" tabIndex={0}>
               <table>

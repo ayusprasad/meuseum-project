@@ -335,42 +335,66 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
     setImgBroken(false);
     setMessages((location.state?.uploadConversation as Message[] | undefined) || []);
 
-    const ctrl = new AbortController();
-    const tid = window.setTimeout(() => ctrl.abort(), 10000);
-    const fromScan = Boolean((location.state as { fromScan?: boolean } | null)?.fromScan);
-    fetch('/api/artifacts/' + encodeURIComponent(id || '') + (fromScan ? '?via=scan' : ''), { signal: ctrl.signal })
-      .then(async (r) => {
-        if (r.status === 404) throw new Error('This artifact could not be found.');
-        if (!r.ok) {
-          if (r.status >= 500) onBackendState?.(false);
-          let msg = 'Could not load this artifact right now.';
-          try {
-            const payload = await r.json();
-            if (payload?.message) msg = payload.message;
-          } catch {}
-          throw new Error(msg);
-        }
-        onBackendState?.(true);
-        return r.json();
-      })
-      .then((data) => {
-        if (seq === artifactSeq.current) setItem(data);
-      })
-      .catch((e) => {
-        if (seq !== artifactSeq.current) return;
-        if (e instanceof Error && e.name === 'AbortError') {
-          onBackendState?.(false);
-          setError('Loading timed out. Check your connection and try again.');
-        } else {
-          if (!(e instanceof Error && (e.message.includes('not be found') || e.message.includes('still being prepared')))) onBackendState?.(false);
-          setError(e instanceof Error ? e.message : 'This artifact could not be found.');
-        }
-      })
-      .finally(() => window.clearTimeout(tid));
+    let active = true;
+    let pollTimer: number | null = null;
+    let attempt = 0;
+
+    const loadArtifact = () => {
+      if (!active || seq !== artifactSeq.current) return;
+      const ctrl = new AbortController();
+      const tid = window.setTimeout(() => ctrl.abort(), 10000);
+      const fromScan = Boolean((location.state as { fromScan?: boolean } | null)?.fromScan);
+      fetch('/api/artifacts/' + encodeURIComponent(id || '') + (fromScan && attempt === 0 ? '?via=scan' : ''), { signal: ctrl.signal })
+        .then(async (r) => {
+          let payload: { message?: string } = {};
+          if (!r.ok) {
+            try { payload = await r.json(); } catch {}
+          }
+          if (r.status === 409 && String(payload.message || '').toLowerCase().includes('still being prepared') && attempt < 20) {
+            attempt += 1;
+            if (active && seq === artifactSeq.current) {
+              setError('');
+              pollTimer = window.setTimeout(loadArtifact, 1000);
+            }
+            return null;
+          }
+          if (r.status === 404) {
+            throw new Error(payload.message || 'This artifact could not be found.');
+          }
+          if (!r.ok) {
+            if (r.status >= 500) onBackendState?.(false);
+            throw new Error(payload.message || 'Could not load this artifact right now.');
+          }
+          onBackendState?.(true);
+          return r.json();
+        })
+        .then((data) => {
+          if (data && active && seq === artifactSeq.current) {
+            setError('');
+            setItem(data);
+          }
+        })
+        .catch((e) => {
+          if (!active || seq !== artifactSeq.current) return;
+          if (e instanceof Error && e.name === 'AbortError') {
+            onBackendState?.(false);
+            setError('Loading timed out. Check your connection and try again.');
+          } else {
+            const msg = e instanceof Error ? e.message : 'This artifact could not be found.';
+            if (!(msg.includes('not be found') || msg.includes('not currently available') || msg.includes('awaiting museum approval'))) {
+              onBackendState?.(false);
+            }
+            setError(msg);
+          }
+        })
+        .finally(() => window.clearTimeout(tid));
+    };
+
+    loadArtifact();
 
     return () => {
-      ctrl.abort();
-      window.clearTimeout(tid);
+      active = false;
+      if (pollTimer !== null) window.clearTimeout(pollTimer);
     };
   }, [id]);
 

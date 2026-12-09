@@ -76,7 +76,8 @@ DUP_CHUNK_OVERLAP=float(os.getenv('DUP_CHUNK_OVERLAP','0.90'))
 WATCH_INTERVAL_S=max(1.0,float(os.getenv('WATCH_INTERVAL_S','2')))
 _upload_dir=Path(os.getenv('UPLOAD_DIR',str(DATA/'uploads')))
 UPLOAD_DIR=(_upload_dir if _upload_dir.is_absolute() else ROOT/_upload_dir).resolve()
-UPLOAD_QR_BASE_URL=os.getenv('UPLOAD_QR_BASE_URL','http://localhost:5173').rstrip('/')
+PUBLIC_BASE_URL=(os.getenv('PUBLIC_BASE_URL') or os.getenv('UPLOAD_QR_BASE_URL') or 'http://localhost:5174').rstrip('/')
+UPLOAD_QR_BASE_URL=PUBLIC_BASE_URL
 
 # Optional anonymous MySQL Q&A analytics. Keep this service bound to localhost.
 MYSQL_ENABLED=os.getenv('MYSQL_ENABLED','false').lower()=='true'
@@ -148,7 +149,8 @@ def validate_config():
         raise ValueError('DUP_CHUNK_OVERLAP must be between 0.5 and 1.')
     if not UPLOAD_RELEVANCE_TERMS:
         raise ValueError('UPLOAD_RELEVANCE_TERMS must contain at least one term.')
-    qr_origin = urlsplit(UPLOAD_QR_BASE_URL)
+    PUBLIC_BASE_URL_val = (UPLOAD_QR_BASE_URL or PUBLIC_BASE_URL).rstrip('/')
+    qr_origin = urlsplit(PUBLIC_BASE_URL_val)
     local_host = qr_origin.hostname == 'localhost'
     try:
         address = ipaddress.ip_address(qr_origin.hostname or '')
@@ -156,7 +158,7 @@ def validate_config():
     except ValueError:
         pass
     if not qr_origin.hostname or qr_origin.username or qr_origin.password or qr_origin.scheme not in ('http','https') or (qr_origin.scheme=='http' and not local_host):
-        raise ValueError('UPLOAD_QR_BASE_URL must be HTTPS or a local/LAN origin.')
+        raise ValueError('PUBLIC_BASE_URL / UPLOAD_QR_BASE_URL must be HTTPS or a local/LAN origin.')
     for env_name in ('ALLOWED_ORIGINS', 'CORS_ORIGINS'):
         raw_val = os.getenv(env_name, '')
         if any(part.strip() == '*' for part in raw_val.split(',')):

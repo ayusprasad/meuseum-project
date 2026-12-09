@@ -18,6 +18,7 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
   const navigate = useNavigate();
   const video = useRef<HTMLVideoElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const pasteInputRef = useRef<HTMLInputElement>(null);
   const busy = useRef(false);
   const lastScan = useRef<{ payload: string; at: number }>({ payload: '', at: 0 });
   const streamRef = useRef<MediaStream | null>(null);
@@ -25,12 +26,14 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
   const attemptRef = useRef(0);
   const startingRef = useRef(false);
   const mountedRef = useRef(false);
+  const pollTimerRef = useRef<number | null>(null);
   const [status, setStatus] = useState('Camera is off. Choose Scan QR code when you are ready.');
   const [camera, setCamera] = useState(false);
   const [starting, setStarting] = useState(false);
   const [cameraError, setCameraError] = useState('');
   const [resumeRequired, setResumeRequired] = useState(false);
   const [drag, setDrag] = useState(false);
+  const [qrText, setQrText] = useState('');
 
   function stopCamera(updateUi = true, nextStatus?: string) {
     attemptRef.current += 1;
@@ -52,6 +55,9 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
   }
 
   function cameraErrorMessage(error: unknown) {
+    if (error instanceof Error && error.message === 'scanner_chunk_failed') {
+      return 'Could not load the QR scanner module. Check your connection and try again, or upload or paste a QR image or text below.';
+    }
     const name = error instanceof DOMException ? error.name : '';
     if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
       return 'Camera permission was denied. Re-enable camera access in this site’s browser settings and try again, or upload or paste a QR image below.';
@@ -62,11 +68,15 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
     if (name === 'NotReadableError') {
       return 'The camera is in use by another app or tab. Close it and try again, or upload or paste a QR image below.';
     }
+    if (name === 'SecurityError') {
+      return 'Camera access was blocked by browser security settings. Allow camera permissions or open the HTTPS address, or upload or paste a QR image below.';
+    }
     return 'We couldn’t start the camera. Check your browser and try again, or upload or paste a QR image below.';
   }
 
   async function startCamera() {
-    if (startingRef.current || streamRef.current) return;
+    if (startingRef.current) return;
+    if (streamRef.current) stopCamera(false);
     startingRef.current = true;
     const attempt = ++attemptRef.current;
     setStarting(true);
@@ -74,13 +84,13 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
     setResumeRequired(false);
     setStatus('Requesting camera access…');
     if (!window.isSecureContext && !['localhost', '127.0.0.1', '::1', '[::1]'].includes(window.location.hostname)) {
-      setCameraError('Camera access requires localhost or HTTPS. Open this guide on a trusted HTTPS address, or upload or paste a QR image below.');
+      setCameraError('Camera access requires localhost or HTTPS (browsers block the camera on plain http:// LAN URLs). Open the HTTPS address from scripts\\serve_lan.ps1, or upload or paste a QR image below.');
       setStarting(false);
       startingRef.current = false;
       return;
     }
     if (!navigator.mediaDevices?.getUserMedia) {
-      setCameraError('Camera access is not supported in this browser. Upload or paste a QR image instead.');
+      setCameraError('Camera access is not supported in this browser. Upload or paste a QR image or text instead.');
       setStarting(false);
       startingRef.current = false;
       return;
@@ -91,7 +101,8 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
       try {
         stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
       } catch (error) {
-        if (!(error instanceof DOMException) || error.name !== 'OverconstrainedError') throw error;
+        const name = error instanceof DOMException ? error.name : '';
+        if (name !== 'OverconstrainedError' && name !== 'ConstraintNotSatisfiedError') throw error;
         stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
       }
       if (!mountedRef.current || attempt !== attemptRef.current || document.hidden) {
@@ -106,7 +117,15 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
           setCameraError('The camera stopped unexpectedly. Check the device and try again.');
         };
       });
-      void loadJsQR().catch(() => {});
+      try {
+        await loadJsQR();
+      } catch {
+        throw new Error('scanner_chunk_failed');
+      }
+      if (!mountedRef.current || attempt !== attemptRef.current || document.hidden) {
+        stopCamera(false);
+        return;
+      }
       if (!video.current) throw new Error('Camera preview is unavailable.');
       video.current.srcObject = stream;
       await video.current.play();
@@ -120,19 +139,23 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
       const tick = () => {
         if (!mountedRef.current || attempt !== attemptRef.current || document.hidden || streamRef.current !== stream) return;
         const element = video.current;
-        if (element && element.readyState >= 2 && !busy.current && element.videoWidth && element.videoHeight) {
+        if (element && element.readyState >= 2 && !busy.current && element.videoWidth > 0 && element.videoHeight > 0) {
           const canvas = document.createElement('canvas');
           canvas.width = element.videoWidth;
           canvas.height = element.videoHeight;
           const context = canvas.getContext('2d');
           if (context && jsQRMod) {
-            context.drawImage(element, 0, 0);
-            const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
-            const qr = jsQRMod(pixels.data, canvas.width, canvas.height, { inversionAttempts: 'dontInvert' });
-            if (qr) {
-              stopCamera();
-              void matched(qr.data, 'camera');
-              return;
+            try {
+              context.drawImage(element, 0, 0, canvas.width, canvas.height);
+              const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+              const qr = jsQRMod(pixels.data, canvas.width, canvas.height, { inversionAttempts: 'dontInvert' });
+              if (qr) {
+                stopCamera();
+                void matched(qr.data, 'camera');
+                return;
+              }
+            } catch {
+              // Ignore transient frame read errors while video stream stabilizes
             }
           }
         }
@@ -153,21 +176,30 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
     }
   }
 
-  async function matched(payload: string, source: 'camera' | 'upload' | 'paste') {
+  async function matched(payload: string, source: 'camera' | 'upload' | 'paste', retryAttempt = 0) {
     stopCamera();
+    if (pollTimerRef.current !== null) {
+      window.clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+    const cleaned = payload.trim();
+    if (!cleaned) {
+      setStatus('Enter or paste a QR URL or artifact ID.');
+      return;
+    }
     const now = Date.now();
-    if (busy.current) return;
-    if (lastScan.current.payload === payload && now - lastScan.current.at < DEBOUNCE_MS) return;
+    if (retryAttempt === 0 && busy.current) return;
+    if (retryAttempt === 0 && lastScan.current.payload === cleaned && now - lastScan.current.at < DEBOUNCE_MS) return;
     busy.current = true;
-    lastScan.current = { payload, at: now };
-    setStatus('Finding this object in the collection…');
+    lastScan.current = { payload: cleaned, at: now };
+    setStatus(retryAttempt > 0 ? 'This artifact is still being prepared. Checking again…' : 'Finding this object in the collection…');
     const ctrl = new AbortController();
     const tid = window.setTimeout(() => ctrl.abort(), 12000);
     try {
       const r = await apiFetch('/api/match', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ payload, source }),
+        body: JSON.stringify({ payload: cleaned, source }),
         signal: ctrl.signal,
       });
       if (r.status >= 500) onBackendState?.(false);
@@ -176,13 +208,24 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
         let msg = 'This QR code isn’t in the collection. Try another code.';
         try {
           const err = await r.json();
-          if (r.status !== 404 && err?.message) msg = err.message;
+          if (r.status === 409 && String(err?.message || '').toLowerCase().includes('still being prepared') && retryAttempt < 15) {
+            pollTimerRef.current = window.setTimeout(() => {
+              if (mountedRef.current) void matched(cleaned, source, retryAttempt + 1);
+            }, 1000);
+            return;
+          }
+          if (r.status === 404 && String(err?.message || '').toLowerCase().includes('not currently available')) {
+            msg = 'This artifact is not currently available. It may have been unpublished by museum staff.';
+          } else if (r.status !== 404 && err?.message) {
+            msg = err.message;
+          }
         } catch {
           // keep default message
         }
         throw Error(msg);
       }
       const x = await r.json();
+      busy.current = false;
       sessionStorage.removeItem('museum-chat-' + x.artifact_id);
       navigate('/artifact/' + encodeURIComponent(x.artifact_id), { state: { fromScan: true } });
     } catch (e) {
@@ -268,7 +311,14 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
     };
     const paste = (e: ClipboardEvent) => {
       const image = Array.from(e.clipboardData?.files || []).find((f) => f.type.startsWith('image/'));
-      if (image) void decodeFile(image, 'paste');
+      if (image) {
+        void decodeFile(image, 'paste');
+        return;
+      }
+      const tag = (document.activeElement?.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea') return;
+      const text = e.clipboardData?.getData('text')?.trim();
+      if (text) void matched(text, 'paste');
     };
 
     document.addEventListener('visibilitychange', onVisibility);
@@ -278,6 +328,10 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
 
     return () => {
       mountedRef.current = false;
+      if (pollTimerRef.current !== null) {
+        window.clearTimeout(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('paste', paste);
       window.removeEventListener('pagehide', onPageHide);
@@ -337,7 +391,7 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
           <span className="scan-symbol" aria-hidden="true">⌗</span>
         </div>
         <div className={'viewfinder ' + (drag ? 'drag' : '')}>
-          <video id="camera-preview" ref={video} muted playsInline aria-label="Camera preview" />
+          <video id="camera-preview" ref={video} autoPlay muted playsInline aria-label="Camera preview" />
           <div className="corners" aria-hidden="true">
             <i />
             <i />
@@ -356,6 +410,16 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
           <span className={'status-dot ' + (camera ? 'on' : '')} />
           {cameraError || status}
         </p>
+        {cameraError && (
+          <div className="scan-fallbacks" aria-label="Alternative ways to scan">
+            <button type="button" onClick={() => fileRef.current?.click()}>
+              Upload photo of QR
+            </button>
+            <button type="button" onClick={() => pasteInputRef.current?.focus()}>
+              Paste QR text
+            </button>
+          </div>
+        )}
         <button
           type="button"
           className="button dark camera-action"
@@ -397,6 +461,25 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
           }}
         />
         <p className="upload-hint">or drag and drop an image · paste with Ctrl+V</p>
+        <form
+          className="scan-paste"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (qrText.trim()) void matched(qrText, 'paste');
+          }}
+        >
+          <label htmlFor="qr-text-input">Or paste a QR link or artifact ID</label>
+          <div className="scan-paste-row">
+            <input
+              id="qr-text-input"
+              ref={pasteInputRef}
+              value={qrText}
+              onChange={(e) => setQrText(e.target.value)}
+              placeholder="e.g. CMA-101358 or https://…/artifact/UPL-000009"
+            />
+            <button type="submit">Open</button>
+          </div>
+        </form>
       </section>
       <div className="scan-bottom">
         <span>AN OPEN INVITATION TO DISCOVER</span>

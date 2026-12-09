@@ -292,6 +292,7 @@ Set-EnvValues -EnvPath $envPath -Updates @{
     UPLOAD_ENABLED = $uploadEnabled
     UPLOAD_REQUIRE_ADMIN_APPROVAL = 'true'
     ADMIN_LOCALHOST_ONLY = 'true'
+    PUBLIC_BASE_URL = $publicOrigin
     UPLOAD_QR_BASE_URL = $publicOrigin
 }
 $env:LAN_MODE = 'true'
@@ -300,6 +301,7 @@ $env:CORS_ORIGINS = $allowedOrigins
 $env:UPLOAD_ENABLED = $uploadEnabled
 $env:UPLOAD_REQUIRE_ADMIN_APPROVAL = 'true'
 $env:ADMIN_LOCALHOST_ONLY = 'true'
+$env:PUBLIC_BASE_URL = $publicOrigin
 $env:UPLOAD_QR_BASE_URL = $publicOrigin
 
 $syncArgs = @('-m', 'backend.app.lan', 'sync-qr', '--base-url', $publicOrigin, '--data-dir', (Join-Path $projectRoot 'data'))

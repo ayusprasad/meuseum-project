@@ -46,43 +46,52 @@ function makeProxy(target: string, isHttps: boolean) {
   };
 }
 
+function attachSecurityMiddleware(server: any, isPreview: boolean) {
+  server.middlewares.use((req: any, res: any, next: any) => {
+    const urlPath = (req.url || '/').split('?')[0];
+    const blockedPreview = /^\/(\.env|\.git|data|certs|logs|backups|scripts|backend|ingest|node_modules)(\/|$)/i.test(urlPath) || /\/\./.test(urlPath);
+    const blockedDev = /^\/(\.env|\.git|data|certs|logs|backups|scripts|backend|ingest)(\/|$)/i.test(urlPath);
+    if (isPreview ? blockedPreview : blockedDev) {
+      res.statusCode = 404;
+      res.end('Not found');
+      return;
+    }
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self)');
+    if (isPreview && !urlPath.startsWith('/api/') && !urlPath.startsWith('/media/')) {
+      res.setHeader(
+        'Content-Security-Policy',
+        "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; connect-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
+      );
+    }
+    if (urlPath === '/rootCA.pem') {
+      const caPath = process.env.LAN_ROOT_CA;
+      if (caPath && existsSync(caPath)) {
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/x-pem-file');
+        res.setHeader('Content-Disposition', 'attachment; filename="museum-guide-rootCA.pem"');
+        res.setHeader('Cache-Control', 'no-store');
+        res.end(readFileSync(caPath));
+        return;
+      }
+      res.statusCode = 404;
+      res.end('Root CA not available');
+      return;
+    }
+    next();
+  });
+}
+
 function lanSecurityAndCaPlugin(): Plugin {
   return {
     name: 'museum-lan-security-and-ca',
+    configureServer(server) {
+      attachSecurityMiddleware(server, false);
+    },
     configurePreviewServer(server) {
-      server.middlewares.use((req, res, next) => {
-        const urlPath = (req.url || '/').split('?')[0];
-        if (/^\/(\.env|\.git|data|certs|logs|backups|scripts|backend|ingest|node_modules)(\/|$)/i.test(urlPath) || /\/\./.test(urlPath)) {
-          res.statusCode = 404;
-          res.end('Not found');
-          return;
-        }
-        res.setHeader('X-Content-Type-Options', 'nosniff');
-        res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-        res.setHeader('X-Frame-Options', 'SAMEORIGIN');
-        res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self)');
-        if (!urlPath.startsWith('/api/') && !urlPath.startsWith('/media/')) {
-          res.setHeader(
-            'Content-Security-Policy',
-            "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; connect-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
-          );
-        }
-        if (urlPath === '/rootCA.pem') {
-          const caPath = process.env.LAN_ROOT_CA;
-          if (caPath && existsSync(caPath)) {
-            res.statusCode = 200;
-            res.setHeader('Content-Type', 'application/x-pem-file');
-            res.setHeader('Content-Disposition', 'attachment; filename="museum-guide-rootCA.pem"');
-            res.setHeader('Cache-Control', 'no-store');
-            res.end(readFileSync(caPath));
-            return;
-          }
-          res.statusCode = 404;
-          res.end('Root CA not available');
-          return;
-        }
-        next();
-      });
+      attachSecurityMiddleware(server, true);
     },
   };
 }

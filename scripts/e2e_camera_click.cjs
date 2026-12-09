@@ -2,11 +2,13 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { execFileSync } = require('child_process');
 const { chromium } = require('playwright');
 
 const ROOT = path.resolve(__dirname, '..');
 const BASE_URL = process.env.BASE_URL || 'http://127.0.0.1:5173';
-const CAMERA_Y4M = path.join(ROOT, 'data', 'fake-camera.y4m');
+const PYTHON = process.env.PYTHON || path.join(ROOT, '.venv', 'Scripts', 'python.exe');
+const CAMERA_Y4M = path.join(os.tmpdir(), 'museum-guide-fake-camera.y4m');
 const IDLE_CAMERA_Y4M = path.join(os.tmpdir(), 'museum-guide-idle-camera.y4m');
 const QR = path.join(ROOT, 'data', 'qrs', 'CMA-101358.png');
 const SCREENSHOTS = path.join(ROOT, 'docs', 'screenshots');
@@ -60,9 +62,10 @@ async function openScan(browser, options = {}) {
     permissions: options.permissions || ['camera'],
   });
   if (options.mapHostToLocalhost) {
-    await context.route('http://museum-guide.insecure.test:5173/**', (route) => {
+    const portPart = new URL(BASE_URL).port ? `:${new URL(BASE_URL).port}` : '';
+    await context.route(`http://museum-guide.insecure.test${portPart}/**`, (route) => {
       const requestUrl = new URL(route.request().url());
-      void route.continue({ url: `http://127.0.0.1:5173${requestUrl.pathname}${requestUrl.search}` });
+      void route.continue({ url: `${BASE_URL}${requestUrl.pathname}${requestUrl.search}` });
     });
   }
   const page = await context.newPage();
@@ -98,6 +101,7 @@ async function dispatchImage(page, kind) {
 
 async function run() {
   createIdleCameraFixture();
+  execFileSync(PYTHON, [path.join(ROOT, 'scripts', 'make_fake_camera.py'), QR, CAMERA_Y4M], { cwd: ROOT });
   const browser = await chromium.launch({
     executablePath: CHROME,
     headless: true,
@@ -252,7 +256,42 @@ async function run() {
       await context.close();
     }
     {
-      const insecureBaseUrl = 'http://museum-guide.insecure.test:5173';
+      const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, permissions: ['camera'] });
+      const page = await context.newPage();
+      await installSpy(page);
+      const nav = await page.goto(BASE_URL, { waitUntil: 'networkidle' });
+      const permHeader = nav.headers()['permissions-policy'] || '';
+      assert.ok(permHeader.includes('camera=(self)'), 'Expected Permissions-Policy camera=(self), got: ' + permHeader);
+
+      // Paste QR text input should work with old host/port and bare ID with whitespace
+      await page.locator('#qr-text-input').fill('  http://10.240.23.179:8765/e/CMA-101358/  ');
+      await page.getByRole('button', { name: 'Open', exact: true }).click();
+      await page.waitForURL('**/artifact/CMA-101358');
+      await page.goto(BASE_URL, { waitUntil: 'networkidle' });
+      await page.locator('#qr-text-input').fill('  cma-101358 \n');
+      await page.getByRole('button', { name: 'Open', exact: true }).click();
+      await page.waitForURL('**/artifact/CMA-101358');
+      console.log('PASS Permissions-Policy camera=(self) header and paste-text QR fallback'); passed += 1;
+      await context.close();
+    }
+    {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, permissions: ['camera'] });
+      const page = await context.newPage();
+      await installSpy(page);
+      await page.route(/jsqr/i, (route) => route.abort());
+      await page.goto(BASE_URL, { waitUntil: 'networkidle' });
+      await page.getByRole('button', { name: 'Scan QR code' }).click();
+      await page.getByRole('alert').getByText('Could not load the QR scanner module', { exact: false }).waitFor({ timeout: 10000 });
+      await page.getByRole('button', { name: 'Try again' }).waitFor();
+      await page.getByRole('button', { name: 'Upload photo of QR' }).waitFor();
+      await page.getByRole('button', { name: 'Paste QR text' }).waitFor();
+      assert.strictEqual(await tracksEnded(page), true, 'tracks must stop when jsQR fails to load');
+      console.log('PASS jsQR chunk failure stops tracks and shows one-click alternatives'); passed += 1;
+      await context.close();
+    }
+    {
+      const portPart = new URL(BASE_URL).port ? `:${new URL(BASE_URL).port}` : '';
+      const insecureBaseUrl = `http://museum-guide.insecure.test${portPart}`;
       const { context, page } = await openScan(browser, { baseUrl: insecureBaseUrl, permissions: [], mapHostToLocalhost: true });
       assert.strictEqual(await page.evaluate(() => window.isSecureContext), false, 'insecure-context check needs a real non-secure origin');
       assert.strictEqual(await page.evaluate(() => window.__cameraCalls), 0);
@@ -265,8 +304,9 @@ async function run() {
   } finally {
     await browser.close();
     if (fs.existsSync(IDLE_CAMERA_Y4M)) fs.unlinkSync(IDLE_CAMERA_Y4M);
+    if (fs.existsSync(CAMERA_Y4M)) fs.unlinkSync(CAMERA_Y4M);
   }
-  console.log(`Completed ${passed}/17 camera checks`);
+  console.log(`Completed ${passed} camera checks`);
 }
 
 run().catch((error) => { console.error(error); process.exitCode = 1; });

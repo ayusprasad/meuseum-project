@@ -313,6 +313,35 @@ async function main() {
     await guest.locator('#question').fill(uploadQuestion);
     await guest.getByRole('button', { name: 'Send question' }).click();
     await guest.locator('.bubble.assistant').last().getByRole('region', { name: 'Answer evaluation' }).waitFor({ timeout: 90000 });
+
+    // Curator scans & chats on the newly approved artifact, then manager unpublishes and guest sees friendly unavailable notice
+    await curator.goto(base + '/');
+    await curator.locator('#qr-text-input').fill('https://legacy.example.org:8765/e/' + artifactId);
+    await curator.getByRole('button', { name: 'Open', exact: true }).click();
+    await curator.waitForURL('**/artifact/' + artifactId, { timeout: 20000 });
+    await curator.locator('#question').fill(uploadQuestion);
+    await curator.getByRole('button', { name: 'Send question' }).click();
+    await curator.locator('.bubble.assistant').last().getByRole('region', { name: 'Answer evaluation' }).waitFor({ timeout: 90000 });
+
+    await manager.getByRole('button', { name: 'Documents', exact: true }).click();
+    await manager.getByText('Configured QR base URL').waitFor();
+    const unpubRow = manager.getByRole('row').filter({ hasText: path.basename(process.env.TEST_PDF) })
+      .filter({ has: manager.getByRole('button', { name: 'Unpublish' }) }).first();
+    await unpubRow.getByRole('button', { name: 'Unpublish' }).click();
+    await manager.getByRole('row').filter({ hasText: path.basename(process.env.TEST_PDF) })
+      .filter({ has: manager.getByRole('button', { name: 'Approve' }) }).first().waitFor();
+
+    const guestBlockedPage = await guestContext.newPage();
+    await guestBlockedPage.goto(base + '/artifact/' + artifactId);
+    await guestBlockedPage.getByText('not currently available', { exact: false }).waitFor({ timeout: 10000 });
+    await guestBlockedPage.close();
+
+    const reapproveRow = manager.getByRole('row').filter({ hasText: path.basename(process.env.TEST_PDF) })
+      .filter({ has: manager.getByRole('button', { name: 'Approve' }) }).first();
+    await reapproveRow.getByRole('button', { name: 'Approve' }).click();
+    await manager.getByRole('row').filter({ hasText: path.basename(process.env.TEST_PDF) })
+      .filter({ has: manager.getByRole('button', { name: 'Unpublish' }) }).first().waitFor();
+    await manager.getByRole('button', { name: 'Overview', exact: true }).click();
     const uploadedAnswer = await guest.locator('.bubble.assistant').last().locator('.bubble-text').first().innerText();
     assert.match(uploadedAnswer, /brass|glass/i, 'Uploaded artifact answer was not grounded');
     await manager.waitForFunction(

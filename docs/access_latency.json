@@ -2,22 +2,22 @@
   "method": "One in-process TestClient, alternating 100 measured requests per mode after 20 warm-up requests; same structured question and /api/match payload; answer cache disabled; MYSQL_ENABLED=false; limiter state reset before each request to avoid its 120/min cap.",
   "legacy": {
     "n": 100,
-    "p50_ms": 8.918,
-    "p95_ms": 10.774
+    "p50_ms": 10.396,
+    "p95_ms": 16.006
   },
   "guest_role": {
     "n": 100,
-    "p50_ms": 8.952,
-    "p95_ms": 10.798
+    "p50_ms": 10.186,
+    "p95_ms": 15.004
   },
   "match_legacy": {
     "n": 100,
-    "p50_ms": 1.99,
-    "p95_ms": 2.658
+    "p50_ms": 4.024,
+    "p95_ms": 5.143
   },
   "match_guest_role": {
     "n": 100,
-    "p50_ms": 2.042,
-    "p95_ms": 2.657
+    "p50_ms": 4.082,
+    "p95_ms": 5.321
   }
 }

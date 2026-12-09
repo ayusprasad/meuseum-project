@@ -15,7 +15,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, case, desc, func, insert, literal_column, or_, select, text, update
+from sqlalchemy import and_, case, delete, desc, func, insert, literal_column, or_, select, text, update
 from sqlalchemy.dialects import mysql as mysql_dialect
 
 from . import access, config
@@ -29,7 +29,7 @@ def _now():
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def sync_catalog(records):
+def sync_catalog(records, prune_uploaded: bool = False):
     if not config.MYSQL_ENABLED:
         return
     tbl = mysql_db.artifact_catalog
@@ -60,6 +60,22 @@ def sync_catalog(records):
                         updated_at=now,
                     )
                 )
+        if prune_uploaded:
+            visible_upl = {ident for ident in records if str(ident).startswith('UPL-')}
+            existing_upl = [
+                r[0] for r in conn.execute(select(tbl.c.id).where(tbl.c.id.like('UPL-%'))).all()
+            ]
+            stale = [ident for ident in existing_upl if ident not in visible_upl]
+            if stale:
+                conn.execute(delete(tbl).where(tbl.c.id.in_(stale)))
+
+
+def remove_catalog(ident: str):
+    if not config.MYSQL_ENABLED:
+        return
+    tbl = mysql_db.artifact_catalog
+    with mysql_db.rw_connection() as conn:
+        conn.execute(delete(tbl).where(tbl.c.id == ident))
 
 
 def date_window(period='7d', from_date=None, to_date=None):
@@ -283,6 +299,7 @@ def _summary(start, end):
         for item in questions[:30]
     ]
     return {
+        'public_base_url': config.UPLOAD_QR_BASE_URL,
         'date_range': {'from': start.date().isoformat(), 'to': (end - timedelta(days=1)).date().isoformat()},
         'today_counters': today_counters,
         'visitors_per_day': visitors,
@@ -340,6 +357,8 @@ async def scan_stream(request: Request):
         since = _now() - timedelta(seconds=2)
         last_scan_ts, last_scan_id = since, ''
         last_qa_ts, last_qa_id = since, ''
+        last_doc_ts, last_doc_id = since, ''
+        al = mysql_db.audit_log
         heartbeat_at = asyncio.get_running_loop().time()
         while not await request.is_disconnected():
             def read_updates():
@@ -365,11 +384,22 @@ async def scan_stream(request: Request):
                             .limit(30)
                         ).mappings().all()
                     ]
+                    docs = [
+                        dict(r) for r in conn.execute(
+                            select(al.c.id, al.c.created_at, al.c.action, al.c.target)
+                            .where(
+                                al.c.action.in_(('upload', 'upload_approve', 'upload_unpublish', 'upload_delete', 'upload_restore')),
+                                or_(al.c.created_at > last_doc_ts, and_(al.c.created_at == last_doc_ts, al.c.id > last_doc_id)),
+                            )
+                            .order_by(al.c.created_at, al.c.id)
+                            .limit(20)
+                        ).mappings().all()
+                    ]
                     counters = _today_counters(conn) if (scans or qas) else None
-                    return scans, qas, counters
+                    return scans, qas, docs, counters
 
             try:
-                scans, qas, counters = await asyncio.to_thread(read_updates)
+                scans, qas, docs, counters = await asyncio.to_thread(read_updates)
                 for item in scans:
                     last_scan_ts, last_scan_id = item['created_at'], item['id']
                     item['today_counters'] = counters
@@ -378,6 +408,9 @@ async def scan_stream(request: Request):
                     last_qa_ts, last_qa_id = item['created_at'], item['id']
                     item['today_counters'] = counters
                     yield 'event: qa\ndata: ' + json.dumps(item, default=str) + '\n\n'
+                for item in docs:
+                    last_doc_ts, last_doc_id = item['created_at'], item['id']
+                    yield 'event: documents\ndata: ' + json.dumps(item, default=str) + '\n\n'
                 now_loop = asyncio.get_running_loop().time()
                 if now_loop - heartbeat_at >= 15:
                     heartbeat_at = now_loop
