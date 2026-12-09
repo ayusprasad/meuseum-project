@@ -99,18 +99,21 @@ export type Message = {
 function FeedbackButtons({ qaId }: { qaId: string }) {
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
   async function submit(rating: -1 | 1) {
     if (busy || sent) return;
     setBusy(true);
+    setError('');
     try {
-      await apiFetch('/api/feedback', {
+      const response = await apiFetch('/api/feedback', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ qa_id: qaId, rating }),
       });
+      if (!response.ok) throw new Error('Feedback was not saved');
       setSent(true);
     } catch {
-      // Feedback is optional and never changes the answer experience.
+      setError('Could not save your rating. Please try again.');
     } finally {
       setBusy(false);
     }
@@ -121,6 +124,7 @@ function FeedbackButtons({ qaId }: { qaId: string }) {
         <button type="button" aria-label="Mark answer helpful" disabled={busy} onClick={() => void submit(1)}>👍</button>
         <button type="button" aria-label="Mark answer not helpful" disabled={busy} onClick={() => void submit(-1)}>👎</button>
       </>}
+      {error && <span role="alert">{error}</span>}
     </div>
   );
 }
