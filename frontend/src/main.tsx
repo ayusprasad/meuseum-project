@@ -34,15 +34,7 @@ function App() {
   const [online, setOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
   const [backendOk, setBackendOk] = useState(true);
   const [checking, setChecking] = useState(false);
-  const [museumName, setMuseumName] = useState('Museum Guide');
-
-  useEffect(() => {
-    const refreshName = () => { void fetch('/api/site-settings').then(response => response.ok ? response.json() : null)
-      .then(value => { if (value?.museum_name) setMuseumName(value.museum_name); }).catch(() => {}); };
-    refreshName();
-    window.addEventListener('museum-settings-changed', refreshName);
-    return () => window.removeEventListener('museum-settings-changed', refreshName);
-  }, []);
+  const museumName = 'Museum Guide';
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';

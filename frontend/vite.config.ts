@@ -26,14 +26,14 @@ function makeProxy(target: string, isHttps: boolean) {
       if (isHttps) {
         proxyReq.setHeader('x-forwarded-proto', 'https');
       }
-      if (req.url?.startsWith('/api/chat') || req.url?.startsWith('/api/upload-and-ask')) {
+      if (req.url?.startsWith('/api/chat') || req.url?.startsWith('/api/upload-and-ask') || req.url?.startsWith('/api/manager/scans/stream')) {
         // Keep SSE unbuffered and uncompressed across the proxy.
         proxyReq.removeHeader('accept-encoding');
       }
     });
     proxy.on('proxyRes', (proxyRes: any, req: any) => {
       const ct = String(proxyRes.headers['content-type'] || '');
-      if (ct.includes('text/event-stream') || req.url?.startsWith('/api/chat') || req.url?.startsWith('/api/upload-and-ask')) {
+      if (ct.includes('text/event-stream') || req.url?.startsWith('/api/chat') || req.url?.startsWith('/api/upload-and-ask') || req.url?.startsWith('/api/manager/scans/stream')) {
         proxyRes.headers['cache-control'] = 'no-cache, no-transform';
         proxyRes.headers['x-accel-buffering'] = 'no';
         delete proxyRes.headers['content-encoding'];

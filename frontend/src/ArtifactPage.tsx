@@ -337,7 +337,8 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
 
     const ctrl = new AbortController();
     const tid = window.setTimeout(() => ctrl.abort(), 10000);
-    fetch('/api/artifacts/' + encodeURIComponent(id || ''), { signal: ctrl.signal })
+    const fromScan = Boolean((location.state as { fromScan?: boolean } | null)?.fromScan);
+    fetch('/api/artifacts/' + encodeURIComponent(id || '') + (fromScan ? '?via=scan' : ''), { signal: ctrl.signal })
       .then(async (r) => {
         if (r.status === 404) throw new Error('This artifact could not be found.');
         if (!r.ok) {

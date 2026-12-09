@@ -184,7 +184,7 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
       }
       const x = await r.json();
       sessionStorage.removeItem('museum-chat-' + x.artifact_id);
-      navigate('/artifact/' + encodeURIComponent(x.artifact_id));
+      navigate('/artifact/' + encodeURIComponent(x.artifact_id), { state: { fromScan: true } });
     } catch (e) {
       if (e instanceof TypeError || (e instanceof DOMException && e.name === 'AbortError')) {
         onBackendState?.(false);
