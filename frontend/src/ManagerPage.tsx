@@ -86,8 +86,12 @@ export default function ManagerPage() {
   }
   async function question(event: FormEvent) {
     event.preventDefault(); setNotice(''); setAnswer(null);
-    try { setAnswer(await post('/api/manager/ask', { question: ask })); }
-    catch { setNotice('Dashboard questions are temporarily unavailable. The read-only database account may need setup.'); }
+    try {
+      const response = await apiFetch('/api/manager/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: ask }) });
+      if (response.status === 503) { setNotice('Ask the dashboard needs one-time setup. On this PC, run .\\scripts\\mysql_readonly_setup.ps1 in PowerShell, then restart the app.'); return; }
+      if (!response.ok) throw new Error('Dashboard question failed');
+      setAnswer(await response.json());
+    } catch { setNotice('Dashboard questions are temporarily unavailable. Please retry.'); }
   }
   async function createUser(event: FormEvent) {
     event.preventDefault(); setNotice('');
