@@ -1,4 +1,4 @@
-"""Visitor problem reports, manager inbox and opt-in SMTP outbox."""
+"""Visitor problem reports, manager inbox and opt-in SMTP outbox (SQLAlchemy Core)."""
 from __future__ import annotations
 
 import asyncio
@@ -9,19 +9,24 @@ import uuid
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
-from pathlib import Path
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from PIL import Image, UnidentifiedImageError
+from sqlalchemy import desc, insert, select, update
 
 from . import access, config
-from .qa_logging import configured_connection, session_hash, utc_now_sql
+from .db import mysql as mysql_db
+from .qa_logging import session_hash, utc_now_sql
 
 router = APIRouter(prefix='/api')
 _report_limits = defaultdict(deque)
 CATEGORIES = {'incorrect_answer', 'broken_qr', 'accessibility', 'upload', 'other'}
+
+
+def _now():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 @router.post('/reports', status_code=202)
@@ -73,22 +78,18 @@ async def submit_report(request: Request, category: str = Form(...), message: st
     return {'id': ident, 'accepted': True}
 
 
-def _rows(cur):
-    names = [column[0] for column in cur.description]
-    return [dict(zip(names, row)) for row in cur.fetchall()]
-
-
 @router.get('/manager/reports')
 async def list_reports(request: Request):
     access.require(request, 'MANAGER')
-    con = configured_connection()
-    try:
-        with con.cursor() as cur:
-            cur.execute('SELECT id,created_at,name,email,category,message,page_url,screenshot_path,status,'
-                        'assigned_to,resolution_note FROM problem_reports ORDER BY created_at DESC LIMIT 300')
-            return {'items': _rows(cur)}
-    finally:
-        con.close()
+    r = mysql_db.problem_reports
+    with mysql_db.rw_connection() as conn:
+        rows = conn.execute(
+            select(
+                r.c.id, r.c.created_at, r.c.name, r.c.email, r.c.category, r.c.message,
+                r.c.page_url, r.c.screenshot_path, r.c.status, r.c.assigned_to, r.c.resolution_note,
+            ).order_by(desc(r.c.created_at)).limit(300)
+        ).mappings().all()
+        return {'items': [dict(row) for row in rows]}
 
 
 class ReportChange(BaseModel):
@@ -103,25 +104,35 @@ async def change_report(ident: str, body: ReportChange, request: Request):
     actor = access.require(request, 'MANAGER')
     if body.status not in ('new', 'in_progress', 'resolved') or not re.fullmatch(r'[0-9a-f]{32}', ident):
         raise HTTPException(422, 'Invalid report update')
-    con = configured_connection()
-    try:
-        with con.cursor() as cur:
-            cur.execute('SELECT email FROM problem_reports WHERE id=%s', (ident,))
-            row = cur.fetchone()
-            if not row:
-                raise HTTPException(404, 'Report not found')
-            cur.execute('UPDATE problem_reports SET status=%s,resolution_note=%s,assigned_to=%s WHERE id=%s',
-                        (body.status, body.resolution_note.strip() or None, body.assigned_to, ident))
-            if body.reply and row[0] and body.resolution_note.strip() and _mail_configured():
-                cur.execute('INSERT INTO email_outbox(id,report_id,recipient,subject,body,created_at,next_attempt_at) '
-                            'VALUES (%s,%s,%s,%s,%s,%s,%s)',
-                            (uuid.uuid4().hex, ident, row[0], 'Museum guide report update',
-                             body.resolution_note.strip(), utc_now_sql(), utc_now_sql()))
-        con.commit()
-        access.audit('report_update', ident, principal=actor, details={'status': body.status, 'reply': body.reply})
-        return {'ok': True, 'email_queued': bool(body.reply and row[0] and _mail_configured())}
-    finally:
-        con.close()
+    r, ob = mysql_db.problem_reports, mysql_db.email_outbox
+    now = _now()
+    note_clean = body.resolution_note.strip()
+    with mysql_db.rw_connection() as conn:
+        row = conn.execute(select(r.c.email).where(r.c.id == ident)).first()
+        if not row:
+            raise HTTPException(404, 'Report not found')
+        recipient = row[0]
+        conn.execute(
+            update(r)
+            .where(r.c.id == ident)
+            .values(status=body.status, resolution_note=note_clean or None, assigned_to=body.assigned_to)
+        )
+        queued = bool(body.reply and recipient and note_clean and _mail_configured())
+        if queued:
+            conn.execute(
+                insert(ob).values(
+                    id=uuid.uuid4().hex,
+                    report_id=ident,
+                    recipient=recipient,
+                    subject='Museum guide report update',
+                    body=note_clean,
+                    created_at=now,
+                    attempts=0,
+                    next_attempt_at=now,
+                )
+            )
+    access.audit('report_update', ident, principal=actor, details={'status': body.status, 'reply': body.reply})
+    return {'ok': True, 'email_queued': queued}
 
 
 @router.get('/manager/reports/{ident}/screenshot')
@@ -129,13 +140,9 @@ async def report_screenshot(ident: str, request: Request):
     access.require(request, 'MANAGER')
     if not re.fullmatch(r'[0-9a-f]{32}', ident):
         raise HTTPException(404, 'Screenshot unavailable')
-    con = configured_connection()
-    try:
-        with con.cursor() as cur:
-            cur.execute('SELECT screenshot_path FROM problem_reports WHERE id=%s', (ident,))
-            row = cur.fetchone()
-    finally:
-        con.close()
+    r = mysql_db.problem_reports
+    with mysql_db.rw_connection() as conn:
+        row = conn.execute(select(r.c.screenshot_path).where(r.c.id == ident)).first()
     if not row or not row[0] or not re.fullmatch(r'[0-9a-f]{32}\.jpg', row[0]):
         raise HTTPException(404, 'Screenshot unavailable')
     target = config.DATA / 'report_screenshots' / row[0]
@@ -152,36 +159,39 @@ def _mail_configured():
 def _deliver_once():
     if not _mail_configured():
         return
-    con = configured_connection()
-    try:
-        with con.cursor() as cur:
-            cur.execute('SELECT id,recipient,subject,body,attempts FROM email_outbox '
-                        'WHERE delivered_at IS NULL AND next_attempt_at <= %s ORDER BY created_at LIMIT 5',
-                        (utc_now_sql(),))
-            pending = cur.fetchall()
-            for ident, recipient, subject, body, attempts in pending:
-                message = EmailMessage()
-                message['From'], message['To'], message['Subject'] = config.SMTP_FROM, recipient, subject
-                message.set_content(body)
-                try:
-                    if config.SMTP_PORT == 465:
-                        with smtplib.SMTP_SSL(config.SMTP_HOST, config.SMTP_PORT, timeout=8) as smtp:
-                            smtp.login(config.SMTP_USER, config.SMTP_PASSWORD)
-                            smtp.send_message(message)
-                    else:
-                        with smtplib.SMTP(config.SMTP_HOST, config.SMTP_PORT, timeout=8) as smtp:
-                            smtp.starttls()
-                            smtp.login(config.SMTP_USER, config.SMTP_PASSWORD)
-                            smtp.send_message(message)
-                    cur.execute('UPDATE email_outbox SET delivered_at=%s,attempts=attempts+1 WHERE id=%s',
-                                (utc_now_sql(), ident))
-                except Exception:
-                    delay = min(3600, 30 * 2 ** min(int(attempts), 7))
-                    cur.execute('UPDATE email_outbox SET attempts=attempts+1,next_attempt_at=%s WHERE id=%s',
-                                ((datetime.now(timezone.utc) + timedelta(seconds=delay)).replace(tzinfo=None), ident))
-            con.commit()
-    finally:
-        con.close()
+    ob = mysql_db.email_outbox
+    now = _now()
+    with mysql_db.rw_connection() as conn:
+        pending = conn.execute(
+            select(ob.c.id, ob.c.recipient, ob.c.subject, ob.c.body, ob.c.attempts)
+            .where(ob.c.delivered_at.is_(None), ob.c.next_attempt_at <= now)
+            .order_by(ob.c.created_at)
+            .limit(5)
+        ).all()
+        for ident, recipient, subject, body, attempts in pending:
+            message = EmailMessage()
+            message['From'], message['To'], message['Subject'] = config.SMTP_FROM, recipient, subject
+            message.set_content(body)
+            try:
+                if config.SMTP_PORT == 465:
+                    with smtplib.SMTP_SSL(config.SMTP_HOST, config.SMTP_PORT, timeout=8) as smtp:
+                        smtp.login(config.SMTP_USER, config.SMTP_PASSWORD)
+                        smtp.send_message(message)
+                else:
+                    with smtplib.SMTP(config.SMTP_HOST, config.SMTP_PORT, timeout=8) as smtp:
+                        smtp.starttls()
+                        smtp.login(config.SMTP_USER, config.SMTP_PASSWORD)
+                        smtp.send_message(message)
+                conn.execute(
+                    update(ob).where(ob.c.id == ident).values(delivered_at=_now(), attempts=int(attempts) + 1)
+                )
+            except Exception:
+                delay = min(3600, 30 * 2 ** min(int(attempts), 7))
+                conn.execute(
+                    update(ob)
+                    .where(ob.c.id == ident)
+                    .values(attempts=int(attempts) + 1, next_attempt_at=_now() + timedelta(seconds=delay))
+                )
 
 
 async def outbox_worker():

@@ -31,6 +31,8 @@ READONLY_VIEWS = (
     'v_dashboard_scans',
     'v_dashboard_questions',
     'v_dashboard_failed',
+    'v_dashboard_reports',
+    'v_dashboard_uploads',
 )
 
 

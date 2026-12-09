@@ -159,35 +159,25 @@ def mysql_connection(*, host: str, port: int, database: str, user: str, password
 
 
 def configured_connection():
-    from . import config
-    if config.MYSQL_HOST not in ('127.0.0.1', 'localhost'):
-        raise ValueError('MySQL Q&A logging is restricted to localhost')
-    return mysql_connection(host=config.MYSQL_HOST, port=config.MYSQL_PORT, database=config.MYSQL_DB,
-                            user=config.MYSQL_USER, password=config.MYSQL_PASSWORD)
+    from .db import mysql as mysql_db
+    return mysql_db.raw_dbapi_connection()
 
 
 def inspect_mysql():
     """Return safe diagnostics without exposing connection details or credentials."""
+    from sqlalchemy import func, select
     from . import config
+    from .db import mysql as mysql_db
     if not config.MYSQL_ENABLED:
         return {'enabled': False, 'connected': False, 'schema_version': None, 'last_write_at': None}
-    connection = None
     try:
-        connection = configured_connection()
-        with connection.cursor() as cur:
-            cur.execute('SELECT COALESCE(MAX(version), 0) AS version FROM schema_migrations')
-            version_row = cur.fetchone()
-            version = version_row['version'] if isinstance(version_row, dict) else version_row[0]
-            cur.execute('SELECT MAX(created_at) AS written_at FROM qa_log')
-            write_row = cur.fetchone()
-            written = write_row['written_at'] if isinstance(write_row, dict) else write_row[0]
+        with mysql_db.get_rw_engine().connect() as conn:
+            version = conn.execute(select(func.coalesce(func.max(mysql_db.schema_migrations.c.version), 0))).scalar()
+            written = conn.execute(select(func.max(mysql_db.qa_log.c.created_at))).scalar()
         return {'enabled': True, 'connected': True, 'schema_version': int(version or 0),
                 'last_write_at': written.isoformat(sep=' ') if hasattr(written, 'isoformat') else written}
     except Exception:
         return {'enabled': True, 'connected': False, 'schema_version': None, 'last_write_at': None}
-    finally:
-        if connection is not None:
-            connection.close()
 
 
 class QALogger:

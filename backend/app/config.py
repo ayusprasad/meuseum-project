@@ -98,8 +98,41 @@ SMTP_USER=os.getenv('SMTP_USER','').strip()
 SMTP_PASSWORD=os.getenv('SMTP_PASSWORD','')
 SMTP_FROM=os.getenv('SMTP_FROM','').strip()
 MANAGER_NOTIFY_EMAIL=os.getenv('MANAGER_NOTIFY_EMAIL','').strip()
+MUSEUM_NAME=os.getenv('MUSEUM_NAME','Museum Guide').strip() or 'Museum Guide'
 MYSQL_READONLY_USER=os.getenv('MYSQL_READONLY_USER','museum_readonly').strip()
 MYSQL_READONLY_PASSWORD=os.getenv('MYSQL_READONLY_PASSWORD','')
+_STARTUP_READONLY_USER=MYSQL_READONLY_USER
+_STARTUP_READONLY_PASSWORD=MYSQL_READONLY_PASSWORD
+
+
+def _readonly_env_values(env_path: Path | None = None) -> tuple[str, str]:
+    target: dict[str, str] = {}
+    path = env_path or (ROOT / '.env')
+    if path.is_file():
+        from .env_loader import load_environment
+        if env_path is None:
+            load_environment(ROOT, target)
+        else:
+            load_environment(path.parent, target)
+    user = (target.get('MYSQL_READONLY_USER') or os.getenv('MYSQL_READONLY_USER') or 'museum_readonly').strip()
+    password = target.get('MYSQL_READONLY_PASSWORD')
+    if password is None:
+        password = os.getenv('MYSQL_READONLY_PASSWORD', '')
+    return user, password
+
+
+def resolve_readonly_credentials(env_path: Path | None = None) -> tuple[str, str]:
+    """Resolve read-only credentials, lazily re-reading .env if unconfigured at startup or rotated on disk."""
+    global MYSQL_READONLY_USER, MYSQL_READONLY_PASSWORD
+    current_user = (MYSQL_READONLY_USER or 'museum_readonly').strip()
+    current_pw = MYSQL_READONLY_PASSWORD or ''
+    # Respect explicit in-process overrides (such as test monkeypatches).
+    if current_pw != _STARTUP_READONLY_PASSWORD or current_user != _STARTUP_READONLY_USER:
+        return current_user, current_pw
+    disk_user, disk_pw = _readonly_env_values(env_path)
+    if disk_pw and not disk_pw.startswith('replace-'):
+        return disk_user, disk_pw
+    return current_user, current_pw
 
 
 def validate_config():

@@ -1,4 +1,4 @@
-"""Local MySQL identity, HttpOnly sessions and deny-by-default API role policy."""
+"""Local MySQL identity, HttpOnly sessions and deny-by-default API role policy (SQLAlchemy Core)."""
 from __future__ import annotations
 
 import asyncio
@@ -17,9 +17,10 @@ from argon2 import PasswordHasher, exceptions as argon_errors
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import delete, func, insert, select, text, update
 
 from . import config
-from .qa_logging import configured_connection, utc_now_sql
+from .db import mysql as mysql_db
 
 router = APIRouter(prefix='/api/auth')
 passwords = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=2)
@@ -44,18 +45,6 @@ def enabled():
     return bool(config.AUTH_ENABLED and config.MYSQL_ENABLED)
 
 
-def _row(cursor):
-    row = cursor.fetchone()
-    if row is None:
-        return None
-    return dict(zip([c[0] for c in cursor.description], row))
-
-
-def _rows(cursor):
-    names = [c[0] for c in cursor.description]
-    return [dict(zip(names, item)) for item in cursor.fetchall()]
-
-
 def digest(value):
     return hashlib.sha256(value.encode('utf8')).hexdigest()
 
@@ -71,43 +60,45 @@ def _now():
 def audit(action, target=None, result='ok', principal=None, details=None):
     if not enabled():
         return
-    con = configured_connection()
-    try:
-        with con.cursor() as cur:
-            cur.execute('INSERT INTO audit_log(id,created_at,user_id,role,action,target,result,details_json) '
-                        'VALUES (%s,%s,%s,%s,%s,%s,%s,%s)',
-                        (uuid.uuid4().hex, utc_now_sql(), (principal or {}).get('id'),
-                         (principal or {}).get('role'), action, (target or '')[:200], result,
-                         json.dumps(details, separators=(',', ':')) if details else None))
-        con.commit()
-    finally:
-        con.close()
+    with mysql_db.rw_connection() as conn:
+        conn.execute(
+            insert(mysql_db.audit_log).values(
+                id=uuid.uuid4().hex,
+                created_at=_now(),
+                user_id=(principal or {}).get('id'),
+                role=(principal or {}).get('role'),
+                action=action,
+                target=(target or '')[:200],
+                result=result,
+                details_json=json.dumps(details, separators=(',', ':')) if details else None,
+            )
+        )
 
 
 def _session(token):
     if not enabled() or not token or len(token) > 200:
         return None
-    con = configured_connection()
-    try:
-        with con.cursor() as cur:
-            cur.execute('SELECT u.id,u.username,u.display_name,u.email,u.role,u.is_active,'
-                        'u.must_change_password,s.csrf_hash,s.expires_at,s.last_seen_at '
-                        'FROM user_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=%s',
-                        (digest(token),))
-            row = _row(cur)
-            if not row:
-                return None
-            now = _now()
-            if not row['is_active'] or row['expires_at'] <= now or row['last_seen_at'] < now - timedelta(minutes=config.AUTH_IDLE_MINUTES):
-                cur.execute('DELETE FROM user_sessions WHERE token_hash=%s', (digest(token),))
-                con.commit()
-                return None
-            if row['last_seen_at'] < now - timedelta(seconds=30):
-                cur.execute('UPDATE user_sessions SET last_seen_at=%s WHERE token_hash=%s', (now, digest(token)))
-                con.commit()
-            return row
-    finally:
-        con.close()
+    u, s = mysql_db.users, mysql_db.user_sessions
+    tok_hash = digest(token)
+    with mysql_db.rw_connection() as conn:
+        row = conn.execute(
+            select(
+                u.c.id, u.c.username, u.c.display_name, u.c.email, u.c.role,
+                u.c.is_active, u.c.must_change_password, s.c.csrf_hash,
+                s.c.expires_at, s.c.last_seen_at,
+            )
+            .select_from(s.join(u, u.c.id == s.c.user_id))
+            .where(s.c.token_hash == tok_hash)
+        ).mappings().first()
+        if not row:
+            return None
+        now = _now()
+        if not row['is_active'] or row['expires_at'] <= now or row['last_seen_at'] < now - timedelta(minutes=config.AUTH_IDLE_MINUTES):
+            conn.execute(delete(s).where(s.c.token_hash == tok_hash))
+            return None
+        if row['last_seen_at'] < now - timedelta(seconds=30):
+            conn.execute(update(s).where(s.c.token_hash == tok_hash).values(last_seen_at=now))
+        return dict(row)
 
 
 async def principal_for(request):
@@ -135,7 +126,7 @@ def _policy(path, method):
         return 'CURATOR'
     if path.startswith('/api/reports'):
         return 'AUDIENCE' if method == 'POST' else 'MANAGER'
-    if path in ('/api/health', '/api/site-settings', '/api/voice/config', '/api/stt', '/api/feedback',
+    if path in ('/api/health', '/api/voice/config', '/api/stt', '/api/feedback',
                 '/api/match', '/api/artifacts', '/api/decode-qr', '/api/chat'):
         return 'AUDIENCE'
     if re.fullmatch(r'/api/artifacts/[^/]+(?:/warm)?', path):
@@ -184,15 +175,20 @@ def _cookie(response, request, token):
                         max_age=config.AUTH_SESSION_HOURS * 3600, path='/')
 
 
-def _issue(con, user_id, request):
+def _issue(conn, user_id, request):
     token = secrets.token_urlsafe(32)
     csrf = csrf_for(token)
     now = _now()
-    with con.cursor() as cur:
-        cur.execute('INSERT INTO user_sessions(token_hash,user_id,csrf_hash,created_at,expires_at,last_seen_at) '
-                    'VALUES (%s,%s,%s,%s,%s,%s)',
-                    (digest(token), user_id, digest(csrf), now, now + timedelta(hours=config.AUTH_SESSION_HOURS), now))
-    con.commit()
+    conn.execute(
+        insert(mysql_db.user_sessions).values(
+            token_hash=digest(token),
+            user_id=user_id,
+            csrf_hash=digest(csrf),
+            created_at=now,
+            expires_at=now + timedelta(hours=config.AUTH_SESSION_HOURS),
+            last_seen_at=now,
+        )
+    )
     response = JSONResponse({'role': None, 'csrf_token': csrf})
     _cookie(response, request, token)
     return response
@@ -222,13 +218,9 @@ async def me(request: Request):
 async def setup_status(request: Request):
     if not _localhost_setup(request) or not enabled():
         return {'available': False}
-    con = configured_connection()
-    try:
-        with con.cursor() as cur:
-            cur.execute('SELECT COUNT(*) FROM users')
-            return {'available': cur.fetchone()[0] == 0}
-    finally:
-        con.close()
+    with mysql_db.rw_connection() as conn:
+        count = conn.execute(select(func.count()).select_from(mysql_db.users)).scalar() or 0
+        return {'available': int(count) == 0}
 
 
 @router.post('/login')
@@ -249,39 +241,43 @@ async def login(body: LoginInput, request: Request):
                 pass
             raise HTTPException(429, 'Sign-in unavailable. Try again later.')
         attempts.append(now)
-    con = configured_connection()
-    try:
-        with con.cursor() as cur:
-            cur.execute('SELECT * FROM users WHERE username=%s', (username,))
-            user = _row(cur)
+    u = mysql_db.users
+    with mysql_db.rw_connection() as conn:
+        user = conn.execute(select(u).where(u.c.username == username)).mappings().first()
+        try:
+            valid = passwords.verify(user['password_hash'] if user else _dummy_hash, body.password)
+        except (argon_errors.VerifyMismatchError, argon_errors.InvalidHashError, argon_errors.VerificationError):
+            valid = False
+        locked = bool(user and user['locked_until'] and user['locked_until'] > _now())
+        if not user or not valid or not user['is_active'] or locked:
+            if user and not locked:
+                count = int(user['failed_logins']) + 1
+                conn.execute(
+                    update(u)
+                    .where(u.c.id == user['id'])
+                    .values(failed_logins=count, locked_until=_now() + timedelta(minutes=15) if count >= 5 else None)
+                )
+            conn.commit()
             try:
-                valid = passwords.verify(user['password_hash'] if user else _dummy_hash, body.password)
-            except (argon_errors.VerifyMismatchError, argon_errors.InvalidHashError, argon_errors.VerificationError):
-                valid = False
-            locked = bool(user and user['locked_until'] and user['locked_until'] > _now())
-            if not user or not valid or not user['is_active'] or locked:
-                if user and not locked:
-                    count = int(user['failed_logins']) + 1
-                    cur.execute('UPDATE users SET failed_logins=%s,locked_until=%s WHERE id=%s',
-                                (count, _now() + timedelta(minutes=15) if count >= 5 else None, user['id']))
-                    con.commit()
-                try:
-                    audit('login', username, 'denied')
-                except Exception:
-                    pass
-                raise HTTPException(401, 'Invalid username or password')
-            cur.execute('UPDATE users SET failed_logins=0,locked_until=NULL,last_login_at=%s WHERE id=%s',
-                        (_now(), user['id']))
-        con.commit()
-        response = _issue(con, user['id'], request)
-        response.body = json.dumps({'id': user['id'], 'username': username, 'role': user['role'],
+                audit('login', username, 'denied')
+            except Exception:
+                pass
+            raise HTTPException(401, 'Invalid username or password')
+        conn.execute(
+            update(u)
+            .where(u.c.id == user['id'])
+            .values(failed_logins=0, locked_until=None, last_login_at=_now())
+        )
+        response = _issue(conn, user['id'], request)
+        payload = json.loads(response.body)
+        response.body = json.dumps({
+            'id': user['id'], 'username': username, 'role': user['role'],
             'display_name': user['display_name'], 'must_change_password': bool(user['must_change_password']),
-            'csrf_token': json.loads(response.body)['csrf_token']}).encode()
+            'csrf_token': payload['csrf_token'],
+        }).encode()
         response.headers['content-length'] = str(len(response.body))
-        audit('login', username, principal=user)
-        return response
-    finally:
-        con.close()
+    audit('login', username, principal=dict(user))
+    return response
 
 
 @router.post('/logout')
@@ -289,13 +285,8 @@ async def logout(request: Request):
     who = getattr(request.state, 'principal', None)
     token = request.cookies.get(COOKIE)
     if token and enabled():
-        con = configured_connection()
-        try:
-            with con.cursor() as cur:
-                cur.execute('DELETE FROM user_sessions WHERE token_hash=%s', (digest(token),))
-            con.commit()
-        finally:
-            con.close()
+        with mysql_db.rw_connection() as conn:
+            conn.execute(delete(mysql_db.user_sessions).where(mysql_db.user_sessions.c.token_hash == digest(token)))
     response = JSONResponse({'ok': True})
     response.delete_cookie(COOKIE, path='/')
     if who and who.get('id'):
@@ -309,28 +300,37 @@ async def bootstrap(body: LoginInput, request: Request):
         raise HTTPException(503, 'Sign-in is not configured')
     if not _localhost_setup(request):
         raise HTTPException(403, 'First manager setup is localhost only')
-    con = configured_connection()
-    try:
-        with con.cursor() as cur:
-            cur.execute("SELECT GET_LOCK('museum_first_manager',5)")
-            if cur.fetchone()[0] != 1:
+    u = mysql_db.users
+    with mysql_db.rw_connection() as conn:
+        is_mysql = conn.dialect.name == 'mysql'
+        if is_mysql:
+            got = conn.execute(text("SELECT GET_LOCK('museum_first_manager',5)")).scalar()
+            if got != 1:
                 raise HTTPException(409, 'Setup is busy')
-            cur.execute('SELECT COUNT(*) FROM users')
-            if cur.fetchone()[0]:
+        try:
+            count = conn.execute(select(func.count()).select_from(u)).scalar() or 0
+            if count:
                 raise HTTPException(404, 'Setup is complete')
             if len(body.password) < 12 or not re.fullmatch(r'[a-zA-Z][a-zA-Z0-9_.-]{2,79}', body.username):
                 raise HTTPException(422, 'Use a valid username and a password of at least 12 characters')
             username = body.username.casefold()
-            cur.execute('INSERT INTO users(username,display_name,password_hash,role,is_active,created_at) '
-                        "VALUES (%s,%s,%s,'MANAGER',TRUE,%s)",
-                        (username, body.username, passwords.hash(body.password), _now()))
-            user_id = cur.lastrowid
-            con.commit()
-            cur.execute("SELECT RELEASE_LOCK('museum_first_manager')")
-        audit('bootstrap_manager', username, principal={'id': user_id, 'role': 'MANAGER'})
-        return {'created': True, 'message': 'Manager account created. Sign in to continue.'}
-    finally:
-        con.close()
+            res = conn.execute(
+                insert(u).values(
+                    username=username,
+                    display_name=body.username,
+                    password_hash=passwords.hash(body.password),
+                    role='MANAGER',
+                    is_active=True,
+                    must_change_password=False,
+                    created_at=_now(),
+                )
+            )
+            user_id = res.lastrowid
+        finally:
+            if is_mysql:
+                conn.execute(text("SELECT RELEASE_LOCK('museum_first_manager')"))
+    audit('bootstrap_manager', username, principal={'id': user_id, 'role': 'MANAGER'})
+    return {'created': True, 'message': 'Manager account created. Sign in to continue.'}
 
 
 class PasswordChange(BaseModel):
@@ -343,21 +343,19 @@ async def change_password(body: PasswordChange, request: Request):
     who = require(request, 'AUDIENCE')
     if who.get('guest'):
         raise HTTPException(401, 'Please sign in')
-    con = configured_connection()
-    try:
-        with con.cursor() as cur:
-            cur.execute('SELECT password_hash FROM users WHERE id=%s', (who['id'],))
-            row = cur.fetchone()
-            try:
-                good = passwords.verify(row[0] if row else _dummy_hash, body.current_password)
-            except (argon_errors.VerifyMismatchError, argon_errors.InvalidHashError, argon_errors.VerificationError):
-                good = False
-            if not good:
-                raise HTTPException(401, 'Invalid password')
-            cur.execute('UPDATE users SET password_hash=%s,must_change_password=FALSE WHERE id=%s',
-                        (passwords.hash(body.new_password), who['id']))
-        con.commit()
-        audit('password_change', who['username'], principal=who)
-        return {'ok': True}
-    finally:
-        con.close()
+    u = mysql_db.users
+    with mysql_db.rw_connection() as conn:
+        row = conn.execute(select(u.c.password_hash).where(u.c.id == who['id'])).first()
+        try:
+            good = passwords.verify(row[0] if row else _dummy_hash, body.current_password)
+        except (argon_errors.VerifyMismatchError, argon_errors.InvalidHashError, argon_errors.VerificationError):
+            good = False
+        if not good:
+            raise HTTPException(401, 'Invalid password')
+        conn.execute(
+            update(u)
+            .where(u.c.id == who['id'])
+            .values(password_hash=passwords.hash(body.new_password), must_change_password=False)
+        )
+    audit('password_change', who['username'], principal=who)
+    return {'ok': True}

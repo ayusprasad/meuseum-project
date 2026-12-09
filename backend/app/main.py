@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 import httpx
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
@@ -14,7 +14,7 @@ from . import access
 from . import management
 from . import dashboard
 from . import reports
-from . import site_settings
+from .db import mysql as mysql_db
 from .db.sqlite_util import connect_db, with_db_retry
 from .db.catalog import PUBLIC_SQL, ensure_footprint, published
 from .qr.util import decode_image, match, normalize
@@ -189,10 +189,6 @@ async def lifespan(app):
             log.warning('Dashboard artifact catalog will refresh on next start')
         if reports._mail_configured():
             state['mail_task'] = asyncio.create_task(reports.outbox_worker())
-        try:
-            site_settings.apply_runtime(await asyncio.to_thread(site_settings.current))
-        except Exception:
-            log.warning('Saved site settings will reload when MySQL returns')
     if config.LLM_BASE_URL and config.LLM_MODEL:
         state['llm_state'] = 'warming'
         try:
@@ -223,6 +219,7 @@ async def lifespan(app):
     state['scoring'].close()
     if state.get('qa_logger'):
         state['qa_logger'].stop()
+    mysql_db.dispose_engines()
     await state['client'].aclose()
 
 
@@ -232,7 +229,6 @@ app.include_router(access.router)
 app.include_router(management.router)
 app.include_router(dashboard.router)
 app.include_router(reports.router)
-app.include_router(site_settings.router)
 config.DATA.mkdir(exist_ok=True)
 for folder in ('images', 'qrs'):
     (config.DATA / folder).mkdir(exist_ok=True)
@@ -809,13 +805,14 @@ async def decode(file: UploadFile = File(...)):
 
 
 @app.get('/api/artifacts/{ident}')
-async def artifact(ident: str, request: Request):
+async def artifact(ident: str, request: Request, via: str | None = Query(None)):
     if '\x00' in ident:
         raise HTTPException(400, 'Invalid artifact ID')
     r = await _resolve_artifact(ident)
     if not r:
         raise HTTPException(404, 'Artifact not found')
-    _record_scan(ident, request, 'link')
+    if via != 'scan':
+        _record_scan(ident, request, 'link')
     return {
         'id': ident, 'name': r['title'], 'details': json.loads(r['details']), 'summary': r['summary'],
         'suggested_questions': json.loads(r['questions']), 'image_url': f'/media/images/{ident}.webp',
