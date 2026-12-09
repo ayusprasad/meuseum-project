@@ -9,7 +9,7 @@ type UploadResult = { filename: string; status: 'added' | 'duplicate' | 'rejecte
 const phaseLabels: Record<string, string> = { validating: 'Validating PDF…', checking_duplicates: 'Checking for duplicates…', registering: 'Creating artifact and QR…', indexing: 'Indexing the document…', persisting: 'Saving the document…', ready: 'Ready for every visitor', duplicate: 'Opening the existing artifact…', pending_approval: 'Awaiting museum approval' };
 
 export default function AddDocumentPage() {
-  const { identity, loading } = useAuth();
+  const { identity, loading, refresh } = useAuth();
   const navigate = useNavigate();
   const input = useRef<HTMLInputElement>(null);
   const [files, setFiles] = useState<File[]>([]);
@@ -36,6 +36,8 @@ export default function AddDocumentPage() {
     setProgress(0);
     setError('');
     setAnswer('');
+    setStatus('');
+    setResults([]);
     if (question.trim()) {
       const form = new FormData();
       form.append('file', files[0]);
@@ -49,6 +51,7 @@ export default function AddDocumentPage() {
       let completed = false;
       try {
         const response = await apiFetch('/api/upload-and-ask', { method: 'POST', body: form });
+        if (response.status === 401) { await refresh(); return; }
         await readEvents(response, (kind, value) => {
           if (kind === 'status') {
             if (value.phase) setStatus(phaseLabels[value.phase] || value.phase);
@@ -71,6 +74,7 @@ export default function AddDocumentPage() {
     files.forEach(file => form.append('files', file, file.name));
     try {
       const response = await apiFetch('/api/upload-events', { method: 'POST', body: form });
+      if (response.status === 401) { await refresh(); return; }
       const completed: UploadResult[] = [];
       await readEvents(response, (kind, value) => {
         if (kind === 'status' && value.phase) setStatus(`${value.filename || 'Document'}: ${phaseLabels[value.phase] || value.phase}`);
