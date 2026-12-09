@@ -71,7 +71,8 @@ export default function ManagerPage() {
       if (tab !== 'Settings') setSettings(await sr.json());
     } catch { setError('Some manager data is unavailable. Please retry.'); }
   }
-  useEffect(() => { if (!loading && identity?.role === 'MANAGER') { void loadDashboard(); void loadExtra(); } }, [loading, identity?.role, period, from, to, tab]);
+  useEffect(() => { if (!loading && identity?.role === 'MANAGER') void loadDashboard(); }, [loading, identity?.role, period, from, to]);
+  useEffect(() => { if (!loading && identity?.role === 'MANAGER') void loadExtra(); }, [loading, identity?.role]);
   useEffect(() => { if (loading || identity?.role !== 'MANAGER') return;
     const timer = window.setInterval(() => { void loadDashboard(); void loadExtra(); }, 30000);
     const feed = new EventSource('/api/manager/scans/stream');
@@ -86,7 +87,7 @@ export default function ManagerPage() {
       } catch { /* reconnect */ }
     });
     return () => { window.clearInterval(timer); feed.close(); };
-  }, [loading, identity?.role, period, from, to, tab]);
+  }, [loading, identity?.role, period, from, to]);
   if (loading) return <div role="status">Loading staff access…</div>;
   if (identity?.role !== 'MANAGER') return <section className="access-page"><h1>Manager access</h1><p>Sign in as a manager to view this dashboard.</p><Link to="/login">Sign in</Link></section>;
   async function post(url: string, body?: Item, method = 'POST') {
@@ -115,6 +116,7 @@ export default function ManagerPage() {
     catch (cause) { setNotice(cause instanceof Error ? cause.message : 'Could not create account. Check the username and password.'); }
   }
   async function updateUser(id: number, change: Item) {
+    setNotice('');
     try { await post('/api/manager/users/' + id, change, 'PATCH'); await loadExtra(); setNotice('Account updated.'); }
     catch (cause) { setNotice(cause instanceof Error ? cause.message : 'Could not update account.'); }
   }
