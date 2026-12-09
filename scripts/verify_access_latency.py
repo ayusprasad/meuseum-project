@@ -20,13 +20,20 @@ def p95(samples):
 def main_run():
     original = access.enabled
     main.config.ENABLE_ANSWER_CACHE = False
-    samples = {'legacy': [], 'guest_role': []}
+    chat_samples = {'legacy': [], 'guest_role': []}
+    match_samples = {'legacy': [], 'guest_role': []}
     try:
         with TestClient(main.app) as client:
             for index in range(220):
                 mode = 'guest_role' if index % 2 else 'legacy'
                 access.enabled = lambda mode=mode: mode == 'guest_role'
                 main.limits.clear()  # keep the same first-request limiter cost; avoid 120/min cap
+                m_start = time.perf_counter()
+                m_resp = client.post('/api/match', json={'payload': 'CMA-101358', 'source': 'paste'})
+                m_elapsed = (time.perf_counter() - m_start) * 1000
+                m_resp.raise_for_status()
+
+                main.limits.clear()
                 start = time.perf_counter()
                 response = client.post('/api/chat', json={'artifact_id': 'CMA-101358',
                     'question': 'What material is this object made from?', 'history': []})
@@ -39,17 +46,22 @@ def main_run():
                 if not done or done['pipeline']['path'] != 'structured_fast_path' or done['pipeline']['llm']['used']:
                     raise RuntimeError('Timing request did not use the structured field path')
                 if index >= 20:  # initial local cache/model warm-up is excluded equally
-                    samples[mode].append(round(elapsed, 3))
+                    chat_samples[mode].append(round(elapsed, 3))
+                    match_samples[mode].append(round(m_elapsed, 3))
     finally:
         access.enabled = original
-    result = {'method': 'One in-process TestClient, alternating 100 measured requests per mode after 20 warm-up requests; same structured question; answer cache disabled; limiter state reset before each request to avoid its 120/min cap. This isolates role-policy overhead, not network or model TTFT.',
-              'legacy': {'n': 100, 'p50_ms': round(statistics.median(samples['legacy']), 3),
-                         'p95_ms': round(p95(samples['legacy']), 3)},
-              'guest_role': {'n': 100, 'p50_ms': round(statistics.median(samples['guest_role']), 3),
-                             'p95_ms': round(p95(samples['guest_role']), 3)}}
+    result = {'method': 'One in-process TestClient, alternating 100 measured requests per mode after 20 warm-up requests; same structured question and /api/match payload; answer cache disabled; MYSQL_ENABLED=false; limiter state reset before each request to avoid its 120/min cap.',
+              'legacy': {'n': 100, 'p50_ms': round(statistics.median(chat_samples['legacy']), 3),
+                         'p95_ms': round(p95(chat_samples['legacy']), 3)},
+              'guest_role': {'n': 100, 'p50_ms': round(statistics.median(chat_samples['guest_role']), 3),
+                             'p95_ms': round(p95(chat_samples['guest_role']), 3)},
+              'match_legacy': {'n': 100, 'p50_ms': round(statistics.median(match_samples['legacy']), 3),
+                               'p95_ms': round(p95(match_samples['legacy']), 3)},
+              'match_guest_role': {'n': 100, 'p50_ms': round(statistics.median(match_samples['guest_role']), 3),
+                                   'p95_ms': round(p95(match_samples['guest_role']), 3)}}
     target = Path(__file__).resolve().parents[1] / 'docs' / 'access_latency.json'
     target.write_text(json.dumps(result, indent=2), encoding='utf8')
-    print({mode: result[mode] for mode in ('legacy', 'guest_role')})
+    print({mode: result[mode] for mode in ('legacy', 'guest_role', 'match_legacy', 'match_guest_role')})
 
 
 if __name__ == '__main__':

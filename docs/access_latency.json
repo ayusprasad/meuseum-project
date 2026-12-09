@@ -1,13 +1,23 @@
 {
-  "method": "One in-process TestClient, alternating 100 measured requests per mode after 20 warm-up requests; same structured question; answer cache disabled; limiter state reset before each request to avoid its 120/min cap. This isolates role-policy overhead, not network or model TTFT.",
+  "method": "One in-process TestClient, alternating 100 measured requests per mode after 20 warm-up requests; same structured question and /api/match payload; answer cache disabled; MYSQL_ENABLED=false; limiter state reset before each request to avoid its 120/min cap.",
   "legacy": {
     "n": 100,
-    "p50_ms": 27.726,
-    "p95_ms": 38.704
+    "p50_ms": 33.4,
+    "p95_ms": 61.038
   },
   "guest_role": {
     "n": 100,
-    "p50_ms": 26.64,
-    "p95_ms": 38.209
+    "p50_ms": 33.168,
+    "p95_ms": 64.592
+  },
+  "match_legacy": {
+    "n": 100,
+    "p50_ms": 9.337,
+    "p95_ms": 12.788
+  },
+  "match_guest_role": {
+    "n": 100,
+    "p50_ms": 9.188,
+    "p95_ms": 12.668
   }
 }

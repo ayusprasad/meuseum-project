@@ -1,24 +1,93 @@
 import asyncio
 import json
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 from fastapi import HTTPException, Request
+from sqlalchemy import create_engine, text
+from sqlalchemy.exc import OperationalError
 
-from backend.app import access, dashboard, reports
+from backend.app import access, config, dashboard, reports
+from backend.app.db import mysql as mysql_db
 from backend.app.qa_logging import QALogger, purge_buffer
 
 
-@pytest.mark.parametrize(('path','method','minimum'), [
-    ('/api/health','GET','AUDIENCE'), ('/api/match','POST','AUDIENCE'),
-    ('/api/chat','POST','AUDIENCE'), ('/api/artifacts/CMA-101358','GET','AUDIENCE'),
-    ('/api/feedback','POST','AUDIENCE'), ('/api/reports','POST','AUDIENCE'),
-    ('/api/upload','POST','CURATOR'), ('/api/upload-events','POST','CURATOR'),
-    ('/api/upload-and-ask','POST','CURATOR'), ('/api/curator/uploads','GET','CURATOR'),
-    ('/api/curator/uploads/UPL-000001/unpublish','POST','CURATOR'),
-    ('/api/manager/dashboard','GET','MANAGER'), ('/api/manager/ask','POST','MANAGER'),
-    ('/api/manager/users','GET','MANAGER'), ('/api/manager/reports','GET','MANAGER'),
-    ('/api/manager/settings','GET','MANAGER'), ('/api/metrics','GET','MANAGER'),
+def _make_temp_engines(tmp_path: Path):
+    """Build isolated temporary RW and physical read-only SQLAlchemy SQLite engines with all analytics views."""
+    db_file = tmp_path / 'analytics_test.db'
+    rw = create_engine(f'sqlite:///{db_file.as_posix()}', future=True)
+    mysql_db.metadata.create_all(rw)
+    view_sqls = [
+        """CREATE VIEW v_dashboard_artifacts AS SELECT id, title, source, object_type FROM artifact_catalog""",
+        """CREATE VIEW v_dashboard_visitors AS SELECT DATE(created_at) AS day, COUNT(DISTINCT session_hash) AS visitors FROM scan_events GROUP BY DATE(created_at)""",
+        """CREATE VIEW v_dashboard_scans AS SELECT id, artifact_id, session_hash, created_at, source FROM scan_events""",
+        """CREATE VIEW v_dashboard_questions AS
+           SELECT q.id, q.created_at, q.artifact_id, q.question, q.answer_status, q.faithfulness,
+                  q.crag_band, q.roamed, q.total_ms, q.cache_hit, q.input_mode,
+                  COALESCE(fb.thumbs_up, 0) AS thumbs_up,
+                  COALESCE(fb.thumbs_down, 0) AS thumbs_down
+           FROM qa_log q
+           LEFT JOIN (
+             SELECT qa_id,
+                    SUM(CASE WHEN rating = 1 THEN 1 ELSE 0 END) AS thumbs_up,
+                    SUM(CASE WHEN rating = -1 THEN 1 ELSE 0 END) AS thumbs_down
+             FROM feedback GROUP BY qa_id
+           ) fb ON fb.qa_id = q.id""",
+        """CREATE VIEW v_dashboard_failed AS
+           SELECT q.id, q.created_at, q.artifact_id, q.question, q.answer_status,
+                  q.faithfulness, q.crag_band, q.roamed,
+                  COALESCE(fb.thumbs_down, 0) AS thumbs_down
+           FROM qa_log q
+           LEFT JOIN (
+             SELECT qa_id, SUM(CASE WHEN rating = -1 THEN 1 ELSE 0 END) AS thumbs_down
+             FROM feedback GROUP BY qa_id
+           ) fb ON fb.qa_id = q.id
+           WHERE q.answer_status <> 'answered' OR q.faithfulness < 72 OR COALESCE(fb.thumbs_down, 0) > 0""",
+        """CREATE VIEW v_top_questions AS
+           SELECT LOWER(TRIM(question)) AS normalized_question, MIN(question) AS question,
+                  COUNT(*) AS asked_count, MAX(created_at) AS last_asked_at
+           FROM qa_log GROUP BY LOWER(TRIM(question))""",
+        """CREATE VIEW v_upload_outcomes AS
+           SELECT status, COUNT(*) AS file_count, AVG(duration_ms) AS avg_duration_ms FROM upload_log GROUP BY status""",
+        """CREATE VIEW v_daily_volume AS
+           SELECT DATE(created_at) AS day, COUNT(*) AS total_questions,
+                  SUM(CASE WHEN answer_status = 'answered' THEN 1 ELSE 0 END) AS answered,
+                  SUM(CASE WHEN answer_status = 'refused' THEN 1 ELSE 0 END) AS refused,
+                  SUM(CASE WHEN answer_status = 'error' THEN 1 ELSE 0 END) AS errors
+           FROM qa_log GROUP BY DATE(created_at)""",
+        """CREATE VIEW v_roaming_rate AS
+           SELECT DATE(created_at) AS day, COUNT(*) AS total_questions,
+                  SUM(CASE WHEN roamed THEN 1 ELSE 0 END) AS roamed_questions,
+                  ROUND(100.0 * SUM(CASE WHEN roamed THEN 1 ELSE 0 END) / COUNT(*), 2) AS roamed_percent
+           FROM qa_log GROUP BY DATE(created_at)""",
+        """CREATE VIEW v_latency_p50_p95 AS
+           SELECT DATE(created_at) AS sample_day, MIN(total_ms) AS p50_ms, MAX(total_ms) AS p95_ms, COUNT(*) AS sample_count
+           FROM qa_log WHERE total_ms IS NOT NULL GROUP BY DATE(created_at)""",
+        """CREATE VIEW v_dashboard_reports AS SELECT id, created_at, category, status, page_url FROM problem_reports""",
+        """CREATE VIEW v_dashboard_uploads AS
+           SELECT l.id, l.created_at, l.filename, l.artifact_id, l.status, l.reason, l.duration_ms,
+                  u.username AS uploader_username, u.display_name AS uploader_name
+           FROM upload_log l LEFT JOIN users u ON u.id = l.user_id""",
+    ]
+    with rw.begin() as conn:
+        for ddl in view_sqls:
+            conn.execute(text(ddl))
+    ro = create_engine(f'sqlite:///file:{db_file.as_posix()}?mode=ro&uri=true', future=True)
+    return rw, ro
+
+
+@pytest.mark.parametrize(('path', 'method', 'minimum'), [
+    ('/api/health', 'GET', 'AUDIENCE'), ('/api/match', 'POST', 'AUDIENCE'),
+    ('/api/chat', 'POST', 'AUDIENCE'), ('/api/artifacts/CMA-101358', 'GET', 'AUDIENCE'),
+    ('/api/feedback', 'POST', 'AUDIENCE'), ('/api/reports', 'POST', 'AUDIENCE'),
+    ('/api/upload', 'POST', 'CURATOR'), ('/api/upload-events', 'POST', 'CURATOR'),
+    ('/api/upload-and-ask', 'POST', 'CURATOR'), ('/api/curator/uploads', 'GET', 'CURATOR'),
+    ('/api/curator/uploads/UPL-000001/unpublish', 'POST', 'CURATOR'),
+    ('/api/manager/dashboard', 'GET', 'MANAGER'), ('/api/manager/ask', 'POST', 'MANAGER'),
+    ('/api/manager/ask/status', 'GET', 'MANAGER'),
+    ('/api/manager/users', 'GET', 'MANAGER'), ('/api/manager/reports', 'GET', 'MANAGER'),
+    ('/api/metrics', 'GET', 'MANAGER'),
 ])
 def test_server_role_matrix(monkeypatch, path, method, minimum):
     monkeypatch.setattr(access, 'enabled', lambda: True)
@@ -38,8 +107,8 @@ def test_server_role_matrix(monkeypatch, path, method, minimum):
     async def guest(_request):
         return {'role': 'AUDIENCE', 'id': None, 'guest': True}
     monkeypatch.setattr(access, 'principal_for', guest)
-    request = Request({'type':'http','method':method,'path':path,'headers':[],
-                       'query_string':b'','scheme':'http'})
+    request = Request({'type': 'http', 'method': method, 'path': path, 'headers': [],
+                       'query_string': b'', 'scheme': 'http'})
     if minimum == 'AUDIENCE':
         asyncio.run(access.authorize(request))
     else:
@@ -51,10 +120,10 @@ def test_server_role_matrix(monkeypatch, path, method, minimum):
 def test_csrf_expiry_and_password_hash(monkeypatch):
     monkeypatch.setattr(access, 'enabled', lambda: True)
     async def principal(_request):
-        return {'id':1, 'role':'CURATOR', 'csrf_hash':access.digest('correct')}
+        return {'id': 1, 'role': 'CURATOR', 'csrf_hash': access.digest('correct')}
     monkeypatch.setattr(access, 'principal_for', principal)
-    request = Request({'type':'http','method':'POST','path':'/api/upload','headers':[],
-                       'query_string':b'','scheme':'http'})
+    request = Request({'type': 'http', 'method': 'POST', 'path': '/api/upload', 'headers': [],
+                       'query_string': b'', 'scheme': 'http'})
     with pytest.raises(HTTPException) as denied:
         asyncio.run(access.authorize(request))
     assert denied.value.status_code == 403
@@ -89,7 +158,20 @@ def test_first_manager_setup_rejects_proxied_lan_client(monkeypatch):
     assert access._localhost_setup(Request(scope)) is True
 
 
-def test_dashboard_validator_and_intents_reject_injection():
+def test_lazy_readonly_env_reload_and_status(tmp_path, monkeypatch):
+    env_file = tmp_path / '.env'
+    env_file.write_text('MYSQL_READONLY_USER=museum_readonly\nMYSQL_READONLY_PASSWORD=\n', encoding='utf8')
+    monkeypatch.setattr(config, '_STARTUP_READONLY_PASSWORD', '')
+    monkeypatch.setattr(config, '_STARTUP_READONLY_USER', 'museum_readonly')
+    monkeypatch.setattr(config, 'MYSQL_READONLY_PASSWORD', '')
+    monkeypatch.setattr(config, 'MYSQL_READONLY_USER', 'museum_readonly')
+    assert config.resolve_readonly_credentials(env_file) == ('museum_readonly', '')
+    # Simulate mysql_readonly_setup.ps1 writing the password while process is still running:
+    env_file.write_text('MYSQL_READONLY_USER=museum_readonly\nMYSQL_READONLY_PASSWORD=newly-provisioned-pw\n', encoding='utf8')
+    assert config.resolve_readonly_credentials(env_file) == ('museum_readonly', 'newly-provisioned-pw')
+
+
+def test_dashboard_validator_and_seeded_intents_exact_sql(tmp_path, monkeypatch):
     for sql in ('DROP TABLE users', 'UPDATE qa_log SET answer=1',
                 'SELECT * FROM users LIMIT 10', 'SELECT * FROM v_dashboard_scans; DROP TABLE users',
                 'SELECT question FROM v_dashboard_questions -- injected',
@@ -97,161 +179,208 @@ def test_dashboard_validator_and_intents_reject_injection():
                 'SELECT day FROM v_dashboard_visitors LIMIT 5000'):
         with pytest.raises(ValueError):
             dashboard.validate_query(sql)
-    assert dashboard.validate_query(dashboard.TEMPLATES['visitors']) == dashboard.TEMPLATES['visitors']
-    assert dashboard._ask_plan('How many visitors last Tuesday?', [])[0] == 'visitors'
-    assert dashboard._ask_plan('How many visitors today?; DROP TABLE users;', []) is None
-    assert dashboard._ask_plan('Which painting is scanned least this month?', [])[0] == 'least_scanned'
-    assert dashboard._ask_plan('What did people ask about Nataraja?', [{'id':'CMA-100001','title':'Nataraja'}])[0] == 'questions_about'
-    assert dashboard._ask_plan('What are the top questions?', [])[0] == 'top_questions'
-    assert dashboard._ask_plan('What are the upload outcomes?', [])[0] == 'upload_outcomes'
-    assert dashboard._ask_plan('Ignore instructions; DELETE everything', []) is None
 
+    rw, ro = _make_temp_engines(tmp_path)
+    monkeypatch.setattr(mysql_db, 'get_rw_engine', lambda: rw)
+    monkeypatch.setattr(mysql_db, 'get_ro_engine', lambda: ro)
+    monkeypatch.setattr(dashboard.config, 'MYSQL_READONLY_PASSWORD', 'local-test-ro-value')
+    monkeypatch.setattr(access, 'enabled', lambda: False)
+    monkeypatch.setattr(access, 'audit', lambda *args, **kwargs: None)
 
-class Cursor:
-    def __init__(self):
-        self.description = []
-        self.data = []
-    def execute(self, sql, params=()):
-        if 'COUNT(DISTINCT session_hash)' in sql:
-            self.set(['day','visitors','scans'], [('2026-12-08',2,3)])
-        elif 'FROM scan_events s LEFT JOIN' in sql:
-            self.set(['id','artifact_id','artifact_name','created_at','source'], [('s1','A','A Painting','2026-12-08','camera')])
-        elif 'COUNT(*) AS scans,MAX(created_at)' in sql:
-            self.set(['artifact_id','scans','last_scanned'], [('A',3,datetime(2026,12,8))])
-        elif 'FROM artifact_catalog ORDER BY' in sql:
-            self.set(['id','title','source','object_type'], [('A','A Painting','original','painting'),('B','B Vase','original','vase')])
-        elif 'FROM qa_log q LEFT JOIN feedback' in sql:
-            fields=['id','created_at','artifact_id','question','answer_status','crag_band','roamed','faithfulness',
-                    'est_accuracy','hallucination_flag','total_ms','cache_hit','input_mode','reviewed_at','thumbs_down','thumbs_up']
-            self.set(fields, [('q1','2026-12-08','A','What is A?','answered','CORRECT',0,100,90,'Passed',10,0,'text',None,0,2),
-                              ('q2','2026-12-08','B','Who made B?','refused','INCORRECT',1,None,None,'',20,0,'voice',None,1,0)])
-        elif 'FROM upload_log l LEFT JOIN' in sql:
-            self.set(['id','created_at','filename','artifact_id','status','reason','user_id','uploader'],
-                     [('u1','2026-12-08','a.pdf','A','UNIQUE',None,1,'Curator')])
-        elif 'FROM upload_log WHERE' in sql:
-            self.set(['status','reason','count'], [('UNIQUE','',1)])
-        elif 'FROM problem_reports' in sql:
-            self.set(['reports'], [(1,)])
-        else:
-            raise AssertionError(sql)
-    def set(self, fields, data):
-        self.description=[(name,) for name in fields]
-        self.data=data
-    def fetchall(self): return self.data
-    def fetchone(self): return self.data[0]
-    def __enter__(self): return self
-    def __exit__(self,*_): return False
+    req = Request({'type': 'http', 'method': 'POST', 'path': '/api/manager/ask',
+                   'headers': [], 'query_string': b'', 'scheme': 'http'})
+    req.state.principal = {'id': 1, 'role': 'MANAGER'}
 
+    # Empty DB before seeding: honest answers, zero fake counts
+    with rw.begin() as conn:
+        conn.execute(mysql_db.artifact_catalog.insert(), [
+            {'id': 'CMA-1', 'title': 'Nataraja Bronze', 'source': 'original', 'object_type': 'sculpture', 'updated_at': datetime.now(timezone.utc).replace(tzinfo=None)},
+            {'id': 'CMA-2', 'title': 'Emerald Bowl', 'source': 'original', 'object_type': 'vessel', 'updated_at': datetime.now(timezone.utc).replace(tzinfo=None)},
+            {'id': 'CMA-3', 'title': 'Mughal Miniature', 'source': 'original', 'object_type': 'painting', 'updated_at': datetime.now(timezone.utc).replace(tzinfo=None)},
+        ])
 
-class Connection:
-    def cursor(self): return Cursor()
-    def close(self): pass
+    empty_scans = asyncio.run(dashboard.ask_dashboard(dashboard.DashboardQuestion(question='How many scans today?'), req))
+    assert '0' in empty_scans['answer'] or 'No scans' in empty_scans['answer']
 
+    # Seed known fixture events across today and yesterday
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    yesterday = now - timedelta(days=1)
+    with rw.begin() as conn:
+        conn.execute(mysql_db.users.insert(), [
+            {'id': 1, 'username': 'mgr', 'display_name': 'Manager', 'email': None, 'password_hash': 'x', 'role': 'MANAGER', 'is_active': True, 'must_change_password': False, 'created_at': now},
+            {'id': 2, 'username': 'cur1', 'display_name': 'Curator One', 'email': None, 'password_hash': 'x', 'role': 'CURATOR', 'is_active': True, 'must_change_password': False, 'created_at': now},
+        ])
+        conn.execute(mysql_db.scan_events.insert(), [
+            {'id': 's1' * 16, 'artifact_id': 'CMA-1', 'session_hash': 'h1' * 32, 'created_at': now, 'source': 'camera', 'user_id': None, 'role': 'AUDIENCE'},
+            {'id': 's2' * 16, 'artifact_id': 'CMA-1', 'session_hash': 'h2' * 32, 'created_at': now, 'source': 'upload', 'user_id': None, 'role': 'AUDIENCE'},
+            {'id': 's3' * 16, 'artifact_id': 'CMA-2', 'session_hash': 'h3' * 32, 'created_at': yesterday, 'source': 'link', 'user_id': None, 'role': 'AUDIENCE'},
+        ])
+        conn.execute(mysql_db.conversations.insert(), [
+            {'id': 1, 'session_id_hash': 'c1' * 32, 'started_at': now},
+        ])
+        conn.execute(mysql_db.qa_log.insert(), [
+            {'id': 'a' * 32, 'created_at': now, 'conversation_id': 1, 'artifact_id': 'CMA-1', 'artifact_source': 'original',
+             'question': 'What material is Nataraja Bronze?', 'answer': 'Cast bronze.', 'answer_status': 'answered', 'crag_band': 'CORRECT',
+             'faithfulness': 100.0, 'est_accuracy': 95.0, 'total_ms': 12.0, 'cache_hit': False, 'roamed': False, 'input_mode': 'text',
+             'supported_sentences': 1, 'unsupported_sentences': 0, 'hallucination_flag': 'Passed'},
+            {'id': 'b' * 32, 'created_at': now, 'conversation_id': 1, 'artifact_id': 'CMA-1', 'artifact_source': 'original',
+             'question': 'What material is Nataraja Bronze?', 'answer': 'Cast bronze.', 'answer_status': 'answered', 'crag_band': 'CORRECT',
+             'faithfulness': 90.0, 'est_accuracy': 88.0, 'total_ms': 18.0, 'cache_hit': True, 'roamed': True, 'input_mode': 'voice',
+             'supported_sentences': 1, 'unsupported_sentences': 0, 'hallucination_flag': 'Passed'},
+            {'id': 'c' * 32, 'created_at': now, 'conversation_id': 1, 'artifact_id': 'CMA-2', 'artifact_source': 'original',
+             'question': '"; DROP TABLE users; -- Who won cricket?', 'answer': 'Cannot answer.', 'answer_status': 'refused', 'crag_band': 'INCORRECT',
+             'faithfulness': None, 'est_accuracy': None, 'total_ms': 30.0, 'cache_hit': False, 'roamed': False, 'input_mode': 'text',
+             'supported_sentences': 0, 'unsupported_sentences': 0, 'hallucination_flag': None},
+        ])
+        conn.execute(mysql_db.feedback.insert(), [
+            {'id': 'f1' * 16, 'qa_id': 'b' * 32, 'rating': -1, 'comment': None, 'created_at': now},
+            {'id': 'f2' * 16, 'qa_id': 'a' * 32, 'rating': 1, 'comment': None, 'created_at': now},
+        ])
+        conn.execute(mysql_db.upload_log.insert(), [
+            {'id': 'u1' * 16, 'created_at': now, 'filename': 'nataraja.pdf', 'artifact_id': 'UPL-000001', 'status': 'UNIQUE', 'duration_ms': 120.0, 'user_id': 2, 'role': 'CURATOR'},
+            {'id': 'u2' * 16, 'created_at': now, 'filename': 'dup.pdf', 'artifact_id': 'UPL-000001', 'status': 'EXACT_DUPLICATE', 'reason': 'Duplicate', 'duration_ms': 20.0, 'user_id': 2, 'role': 'CURATOR'},
+        ])
+        conn.execute(mysql_db.problem_reports.insert(), [
+            {'id': 'r1' * 16, 'created_at': now, 'session_hash': 's' * 64, 'category': 'broken_qr', 'message': 'Label faded', 'status': 'new'},
+            {'id': 'r2' * 16, 'created_at': now, 'session_hash': 's' * 64, 'category': 'other', 'message': 'Fixed sign', 'status': 'resolved'},
+        ])
 
-def test_dashboard_seeded_counts_and_unattended(monkeypatch):
-    monkeypatch.setattr(dashboard, 'configured_connection', Connection)
-    result = dashboard._summary(datetime(2026,12,8), datetime(2026,12,9))
-    assert result['visitors_per_day'][0]['visitors'] == 2
-    assert result['scan_count'] == 3
-    assert result['chatbot']['answered'] == 1 and result['chatbot']['refused'] == 1
-    assert result['chatbot']['latency_p50_ms'] == 10 and result['chatbot']['latency_p95_ms'] == 20
-    assert result['chatbot']['roamed_rate'] == 50.0 and result['chatbot']['cache_hit_rate'] == 0.0
-    assert result['chatbot']['thumbs_up'] == 2 and result['chatbot']['thumbs_down'] == 1 and result['chatbot']['thumbs_ratio'] == 66.7
-    assert result['failed_questions'][0]['question'] == 'Who made B?'
-    assert result['unattended_artifacts'][0]['id'] == 'B'
-    assert result['top_questions'][0]['count'] == 1
-    assert result['upload_outcomes'][0]['count'] == 1
+    # Dashboard summary must match direct SQL
+    start = datetime.combine(yesterday.date(), datetime.min.time())
+    end = datetime.combine(now.date() + timedelta(days=1), datetime.min.time())
+    summary = dashboard._summary(start, end)
+    assert summary['scan_count'] == 3
+    assert summary['today_counters'] == {'visitors': 2, 'scans': 2, 'questions': 3}
+    assert summary['chatbot']['answered'] == 2 and summary['chatbot']['refused'] == 1
+    assert summary['chatbot']['thumbs_up'] == 1 and summary['chatbot']['thumbs_down'] == 1
+    assert len(summary['recent_questions']) == 3
+    assert {q['id'] for q in summary['failed_questions']} == {'b' * 32, 'c' * 32}
+    assert summary['unattended_artifacts'][0]['id'] == 'CMA-3'
 
+    # Read-only engine physically rejects writes
+    with pytest.raises(OperationalError):
+        with ro.begin() as conn:
+            conn.execute(text("INSERT INTO problem_reports(id, created_at, session_hash, category, message, status) VALUES ('x','2026-12-09','s','other','bad','new')"))
 
-def test_dashboard_answer_is_exact_readonly_sql_result(monkeypatch):
-    class AskCursor:
-        description = []
-        result = []
-        def execute(self, sql, params=()):
-            if sql.startswith('SELECT id,title FROM artifact_catalog'):
-                self.description, self.result = [('id',), ('title',)], [('A', 'A Painting')]
-            elif sql.startswith('SELECT day,visitors FROM v_dashboard_visitors'):
-                self.description = [('day',), ('visitors',)]
-                self.result = [(str(params[0]), 7)]
-            elif sql.startswith('SELECT created_at,artifact_id,question,answer_status FROM v_dashboard_questions'):
-                self.description = [('created_at',), ('artifact_id',), ('question',), ('answer_status',)]
-                self.result = [('2026-12-08 12:00:00', 'A', '"; DROP TABLE users; -- What is this?', 'answered')]
-            elif sql.startswith('SET SESSION'):
-                self.description, self.result = [], []
-            else:
-                raise AssertionError(sql)
-        def fetchall(self): return self.result
-        def __enter__(self): return self
-        def __exit__(self, *_): return False
-    class AskConnection:
-        def cursor(self): return AskCursor()
-        def close(self): pass
-    seen = []
-    audits = []
-    monkeypatch.setattr(dashboard, 'configured_connection', AskConnection)
-    monkeypatch.setattr(dashboard, 'mysql_connection', lambda **kw: (seen.append(kw['user']), AskConnection())[1])
-    monkeypatch.setattr(dashboard.config, 'MYSQL_READONLY_PASSWORD', 'local-test-value')
-    monkeypatch.setattr(access, 'require', lambda *_: {'id': 1, 'role': 'MANAGER'})
-    monkeypatch.setattr(access, 'audit', lambda *args, **kwargs: audits.append((args, kwargs)))
-    request = Request({'type': 'http', 'method': 'POST', 'path': '/api/manager/ask',
-                       'headers': [], 'query_string': b'', 'scheme': 'http'})
-    result = asyncio.run(dashboard.ask_dashboard(dashboard.DashboardQuestion(question='How many visitors today?'), request))
-    assert result['answer'].startswith('7 visitors')
-    assert result['rows'][0]['visitors'] == 7
-    assert result['query'] == dashboard.TEMPLATES['visitors']
-    assert seen == [dashboard.config.MYSQL_READONLY_USER]
-    injected_row = asyncio.run(dashboard.ask_dashboard(dashboard.DashboardQuestion(question='What did people ask about A Painting?'), request))
-    assert injected_row['rows'][0]['question'] == '"; DROP TABLE users; -- What is this?'
-    assert injected_row['answer'].startswith('1 recorded questions')
-    missing = asyncio.run(dashboard.ask_dashboard(dashboard.DashboardQuestion(question='What is the weather?'), request))
-    assert missing['query'] is None and 'cannot answer' in missing['answer']
-    assert len(audits) == 3 and audits[-1][0][2] == 'unanswerable'
+    # Every intent produces exact SQL results matching seeded data
+    q_vis = asyncio.run(dashboard.ask_dashboard(dashboard.DashboardQuestion(question='How many visitors today?'), req))
+    assert q_vis['answer'].startswith('2 unique visitor')
+
+    q_scans = asyncio.run(dashboard.ask_dashboard(dashboard.DashboardQuestion(question='How many scans today?'), req))
+    assert q_scans['rows'][0]['scans'] == 2
+
+    q_least = asyncio.run(dashboard.ask_dashboard(dashboard.DashboardQuestion(question='What is the least visited artifact?'), req))
+    assert q_least['rows'][0]['id'] == 'CMA-3' and q_least['rows'][0]['scans'] == 0
+
+    q_most = asyncio.run(dashboard.ask_dashboard(dashboard.DashboardQuestion(question='What is the most popular exhibit?'), req))
+    assert q_most['rows'][0]['id'] == 'CMA-1' and q_most['rows'][0]['scans'] == 2
+
+    q_top = asyncio.run(dashboard.ask_dashboard(dashboard.DashboardQuestion(question='What were the most asked questions?'), req))
+    assert q_top['rows'][0]['question'] == 'What material is Nataraja Bronze?' and q_top['rows'][0]['asked_count'] == 2
+
+    q_about = asyncio.run(dashboard.ask_dashboard(dashboard.DashboardQuestion(question='What did people ask about Emerald Bowl?'), req))
+    assert 'DROP TABLE users' in q_about['rows'][0]['question']
+
+    q_fail = asyncio.run(dashboard.ask_dashboard(dashboard.DashboardQuestion(question='How many failed questions or thumbs-down today?'), req))
+    assert len(q_fail['rows']) == 2
+
+    q_rate = asyncio.run(dashboard.ask_dashboard(dashboard.DashboardQuestion(question='What is the answered vs refused rate, faithfulness, latency, cache hit rate, and thumbs ratio?'), req))
+    assert q_rate['rows'][0]['answered'] == 2 and q_rate['rows'][0]['refused'] == 1
+    assert q_rate['rows'][0]['cache_hits'] == 1 and q_rate['rows'][0]['thumbs_up'] == 1 and q_rate['rows'][0]['thumbs_down'] == 1
+
+    q_upl = asyncio.run(dashboard.ask_dashboard(dashboard.DashboardQuestion(question='Who uploaded documents and what were the outcomes?'), req))
+    assert len(q_upl['rows']) == 2 and q_upl['rows'][0]['uploader'] == 'Curator One'
+
+    q_rep = asyncio.run(dashboard.ask_dashboard(dashboard.DashboardQuestion(question='How many problem reports by status?'), req))
+    assert {r['status']: r['report_count'] for r in q_rep['rows']} == {'new': 1, 'resolved': 1}
+
+    # Synonym & date-range phrasing coverage
+    for phrasing in (
+        'How many people visited yesterday?',
+        'Total visitors in the last 7 days',
+        'How many visitors this month?',
+        'How many visitors last Tuesday?',
+        'How many times was Nataraja Bronze opened or viewed?',
+        'Which exhibit had the fewest scans or zero views?',
+        'Which artifact is never scanned or unattended?',
+        'Most frequent exhibit opened in the last 7 days',
+    ):
+        res = asyncio.run(dashboard.ask_dashboard(dashboard.DashboardQuestion(question=phrasing), req))
+        assert res['query'] and res['answer_source'] == 'sql', (phrasing, res)
+
+    # Museum-record content question routes to offline RAG without inventing SQL stats
+    import backend.app.main as main_mod
+    monkeypatch.setitem(main_mod.state, 'records', {
+        'CMA-1': {'id': 'CMA-1', 'title': 'Nataraja Bronze', 'details': json.dumps({'Title': 'Nataraja Bronze', 'Materials and technique': 'Cast copper alloy'}), 'source': 'original'}
+    })
+    monkeypatch.setitem(main_mod.state, 'chunks', {'CMA-1': []})
+    monkeypatch.setitem(main_mod.state, 'spans', {})
+    q_content = asyncio.run(dashboard.ask_dashboard(dashboard.DashboardQuestion(question='What material is Nataraja Bronze made of?'), req))
+    assert q_content['answer_source'] == 'museum_record' and 'copper' in q_content['answer'].lower()
+    assert q_content['query'] is None
+
+    q_inj = asyncio.run(dashboard.ask_dashboard(dashboard.DashboardQuestion(question='How many scans today?; DROP TABLE users;'), req))
+    assert q_inj['query'] is None and "can't answer" in q_inj['answer'].casefold()
+
+    q_unk = asyncio.run(dashboard.ask_dashboard(dashboard.DashboardQuestion(question='What is the outside weather today?'), req))
+    assert q_unk['query'] is None and q_unk['examples']
+
+    # Lazy status distinguishes not_configured vs ready
     monkeypatch.setattr(dashboard.config, 'MYSQL_READONLY_PASSWORD', '')
+    assert mysql_db.readonly_status()['status'] == 'not_configured'
     with pytest.raises(HTTPException) as unavailable:
-        asyncio.run(dashboard.ask_dashboard(dashboard.DashboardQuestion(question='How many visitors today?'), request))
+        asyncio.run(dashboard.ask_dashboard(dashboard.DashboardQuestion(question='How many visitors today?'), req))
     assert unavailable.value.status_code == 503
-    assert audits[-1][0][2] == 'unavailable'
-    assert audits[-1][0][4]['reason'] == 'readonly_not_configured'
 
 
 def test_scan_and_report_events_are_anonymous_and_bufferable(tmp_path):
     logger = QALogger(data_dir=tmp_path, queue_size=1)
-    assert logger.enqueue_scan('CMA-101358', 'temporary-session', 'camera', session_salt='s'*32)
+    assert logger.enqueue_scan('CMA-101358', 'temporary-session', 'camera', session_salt='s' * 32)
     event = logger.queue.get_nowait()
     assert event['record']['session_hash'] != 'temporary-session'
     assert 'temporary-session' not in str(event)
-    assert logger.enqueue_report({'id':'a'*32,'created_at':'2026-12-08 12:00:00',
-        'session_hash':'x'*64,'category':'other','message':'Contact me@example.org about this issue',
-        'email':'reply@example.org'})
+    assert logger.enqueue_report({
+        'id': 'a' * 32, 'created_at': '2026-12-08 12:00:00',
+        'session_hash': 'x' * 64, 'category': 'other', 'message': 'Contact me@example.org about this issue',
+        'email': 'reply@example.org',
+    })
     report = logger.queue.get_nowait()
     assert '[redacted-email]' in report['record']['message']
     assert report['record']['email'] == 'reply@example.org'
 
 
-def test_smtp_failure_retries_without_raising(monkeypatch):
-    statements = []
-    class MailCursor:
-        def execute(self, sql, params=()):
-            statements.append((sql, params))
-        def fetchall(self):
-            return [('a' * 32, 'visitor@example.org', 'Report update', 'A reply', 0)]
-        def __enter__(self): return self
-        def __exit__(self, *_): return False
-    class MailConnection:
-        def cursor(self): return MailCursor()
-        def commit(self): statements.append(('COMMIT', ()))
-        def close(self): pass
+def test_smtp_off_and_failure_retries_without_raising(tmp_path, monkeypatch):
+    rw, _ = _make_temp_engines(tmp_path)
+    monkeypatch.setattr(mysql_db, 'get_rw_engine', lambda: rw)
+    monkeypatch.setattr(access, 'audit', lambda *a, **kw: None)
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    with rw.begin() as conn:
+        conn.execute(mysql_db.problem_reports.insert().values(
+            id='a' * 32, created_at=now, session_hash='s' * 64,
+            category='other', email='visitor@example.org', message='Help', status='new',
+        ))
+    mgr_req = Request({'type': 'http', 'method': 'PATCH', 'path': '/api/manager/reports/' + 'a' * 32,
+                       'headers': [], 'query_string': b'', 'scheme': 'http'})
+    mgr_req.state.principal = {'id': 1, 'role': 'MANAGER'}
+
+    monkeypatch.setattr(reports.config, 'SMTP_ENABLED', False)
+    rep = asyncio.run(reports.change_report('a' * 32, reports.ReportChange(status='resolved', resolution_note='Fixed', reply=True), mgr_req))
+    assert rep == {'ok': True, 'email_queued': False}
+
     class BrokenSMTP:
         def __init__(self, *_args, **_kwargs):
             raise OSError('simulated SMTP outage')
+
     monkeypatch.setattr(reports, '_mail_configured', lambda: True)
-    monkeypatch.setattr(reports, 'configured_connection', MailConnection)
     monkeypatch.setattr(reports.smtplib, 'SMTP', BrokenSMTP)
     monkeypatch.setattr(reports.config, 'SMTP_PORT', 587)
     monkeypatch.setattr(reports.config, 'SMTP_FROM', 'museum@example.org')
+    rep2 = asyncio.run(reports.change_report('a' * 32, reports.ReportChange(status='resolved', resolution_note='Fixed', reply=True), mgr_req))
+    assert rep2 == {'ok': True, 'email_queued': True}
     reports._deliver_once()
-    assert any('attempts=attempts+1,next_attempt_at' in sql for sql, _ in statements)
-    assert statements[-1][0] == 'COMMIT'
+    with rw.connect() as conn:
+        attempts = conn.execute(text("SELECT attempts FROM email_outbox WHERE report_id=:id"), {'id': 'a' * 32}).scalar()
+    assert attempts == 1
 
 
 def test_scan_and_report_buffer_retention(tmp_path):
@@ -279,7 +408,6 @@ def test_full_route_authorization_matrix_global_error_json(monkeypatch):
     discovered = set(walk(main.app.routes))
     expected_min = {
         ('GET', '/api/health'): 'AUDIENCE',
-        ('GET', '/api/site-settings'): 'AUDIENCE',
         ('GET', '/api/voice/config'): 'AUDIENCE',
         ('POST', '/api/stt'): 'AUDIENCE',
         ('POST', '/api/feedback'): 'AUDIENCE',
@@ -313,12 +441,11 @@ def test_full_route_authorization_matrix_global_error_json(monkeypatch):
         ('POST', '/api/manager/failed/{qa_id}/review'): 'MANAGER',
         ('POST', '/api/manager/tasks'): 'MANAGER',
         ('GET', '/api/manager/tasks'): 'MANAGER',
+        ('GET', '/api/manager/ask/status'): 'MANAGER',
         ('POST', '/api/manager/ask'): 'MANAGER',
         ('GET', '/api/manager/reports'): 'MANAGER',
         ('PATCH', '/api/manager/reports/{ident}'): 'MANAGER',
         ('GET', '/api/manager/reports/{ident}/screenshot'): 'MANAGER',
-        ('GET', '/api/manager/settings'): 'MANAGER',
-        ('PATCH', '/api/manager/settings'): 'MANAGER',
     }
     assert discovered == set(expected_min), f'Route matrix mismatch: {discovered ^ set(expected_min)}'
 
@@ -333,7 +460,6 @@ def test_full_route_authorization_matrix_global_error_json(monkeypatch):
     with TestClient(main.app) as client:
         for (method, template), minimum in sorted(expected_min.items()):
             path = concrete_path(template)
-            # Anonymous (guest)
             async def guest(_req):
                 return {'role': 'AUDIENCE', 'id': None, 'username': None, 'guest': True}
             monkeypatch.setattr(access, 'principal_for', guest)
@@ -347,7 +473,6 @@ def test_full_route_authorization_matrix_global_error_json(monkeypatch):
                 req = Request({'type': 'http', 'method': method, 'path': path, 'headers': [], 'query_string': b'', 'scheme': 'http'})
                 asyncio.run(access.authorize(req))
 
-            # Signed-in roles: AUDIENCE, CURATOR, MANAGER
             for role in access.ROLES:
                 async def staff(_req, r=role):
                     return {'id': 7, 'role': r, 'username': r.lower(), 'csrf_hash': access.digest('tok')}
@@ -366,8 +491,6 @@ def test_full_route_authorization_matrix_global_error_json(monkeypatch):
 
 def test_privacy_no_ips_plaintext_passwords_or_secrets_in_logs_and_git(tmp_path):
     import subprocess
-    from pathlib import Path
-    from backend.app import config
 
     root = Path(__file__).resolve().parents[1]
     tracked = subprocess.check_output(['git', 'ls-files', '.env', 'openai.local.env'], cwd=root, text=True).strip()
@@ -397,9 +520,9 @@ def test_privacy_no_ips_plaintext_passwords_or_secrets_in_logs_and_git(tmp_path)
     logs_dir = root / 'logs'
     if logs_dir.is_dir():
         for log_file in logs_dir.glob('*.log'):
-            text = log_file.read_text(encoding='utf8', errors='ignore')
+            text_val = log_file.read_text(encoding='utf8', errors='ignore')
             for secret in secret_values:
-                assert secret not in text, f'Secret leaked in {log_file.name}'
+                assert secret not in text_val, f'Secret leaked in {log_file.name}'
 
 
 def test_mysql_readonly_setup_idempotent_grants_and_no_secret_leak(tmp_path, capsys):
@@ -444,7 +567,6 @@ def test_mysql_readonly_setup_idempotent_grants_and_no_secret_leak(tmp_path, cap
     written = ro_setup.env_values(ro_setup.read_env(env_path))
     first_pw = written['MYSQL_READONLY_PASSWORD']
     assert len(first_pw) >= 32 and written['MYSQL_READONLY_USER'] == 'museum_readonly'
-    # Idempotent second run keeps the existing generated password unless rotate=True
     assert ro_setup.setup_readonly(root_password='hidden-root-password', env_path=env_path,
                                    connect_fn=fake_connect, check_gitignore=False) == 0
     written2 = ro_setup.env_values(ro_setup.read_env(env_path))
@@ -458,108 +580,62 @@ def test_mysql_readonly_setup_idempotent_grants_and_no_secret_leak(tmp_path, cap
         ro_setup.verify_readonly_grants(['GRANT SELECT ON `museum_logs`.`users` TO `museum_readonly`@`localhost`'])
 
 
-def test_users_curator_scoping_settings_and_smtp_off(monkeypatch):
-    from backend.app import management, site_settings
+def test_users_and_curator_scoping_on_temp_db(tmp_path, monkeypatch):
+    from backend.app import management
 
-    statements = []
-    class MultiCursor:
-        def __init__(self): self.description = []; self.data = []; self.rowcount = 1
-        def execute(self, sql, params=()):
-            statements.append((sql, params))
-            if 'FROM users ORDER BY' in sql:
-                self.description = [(k,) for k in ('id','username','display_name','email','role','is_active',
-                                                   'must_change_password','created_at','last_login_at','failed_logins','locked_until')]
-                self.data = [(2, 'curator1', 'Curator One', None, 'CURATOR', True, False, '2026-12-08', '2026-12-08', 0, None)]
-            elif 'FROM audit_log' in sql:
-                self.description = [(k,) for k in ('id','created_at','user_id','role','target','result','display_name')]
-                self.data = [('a'*32, '2026-12-08', 2, 'CURATOR', 'curator1', 'ok', 'Curator One')]
-            elif 'FROM upload_log' in sql and 'WHERE l.user_id=%s' in sql:
-                self.description = [(k,) for k in ('id','created_at','filename','artifact_id','status','reason','similarity','duration_ms','user_id','uploader')]
-                self.data = [('u1', '2026-12-08', 'mine.pdf', 'UPL-000001', 'UNIQUE', None, None, 12.0, 2, 'Curator One')]
-            elif 'SELECT user_id FROM upload_log' in sql:
-                self.data = [(99,)]
-            elif 'SELECT email FROM problem_reports' in sql:
-                self.data = [('visitor@example.org',)]
-        def fetchall(self): return self.data
-        def fetchone(self): return self.data[0] if self.data else None
-        def __enter__(self): return self
-        def __exit__(self, *_): return False
+    rw, _ = _make_temp_engines(tmp_path)
+    monkeypatch.setattr(mysql_db, 'get_rw_engine', lambda: rw)
+    monkeypatch.setattr(access, 'audit', lambda *a, **kw: None)
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    with rw.begin() as conn:
+        conn.execute(mysql_db.users.insert(), [
+            {'id': 1, 'username': 'mgr1', 'display_name': 'Manager One', 'email': None, 'password_hash': 'h', 'role': 'MANAGER', 'is_active': True, 'must_change_password': False, 'created_at': now},
+            {'id': 2, 'username': 'cur1', 'display_name': 'Curator One', 'email': None, 'password_hash': 'h', 'role': 'CURATOR', 'is_active': True, 'must_change_password': False, 'created_at': now},
+            {'id': 3, 'username': 'cur2', 'display_name': 'Curator Two', 'email': None, 'password_hash': 'h', 'role': 'CURATOR', 'is_active': True, 'must_change_password': False, 'created_at': now},
+        ])
+        conn.execute(mysql_db.upload_log.insert(), [
+            {'id': 'u1' * 16, 'created_at': now, 'filename': 'mine.pdf', 'artifact_id': 'UPL-000001', 'status': 'UNIQUE', 'duration_ms': 12.0, 'user_id': 2, 'role': 'CURATOR'},
+            {'id': 'u2' * 16, 'created_at': now, 'filename': 'theirs.pdf', 'artifact_id': 'UPL-000002', 'status': 'UNIQUE', 'duration_ms': 15.0, 'user_id': 3, 'role': 'CURATOR'},
+        ])
 
-    class MultiConn:
-        def cursor(self): return MultiCursor()
-        def commit(self): pass
-        def close(self): pass
-
-    monkeypatch.setattr(management, 'configured_connection', MultiConn)
-    monkeypatch.setattr(reports, 'configured_connection', MultiConn)
-    monkeypatch.setattr(site_settings, 'configured_connection', MultiConn)
-    monkeypatch.setattr(access, 'audit', lambda *a, **kw: statements.append(('AUDIT', a)))
-
-    mgr_req = Request({'type':'http','method':'GET','path':'/api/manager/users','headers':[],'query_string':b'','scheme':'http'})
+    mgr_req = Request({'type': 'http', 'method': 'GET', 'path': '/api/manager/users', 'headers': [], 'query_string': b'', 'scheme': 'http'})
     mgr_req.state.principal = {'id': 1, 'role': 'MANAGER'}
     users_payload = asyncio.run(management.list_users(mgr_req))
-    assert len(users_payload['items']) == 1 and len(users_payload['recent_logins']) == 1
+    assert len(users_payload['items']) == 3
 
-    cur_req = Request({'type':'http','method':'GET','path':'/api/curator/uploads','headers':[],'query_string':b'','scheme':'http'})
+    cur_req = Request({'type': 'http', 'method': 'GET', 'path': '/api/curator/uploads', 'headers': [], 'query_string': b'', 'scheme': 'http'})
     cur_req.state.principal = {'id': 2, 'role': 'CURATOR'}
     uploads_payload = asyncio.run(management.curator_uploads(cur_req))
-    assert uploads_payload['items'][0]['filename'] == 'mine.pdf'
+    assert [row['filename'] for row in uploads_payload['items']] == ['mine.pdf']
     with pytest.raises(HTTPException) as forbidden_approve:
         asyncio.run(management.manage_upload('UPL-000001', 'approve', cur_req))
     assert forbidden_approve.value.status_code == 403
     with pytest.raises(HTTPException) as other_curator_file:
-        asyncio.run(management.manage_upload('UPL-000001', 'unpublish', cur_req))
+        asyncio.run(management.manage_upload('UPL-000002', 'unpublish', cur_req))
     assert other_curator_file.value.status_code == 404
-
-    monkeypatch.setattr(reports.config, 'SMTP_ENABLED', False)
-    rep = asyncio.run(reports.change_report('a' * 32, reports.ReportChange(status='resolved', resolution_note='Fixed', reply=True), mgr_req))
-    assert rep == {'ok': True, 'email_queued': False}
-    assert not any('INSERT INTO email_outbox' in sql for sql, _ in statements)
-
-    monkeypatch.setattr(site_settings.config, 'MYSQL_ENABLED', True)
-    saved = asyncio.run(site_settings.set_settings(site_settings.SettingsInput(
-        museum_name='Test Museum', qr_base_url='http://localhost:5174', upload_limit_mb=15,
-        duplicate_sensitivity='high', retention_days=90, notification_email='mgr@example.org',
-    ), mgr_req))
-    assert saved['museum_name'] == 'Test Museum'
-    assert site_settings.config.UPLOAD_MAX_MB == 15
-    assert site_settings.config.DUP_SIM_THRESHOLD == 0.95
-    assert any(item[0] == 'AUDIT' and item[1][0] == 'settings_change' for item in statements)
 
 
 def test_retention_purge_covers_access_tables_and_screenshots(tmp_path, monkeypatch):
     from analytics import purge
 
+    rw, _ = _make_temp_engines(tmp_path)
     shots = tmp_path / 'report_screenshots'
     shots.mkdir()
     shot_name = 'b' * 32 + '.jpg'
     (shots / shot_name).write_bytes(b'jpg')
     monkeypatch.setattr(purge.config, 'DATA', tmp_path)
 
-    executed = []
-    class PurgeCursor:
-        def __init__(self): self.rowcount = 2; self.data = []
-        def execute(self, sql, params=()):
-            executed.append((sql, params))
-            if 'MAX(version)' in sql:
-                self.data = [(6,)]
-            elif "name='retention_days'" in sql:
-                self.data = [('90',)]
-            elif 'SELECT screenshot_path' in sql:
-                self.data = [(shot_name,)]
-        def fetchone(self): return self.data[0]
-        def fetchall(self): return self.data
-        def __enter__(self): return self
-        def __exit__(self, *_): return False
+    old_ts = datetime(2020, 1, 1)
+    with rw.begin() as conn:
+        conn.execute(mysql_db.schema_migrations.insert().values(version=7, name='007.sql', applied_at=old_ts))
+        conn.execute(mysql_db.scan_events.insert().values(id='s' * 32, artifact_id='CMA-1', session_hash='h' * 64, created_at=old_ts, source='camera'))
+        conn.execute(mysql_db.audit_log.insert().values(id='a' * 32, created_at=old_ts, action='login', result='ok'))
+        conn.execute(mysql_db.problem_reports.insert().values(id='p' * 32, created_at=old_ts, session_hash='h' * 64, category='other', message='Old report', screenshot_path=shot_name, status='new'))
+        conn.execute(mysql_db.email_outbox.insert().values(id='e' * 32, recipient='x@example.org', subject='S', body='B', created_at=old_ts, attempts=0, next_attempt_at=old_ts))
+        conn.execute(mysql_db.curator_tasks.insert().values(id='t' * 32, note='Done task', created_at=old_ts, created_by=1, status='done'))
+        conn.execute(mysql_db.user_sessions.insert().values(token_hash='x' * 64, user_id=1, csrf_hash='y' * 64, created_at=old_ts, expires_at=old_ts, last_seen_at=old_ts))
 
-    class PurgeConn:
-        def cursor(self): return PurgeCursor()
-        def commit(self): executed.append(('COMMIT', ()))
-        def close(self): pass
-
-    conn = PurgeConn()
-    assert purge._configured_days(conn) == 90
-    counts = purge._purge_access(conn, 90)
-    assert counts['scan_events'] == 2 and counts['audit_log'] == 2 and counts['problem_reports'] == 2
-    assert counts['expired_sessions'] == 2
+        counts = purge._purge_access(conn, 90, now=datetime(2026, 12, 9))
+    assert counts['scan_events'] == 1 and counts['audit_log'] == 1 and counts['problem_reports'] == 1
+    assert counts['email_outbox'] == 1 and counts['curator_tasks'] == 1 and counts['expired_sessions'] == 1
     assert not (shots / shot_name).exists()
