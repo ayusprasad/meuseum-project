@@ -25,6 +25,8 @@ def test_malformed_fast_json_makes_only_one_call(monkeypatch):
 def client():
     async def warm(client, question, context): yield 'ready'
     original=main.stream_answer
+    mysql_enabled=main.config.MYSQL_ENABLED
+    main.config.MYSQL_ENABLED=False
     main.stream_answer=warm
     try:
         with TestClient(main.app) as instance:
@@ -32,6 +34,7 @@ def client():
             yield instance
     finally:
         main.stream_answer=original
+        main.config.MYSQL_ENABLED=mysql_enabled
 
 @pytest.mark.parametrize('failure', ['timeout','unauthorized','rate_limit','not_found','empty'])
 def test_stream_errors_are_sse_and_retryable(client, monkeypatch, failure, traced_plan):

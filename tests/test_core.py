@@ -64,7 +64,13 @@ def test_context_budget_and_prefix_stability():
 
 @pytest.fixture(scope='module')
 def client():
-    with TestClient(app) as c: yield c
+    from backend.app import config
+    previous = config.MYSQL_ENABLED
+    config.MYSQL_ENABLED = False
+    try:
+        with TestClient(app) as c: yield c
+    finally:
+        config.MYSQL_ENABLED = previous
 
 def test_api_and_sample_qrs(client):
     db=sqlite3.connect(ROOT/'data/museum.db')
