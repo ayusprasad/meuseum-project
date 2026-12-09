@@ -206,6 +206,12 @@ def test_dashboard_answer_is_exact_readonly_sql_result(monkeypatch):
     missing = asyncio.run(dashboard.ask_dashboard(dashboard.DashboardQuestion(question='What is the weather?'), request))
     assert missing['query'] is None and 'cannot answer' in missing['answer']
     assert len(audits) == 3 and audits[-1][0][2] == 'unanswerable'
+    monkeypatch.setattr(dashboard.config, 'MYSQL_READONLY_PASSWORD', '')
+    with pytest.raises(HTTPException) as unavailable:
+        asyncio.run(dashboard.ask_dashboard(dashboard.DashboardQuestion(question='How many visitors today?'), request))
+    assert unavailable.value.status_code == 503
+    assert audits[-1][0][2] == 'unavailable'
+    assert audits[-1][0][4]['reason'] == 'readonly_not_configured'
 
 
 def test_scan_and_report_events_are_anonymous_and_bufferable(tmp_path):

@@ -422,6 +422,8 @@ async def ask_dashboard(body: DashboardQuestion, request: Request):
     intent, params, date_range = plan
     sql = validate_query(TEMPLATES[intent])
     if not config.MYSQL_READONLY_PASSWORD or config.MYSQL_READONLY_PASSWORD.startswith('replace-'):
+        access.audit('dashboard_question', intent, 'unavailable', actor,
+                     {'question': redact_text(body.question), 'reason': 'readonly_not_configured'})
         raise HTTPException(503, 'Dashboard question account is not configured')
     def read():
         connection = mysql_connection(host=config.MYSQL_HOST, port=config.MYSQL_PORT, database=config.MYSQL_DB,
@@ -437,6 +439,8 @@ async def ask_dashboard(body: DashboardQuestion, request: Request):
     try:
         result_rows = await asyncio.wait_for(asyncio.to_thread(read), timeout=3)
     except Exception:
+        access.audit('dashboard_question', intent, 'unavailable', actor,
+                     {'question': redact_text(body.question), 'reason': 'readonly_query_unavailable'})
         raise HTTPException(503, 'Dashboard data is temporarily unavailable')
     if not result_rows and intent in ('visitors', 'visitors_range'):
         answer = f'0 visitors on {date_range["from"]}.' if date_range['from'] == date_range['to'] else f'0 visitors between {date_range["from"]} and {date_range["to"]}.'
