@@ -31,7 +31,7 @@ metadata = MetaData()
 
 users = Table(
     'users', metadata,
-    Column('id', BigInteger, primary_key=True, autoincrement=True),
+    Column('id', BigInteger().with_variant(Integer, 'sqlite'), primary_key=True, autoincrement=True),
     Column('username', String(80), nullable=False, unique=True),
     Column('display_name', String(160), nullable=False),
     Column('email', String(255)),

@@ -639,3 +639,140 @@ def test_retention_purge_covers_access_tables_and_screenshots(tmp_path, monkeypa
     assert counts['scan_events'] == 1 and counts['audit_log'] == 1 and counts['problem_reports'] == 1
     assert counts['email_outbox'] == 1 and counts['curator_tasks'] == 1 and counts['expired_sessions'] == 1
     assert not (shots / shot_name).exists()
+
+
+def test_unrestricted_passwords_and_persistence_and_session_invalidation(tmp_path, monkeypatch, caplog):
+    from argon2 import PasswordHasher
+    from fastapi.testclient import TestClient
+    from backend.app import main
+
+    caplog.set_level('DEBUG')
+    rw_initial, _ = _make_temp_engines(tmp_path)
+    db_file = tmp_path / 'analytics_test.db'
+    current_engine = {'rw': rw_initial}
+    monkeypatch.setattr(mysql_db, 'get_rw_engine', lambda: current_engine['rw'])
+    monkeypatch.setattr(access, 'enabled', lambda: True)
+    monkeypatch.setattr(config, 'PASSWORD_FORCE_CHANGE', False)
+    access._attempts.clear()
+
+    def _login(c: TestClient, username: str, password: str):
+        r = c.post('/api/auth/login', json={'username': username, 'password': password})
+        if r.status_code == 200:
+            c.headers.update({'X-CSRF-Token': r.json()['csrf_token']})
+        return r
+
+    # 1. Bootstrap manager with single-char password "a", and check validation bounds
+    with TestClient(main.app) as mgr_client:
+        r_empty = mgr_client.post('/api/auth/bootstrap', json={'username': 'mgr1', 'password': ''})
+        assert r_empty.status_code == 422
+        r_huge = mgr_client.post('/api/auth/bootstrap', json={'username': 'mgr1', 'password': 'x' * 5000})
+        assert r_huge.status_code == 422
+        assert '1024' in r_huge.json()['message']
+
+        r_boot = mgr_client.post('/api/auth/bootstrap', json={'username': 'mgr1', 'password': 'a'})
+        assert r_boot.status_code == 200
+        assert _login(mgr_client, 'mgr1', 'a ').status_code == 401
+        r_mgr = _login(mgr_client, 'mgr1', 'a')
+        assert r_mgr.status_code == 200
+        assert r_mgr.json()['must_change_password'] is False
+
+        # Reject empty & 5000-char passwords on create & reset
+        assert mgr_client.post('/api/manager/users', json={'username': 'bad1', 'display_name': 'B1', 'password': '', 'role': 'CURATOR'}).status_code == 422
+        r_too_long = mgr_client.post('/api/manager/users', json={'username': 'bad2', 'display_name': 'B2', 'password': 'p' * 5000, 'role': 'CURATOR'})
+        assert r_too_long.status_code == 422
+        assert '1024' in r_too_long.json()['message']
+
+        long_unicode = '🔑 museum नाट्य ' * 25
+        cases = [
+            ('cur_one', '1'),
+            ('cur_spaces', '    '),
+            ('cur_same', 'cur_same'),
+            ('cur_unicode', long_unicode),
+            ('cur_marker', 'PwNoRules_987! '),
+            ('cur_x', '1234'),
+        ]
+        user_ids = {}
+        for uname, pw in cases:
+            cr = mgr_client.post('/api/manager/users', json={'username': uname, 'display_name': uname, 'password': pw, 'role': 'CURATOR'})
+            assert cr.status_code == 200, cr.text
+            assert cr.json()['must_change_password'] is False
+            user_ids[uname] = cr.json()['id']
+
+        assert mgr_client.patch(f"/api/manager/users/{user_ids['cur_one']}", json={'password': ''}).status_code == 422
+        assert mgr_client.patch(f"/api/manager/users/{user_ids['cur_one']}", json={'password': 'z' * 5000}).status_code == 422
+
+    # 2. Each unrestricted password logs in cleanly without forced change and preserves exact whitespace
+    for uname, pw in cases:
+        with TestClient(main.app) as c:
+            res = _login(c, uname, pw)
+            assert res.status_code == 200, (uname, res.text)
+            assert res.json()['must_change_password'] is False
+    with TestClient(main.app) as c:
+        assert _login(c, 'cur_spaces', '   ').status_code == 401
+        assert _login(c, 'cur_spaces', '     ').status_code == 401
+
+    # 3. Change password to same-as-temp ("1" -> "1"), to "x", reject empty / 5000-char, and invalidate OTHER sessions
+    with TestClient(main.app) as c_one:
+        assert _login(c_one, 'cur_one', '1').status_code == 200
+        assert c_one.post('/api/auth/password', json={'current_password': '1', 'new_password': ''}).status_code == 422
+        assert c_one.post('/api/auth/password', json={'current_password': '1', 'new_password': 'q' * 5000}).status_code == 422
+        r_same = c_one.post('/api/auth/password', json={'current_password': '1', 'new_password': '1'})
+        assert r_same.status_code == 200 and r_same.json()['message'] == 'Password saved.'
+
+    with TestClient(main.app) as c_other, TestClient(main.app) as c_primary:
+        assert _login(c_other, 'cur_x', '1234').status_code == 200
+        assert _login(c_primary, 'cur_x', '1234').status_code == 200
+        r_chg = c_primary.post('/api/auth/password', json={'current_password': '1234', 'new_password': 'x'})
+        assert r_chg.status_code == 200
+        # Current session stays signed in; other session is invalidated
+        assert c_primary.get('/api/auth/me').json()['username'] == 'cur_x'
+        assert c_other.get('/api/auth/me').json()['guest'] is True
+
+    # 4. Simulate backend restart: dispose engines and point to a brand-new SQLAlchemy engine
+    mysql_db.dispose_engines()
+    current_engine['rw'].dispose()
+    current_engine['rw'] = create_engine(f'sqlite:///{db_file.as_posix()}', future=True)
+    access._attempts.clear()
+
+    with TestClient(main.app) as c_post:
+        assert _login(c_post, 'cur_x', '1234').status_code == 401
+        assert _login(c_post, 'cur_x', 'x').status_code == 200
+        assert _login(c_post, 'cur_unicode', long_unicode).status_code == 200
+        assert _login(c_post, 'cur_spaces', '    ').status_code == 200
+        assert _login(c_post, 'cur_one', '1').status_code == 200
+
+    # 5. Argon2 rehash-on-login preserves exact spaces-only password without normalizing
+    old_hasher = PasswordHasher(time_cost=1, memory_cost=8192, parallelism=1)
+    old_hash = old_hasher.hash('    ')
+    assert access.passwords.check_needs_rehash(old_hash) is True
+    with current_engine['rw'].begin() as conn:
+        conn.execute(mysql_db.users.update().where(mysql_db.users.c.username == 'cur_spaces').values(password_hash=old_hash))
+    with TestClient(main.app) as c_rehash:
+        assert _login(c_rehash, 'cur_spaces', '    ').status_code == 200
+        with current_engine['rw'].connect() as conn:
+            upgraded_hash = conn.execute(mysql_db.users.select().where(mysql_db.users.c.username == 'cur_spaces')).mappings().first()['password_hash']
+        assert upgraded_hash != old_hash
+        assert _login(c_rehash, 'cur_spaces', '    ').status_code == 200
+        assert _login(c_rehash, 'cur_spaces', '   ').status_code == 401
+
+    # 6. PASSWORD_FORCE_CHANGE=True still enforces must_change_password and clears it atomically
+    monkeypatch.setattr(config, 'PASSWORD_FORCE_CHANGE', True)
+    with TestClient(main.app) as mgr_client:
+        assert _login(mgr_client, 'mgr1', 'a').status_code == 200
+        r_fc = mgr_client.post('/api/manager/users', json={'username': 'cur_force', 'display_name': 'Force', 'password': 'pw', 'role': 'CURATOR'})
+        assert r_fc.status_code == 200 and r_fc.json()['must_change_password'] is True
+    with TestClient(main.app) as c_fc:
+        r_login_fc = _login(c_fc, 'cur_force', 'pw')
+        assert r_login_fc.status_code == 200 and r_login_fc.json()['must_change_password'] is True
+        assert c_fc.get('/api/curator/uploads').status_code == 403
+        assert c_fc.post('/api/auth/password', json={'current_password': 'pw', 'new_password': 'pw2'}).status_code == 200
+        assert c_fc.get('/api/auth/me').json()['must_change_password'] is False
+        assert c_fc.get('/api/curator/uploads').status_code == 200
+
+    # 7. Plaintext passwords must never appear in audit_log or Python logs
+    with current_engine['rw'].connect() as conn:
+        audit_rows = [str(dict(r)) for r in conn.execute(mysql_db.audit_log.select()).mappings().all()]
+    combined = '\n'.join(audit_rows) + '\n' + caplog.text
+    for pw_marker in ('PwNoRules_987! ', long_unicode):
+        assert pw_marker not in combined
+    current_engine['rw'].dispose()

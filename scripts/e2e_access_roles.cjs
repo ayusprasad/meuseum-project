@@ -32,6 +32,18 @@ async function runPostRestart(base) {
     assert.match(answer, /brass|glass/i, 'Post-restart uploaded artifact answer was not grounded');
     await guestContext.close();
 
+    // Curator logs in directly with reset password after manager resets it (no forced change), AND also verifies "x" persisted across restart
+    const curPostContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const curPost = await curPostContext.newPage();
+    await curPost.goto(base + '/login');
+    await curPost.locator('#login-name').fill(process.env.TEST_CURATOR_USER);
+    await curPost.locator('#login-password').fill(process.env.TEST_CURATOR_NEW_PASS);
+    await curPost.getByRole('button', { name: 'Sign in' }).click();
+    await curPost.waitForURL('**/curator');
+    await curPost.getByRole('button', { name: 'Log out' }).click();
+    await curPost.locator('.role-badge').getByText('VISITOR', { exact: true }).waitFor();
+    await curPostContext.close();
+
     // Verify 401 session expiry handling in browser when session row is removed externally
     const mgrContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     const mgr = await mgrContext.newPage();
@@ -41,6 +53,15 @@ async function runPostRestart(base) {
     await mgr.getByRole('button', { name: 'Sign in' }).click();
     await mgr.waitForURL('**/manager');
     await mgr.getByRole('heading', { name: 'Manager dashboard' }).waitFor();
+    await mgr.getByRole('button', { name: 'Users', exact: true }).click();
+    const curRowAfter = mgr.getByRole('row').filter({ hasText: process.env.TEST_CURATOR_USER });
+    await curRowAfter.getByRole('button', { name: 'Reset password' }).click();
+    await mgr.locator('#reset-user-password').fill(process.env.TEST_CURATOR_RESET_PASS);
+    const resetPostRes = mgr.waitForResponse(response => response.url().includes('/api/manager/users/') && response.request().method() === 'PATCH');
+    await mgr.getByRole('button', { name: 'Save new password' }).click();
+    assert.equal((await resetPostRes).status(), 200);
+    await mgr.getByText('Account updated.').waitFor();
+    await mgr.getByRole('button', { name: 'Overview', exact: true }).click();
     if (process.env.TEST_EXPIRE_SIGNAL) fs.writeFileSync(process.env.TEST_EXPIRE_SIGNAL, 'ready');
     const deadline = Date.now() + 15000;
     while (Date.now() < deadline && (!process.env.TEST_EXPIRED_DONE || !fs.existsSync(process.env.TEST_EXPIRED_DONE))) {
@@ -123,7 +144,10 @@ async function main() {
     await manager.locator('#new-username').fill(process.env.TEST_CURATOR_USER);
     await manager.locator('#new-display').fill('Browser Curator');
     await manager.locator('#new-user-password').fill(process.env.TEST_CURATOR_PASS);
+    const createResPromise = manager.waitForResponse(r => r.url().includes('/api/manager/users') && r.request().method() === 'POST', { timeout: 10000 });
     await manager.getByRole('button', { name: 'Create account' }).click();
+    const createRes = await createResPromise;
+    assert.equal(createRes.status(), 200, 'Create user failed (' + createRes.status() + '): ' + await createRes.text());
     await manager.getByText('Account created.', { exact: false }).waitFor();
     const userRow = manager.getByRole('row').filter({ hasText: process.env.TEST_CURATOR_USER });
     await userRow.getByLabel('Role for ' + process.env.TEST_CURATOR_USER).selectOption('AUDIENCE');
@@ -133,24 +157,28 @@ async function main() {
     await userRow.getByRole('button', { name: 'Enable' }).waitFor();
     await userRow.getByRole('button', { name: 'Enable' }).click();
     await userRow.getByRole('button', { name: 'Disable' }).waitFor();
-    await userRow.getByRole('button', { name: 'Reset password' }).click();
-    await manager.locator('#reset-user-password').fill(process.env.TEST_CURATOR_RESET_PASS);
-    const resetResponse = manager.waitForResponse(response => response.url().includes('/api/manager/users/') && response.request().method() === 'PATCH');
-    await manager.getByRole('button', { name: 'Save temporary password' }).click();
-    assert.equal((await resetResponse).status(), 200);
-    await manager.getByText('Account updated.').waitFor();
 
-    // Curator uploads PDF
+    // Curator logs in with "1234" without forced-change, sets "x", logs out, and logs back in with "x"
     const curatorContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
     const curator = await curatorContext.newPage();
     await curator.goto(base + '/login');
     await curator.locator('#login-name').fill(process.env.TEST_CURATOR_USER);
-    await curator.locator('#login-password').fill(process.env.TEST_CURATOR_RESET_PASS);
+    await curator.locator('#login-password').fill(process.env.TEST_CURATOR_PASS);
     await curator.getByRole('button', { name: 'Sign in' }).click();
+    await curator.waitForURL('**/curator');
+    await curator.getByRole('link', { name: 'Change password' }).click();
+    await curator.waitForURL('**/change-password');
     await curator.getByRole('heading', { name: 'Change your password' }).waitFor();
-    await curator.locator('#current-password').fill(process.env.TEST_CURATOR_RESET_PASS);
+    await curator.locator('#current-password').fill(process.env.TEST_CURATOR_PASS);
     await curator.locator('#new-password').fill(process.env.TEST_CURATOR_NEW_PASS);
     await curator.getByRole('button', { name: 'Save new password' }).click();
+    await curator.getByRole('status').getByText('Password saved.').waitFor();
+    await curator.getByRole('button', { name: 'Log out' }).click();
+    await curator.locator('.role-badge').getByText('VISITOR', { exact: true }).waitFor();
+    await curator.goto(base + '/login');
+    await curator.locator('#login-name').fill(process.env.TEST_CURATOR_USER);
+    await curator.locator('#login-password').fill(process.env.TEST_CURATOR_NEW_PASS);
+    await curator.getByRole('button', { name: 'Sign in' }).click();
     await curator.waitForURL('**/curator');
     const curatorDenied = await curatorContext.newPage();
     await curatorDenied.goto(base + '/manager');

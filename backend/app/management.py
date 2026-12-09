@@ -29,7 +29,7 @@ class UserCreate(BaseModel):
     username: str = Field(min_length=3, max_length=80)
     display_name: str = Field(min_length=1, max_length=160)
     email: str | None = Field(default=None, max_length=255)
-    password: str = Field(min_length=12, max_length=256)
+    password: str
     role: str = 'CURATOR'
 
 
@@ -37,7 +37,7 @@ class UserChange(BaseModel):
     role: str | None = None
     is_active: bool | None = None
     display_name: str | None = Field(default=None, max_length=160)
-    password: str | None = Field(default=None, min_length=12, max_length=256)
+    password: str | None = None
 
 
 @router.get('/manager/users')
@@ -71,6 +71,8 @@ async def create_user(body: UserCreate, request: Request):
     actor = access.require(request, 'MANAGER')
     if body.role not in access.ROLES or not re.fullmatch(r'[a-zA-Z][a-zA-Z0-9_.-]{2,79}', body.username):
         raise HTTPException(422, 'Invalid user role or username')
+    password_hash = access.hash_password(body.password)
+    force_change = bool(config.PASSWORD_FORCE_CHANGE)
     u = mysql_db.users
     username = body.username.casefold()
     with mysql_db.rw_connection() as conn:
@@ -82,16 +84,16 @@ async def create_user(body: UserCreate, request: Request):
                 username=username,
                 display_name=body.display_name.strip(),
                 email=body.email or None,
-                password_hash=access.passwords.hash(body.password),
+                password_hash=password_hash,
                 role=body.role,
                 is_active=True,
-                must_change_password=True,
+                must_change_password=force_change,
                 created_at=_now(),
             )
         )
         ident = res.lastrowid
     access.audit('user_create', username, principal=actor, details={'role': body.role})
-    return {'id': ident, 'username': username, 'role': body.role, 'must_change_password': True}
+    return {'id': ident, 'username': username, 'role': body.role, 'must_change_password': force_change}
 
 
 @router.patch('/manager/users/{ident}')
@@ -118,8 +120,8 @@ async def change_user(ident: int, body: UserChange, request: Request):
         if body.display_name is not None:
             values['display_name'] = body.display_name.strip()
         if body.password is not None:
-            values['password_hash'] = access.passwords.hash(body.password)
-            values['must_change_password'] = True
+            values['password_hash'] = access.hash_password(body.password)
+            values['must_change_password'] = bool(config.PASSWORD_FORCE_CHANGE)
         if values:
             conn.execute(update(u).where(u.c.id == ident).values(**values))
             if body.is_active is False or body.password is not None or body.role is not None:

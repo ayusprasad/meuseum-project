@@ -108,7 +108,11 @@ def start_servers(backend_port=8001, frontend_port=5174):
 
 def stop_servers(*procs):
     for proc in procs:
-        if proc and proc.poll() is None:
+        if not proc:
+            continue
+        if os.name == 'nt':
+            subprocess.run(['taskkill', '/T', '/F', '/PID', str(proc.pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        elif proc.poll() is None:
             proc.terminate()
             try:
                 proc.wait(timeout=10)
@@ -119,7 +123,10 @@ def stop_servers(*procs):
 def main():
     marker = 'e2e_' + secrets.token_hex(5)
     curator = 'e2ecur_' + secrets.token_hex(4)
-    manager_password, curator_password, curator_reset_password, new_password = (secrets.token_urlsafe(32) for _ in range(4))
+    manager_password = secrets.token_urlsafe(32)
+    curator_password = '1234'
+    curator_reset_password = secrets.token_urlsafe(32)
+    new_password = 'x'
     run_started = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(seconds=2)
 
     fixture = ROOT / 'logs' / ('access_browser_' + marker + '.pdf')

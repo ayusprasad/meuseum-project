@@ -91,6 +91,7 @@ function App() {
         {!loading && identity?.role !== 'AUDIENCE' && <Link className="add-document-link" to="/add-document">Add document</Link>}
         {!loading && identity?.role === 'CURATOR' && <Link to="/curator">My uploads</Link>}
         {!loading && identity?.role === 'MANAGER' && <Link to="/manager">Dashboard</Link>}
+        {!loading && identity && identity.auth_enabled && !identity.guest && <Link to="/change-password">Change password</Link>}
         {!loading && <span className="role-badge" aria-label={'Role: ' + (identity?.guest ? 'guest audience' : identity?.role || 'unavailable')}>{identity?.guest ? 'VISITOR' : identity?.role || 'OFFLINE'}</span>}
         {!loading && (identity?.guest ? <Link to="/login">Staff sign in</Link> : <button type="button" onClick={() => void logout()}>Log out</button>)}
         <button
@@ -128,6 +129,7 @@ function App() {
               <Route path="/add-document" element={<AddDocumentPage />} />
               <Route path="/login" element={<LoginPage />} />
               <Route path="/setup" element={<LoginPage setup />} />
+              <Route path="/change-password" element={<LoginPage changePassword />} />
               <Route path="/curator" element={<CuratorPage />} />
               <Route path="/manager" element={<ManagerPage />} />
               <Route path="/report" element={<ReportPage />} />

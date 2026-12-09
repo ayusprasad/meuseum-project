@@ -89,6 +89,7 @@ MYSQL_SESSION_SALT=os.getenv('MYSQL_SESSION_SALT','')
 MYSQL_LOG_RETENTION_DAYS=max(1,int(os.getenv('MYSQL_LOG_RETENTION_DAYS','365')))
 AUTH_ENABLED=os.getenv('AUTH_ENABLED','true').lower()=='true'
 AUDIENCE_LOGIN_REQUIRED=os.getenv('AUDIENCE_LOGIN_REQUIRED','false').lower()=='true'
+PASSWORD_FORCE_CHANGE=os.getenv('PASSWORD_FORCE_CHANGE','false').lower()=='true'
 AUTH_SESSION_HOURS=max(1,min(168,int(os.getenv('AUTH_SESSION_HOURS','8'))))
 AUTH_IDLE_MINUTES=max(1,min(1440,int(os.getenv('AUTH_IDLE_MINUTES','30'))))
 SMTP_ENABLED=os.getenv('SMTP_ENABLED','false').lower()=='true'

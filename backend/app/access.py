@@ -25,7 +25,32 @@ from .db import mysql as mysql_db
 router = APIRouter(prefix='/api/auth')
 passwords = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=2)
 COOKIE = 'museum_session'
+MAX_PASSWORD_LENGTH = 1024
 _dummy_hash = passwords.hash(secrets.token_urlsafe(32))
+
+
+def validate_password(password: str) -> str:
+    """Allow any password text except completely empty or excessively large (>1024 chars)."""
+    if not isinstance(password, str) or len(password) == 0:
+        raise HTTPException(422, 'Password cannot be empty')
+    if len(password) > MAX_PASSWORD_LENGTH:
+        raise HTTPException(422, f'Password must be {MAX_PASSWORD_LENGTH} characters or fewer')
+    return password
+
+
+def hash_password(password: str) -> str:
+    """Hash the exact password string with Argon2id (zero trimming or normalization)."""
+    return passwords.hash(validate_password(password))
+
+
+def verify_password(stored_hash: str, password: str) -> bool:
+    """Verify the exact password string against Argon2id without alteration."""
+    if not isinstance(password, str) or len(password) == 0 or len(password) > MAX_PASSWORD_LENGTH:
+        return False
+    try:
+        return passwords.verify(stored_hash, password)
+    except (argon_errors.VerifyMismatchError, argon_errors.InvalidHashError, argon_errors.VerificationError):
+        return False
 _attempts = defaultdict(deque)
 _attempt_lock = threading.Lock()
 ROLES = ('AUDIENCE', 'CURATOR', 'MANAGER')
@@ -196,7 +221,7 @@ def _issue(conn, user_id, request):
 
 class LoginInput(BaseModel):
     username: str = Field(min_length=1, max_length=80)
-    password: str = Field(min_length=1, max_length=256)
+    password: str
 
 
 @router.get('/me')
@@ -244,9 +269,10 @@ async def login(body: LoginInput, request: Request):
     u = mysql_db.users
     with mysql_db.rw_connection() as conn:
         user = conn.execute(select(u).where(u.c.username == username)).mappings().first()
-        try:
-            valid = passwords.verify(user['password_hash'] if user else _dummy_hash, body.password)
-        except (argon_errors.VerifyMismatchError, argon_errors.InvalidHashError, argon_errors.VerificationError):
+        if user:
+            valid = verify_password(user['password_hash'], body.password)
+        else:
+            verify_password(_dummy_hash, body.password if 1 <= len(body.password) <= MAX_PASSWORD_LENGTH else 'dummy')
             valid = False
         locked = bool(user and user['locked_until'] and user['locked_until'] > _now())
         if not user or not valid or not user['is_active'] or locked:
@@ -263,11 +289,10 @@ async def login(body: LoginInput, request: Request):
             except Exception:
                 pass
             raise HTTPException(401, 'Invalid username or password')
-        conn.execute(
-            update(u)
-            .where(u.c.id == user['id'])
-            .values(failed_logins=0, locked_until=None, last_login_at=_now())
-        )
+        login_updates = {'failed_logins': 0, 'locked_until': None, 'last_login_at': _now()}
+        if passwords.check_needs_rehash(user['password_hash']):
+            login_updates['password_hash'] = hash_password(body.password)
+        conn.execute(update(u).where(u.c.id == user['id']).values(**login_updates))
         response = _issue(conn, user['id'], request)
         payload = json.loads(response.body)
         response.body = json.dumps({
@@ -311,14 +336,15 @@ async def bootstrap(body: LoginInput, request: Request):
             count = conn.execute(select(func.count()).select_from(u)).scalar() or 0
             if count:
                 raise HTTPException(404, 'Setup is complete')
-            if len(body.password) < 12 or not re.fullmatch(r'[a-zA-Z][a-zA-Z0-9_.-]{2,79}', body.username):
-                raise HTTPException(422, 'Use a valid username and a password of at least 12 characters')
+            if not re.fullmatch(r'[a-zA-Z][a-zA-Z0-9_.-]{2,79}', body.username):
+                raise HTTPException(422, 'Use a valid username (3 to 80 letters, numbers, dots, underscores, or hyphens)')
+            password_hash = hash_password(body.password)
             username = body.username.casefold()
             res = conn.execute(
                 insert(u).values(
                     username=username,
                     display_name=body.username,
-                    password_hash=passwords.hash(body.password),
+                    password_hash=password_hash,
                     role='MANAGER',
                     is_active=True,
                     must_change_password=False,
@@ -335,7 +361,7 @@ async def bootstrap(body: LoginInput, request: Request):
 
 class PasswordChange(BaseModel):
     current_password: str
-    new_password: str = Field(min_length=12, max_length=256)
+    new_password: str
 
 
 @router.post('/password')
@@ -343,19 +369,23 @@ async def change_password(body: PasswordChange, request: Request):
     who = require(request, 'AUDIENCE')
     if who.get('guest'):
         raise HTTPException(401, 'Please sign in')
-    u = mysql_db.users
+    new_hash = hash_password(body.new_password)
+    u, s = mysql_db.users, mysql_db.user_sessions
+    cur_token = request.cookies.get(COOKIE)
+    cur_hash = digest(cur_token) if cur_token else None
     with mysql_db.rw_connection() as conn:
         row = conn.execute(select(u.c.password_hash).where(u.c.id == who['id'])).first()
-        try:
-            good = passwords.verify(row[0] if row else _dummy_hash, body.current_password)
-        except (argon_errors.VerifyMismatchError, argon_errors.InvalidHashError, argon_errors.VerificationError):
-            good = False
+        good = verify_password(row[0], body.current_password) if row else False
         if not good:
-            raise HTTPException(401, 'Invalid password')
+            raise HTTPException(401, 'Current password is incorrect')
         conn.execute(
             update(u)
             .where(u.c.id == who['id'])
-            .values(password_hash=passwords.hash(body.new_password), must_change_password=False)
+            .values(password_hash=new_hash, must_change_password=False)
         )
+        if cur_hash:
+            conn.execute(delete(s).where(s.c.user_id == who['id'], s.c.token_hash != cur_hash))
+        else:
+            conn.execute(delete(s).where(s.c.user_id == who['id']))
     audit('password_change', who['username'], principal=who)
-    return {'ok': True}
+    return {'ok': True, 'message': 'Password saved.'}

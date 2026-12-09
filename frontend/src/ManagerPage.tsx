@@ -308,11 +308,23 @@ export default function ManagerPage() {
   async function createUser(event: FormEvent) {
     event.preventDefault();
     setNotice('');
+    if (!newUser.password.length) {
+      setNotice('Password cannot be empty.');
+      return;
+    }
+    if (newUser.password.length > 1024) {
+      setNotice('Password must be 1024 characters or fewer.');
+      return;
+    }
     try {
-      await post('/api/manager/users', newUser);
+      const created = await post('/api/manager/users', newUser);
       setNewUser({ username: '', display_name: '', email: '', password: '', role: 'CURATOR' });
       await loadExtra();
-      setNotice('Account created. Ask the person to change their password on first sign-in.');
+      setNotice(
+        created?.must_change_password
+          ? 'Account created. Ask the person to change their password on first sign-in.'
+          : 'Account created.'
+      );
     } catch (cause) {
       setNotice(cause instanceof Error ? cause.message : 'Could not create account. Check the username and password.');
     }
@@ -331,8 +343,12 @@ export default function ManagerPage() {
 
   async function submitResetPassword(event: FormEvent) {
     event.preventDefault();
-    if (!resetUserId || resetPassword.length < 12) {
-      setNotice('Temporary password must be at least 12 characters.');
+    if (!resetUserId || !resetPassword.length) {
+      setNotice('Password cannot be empty.');
+      return;
+    }
+    if (resetPassword.length > 1024) {
+      setNotice('Password must be 1024 characters or fewer.');
       return;
     }
     await updateUser(resetUserId, { password: resetPassword });
@@ -785,11 +801,11 @@ export default function ManagerPage() {
               <option>AUDIENCE</option>
               <option>MANAGER</option>
             </select>
-            <label htmlFor="new-user-password">Temporary password (12+ characters)</label>
+            <label htmlFor="new-user-password">Password</label>
             <input
               id="new-user-password"
               type="password"
-              minLength={12}
+              maxLength={1024}
               required
               autoComplete="new-password"
               value={newUser.password}
@@ -842,19 +858,19 @@ export default function ManagerPage() {
           </div>
           {resetUserId !== null && (
             <form className="staff-form" onSubmit={(event) => void submitResetPassword(event)}>
-              <h3>Set temporary password</h3>
-              <label htmlFor="reset-user-password">New temporary password (12+ characters)</label>
+              <h3>Reset password</h3>
+              <label htmlFor="reset-user-password">New password</label>
               <input
                 id="reset-user-password"
                 type="password"
-                minLength={12}
+                maxLength={1024}
                 required
                 autoComplete="new-password"
                 value={resetPassword}
                 onChange={(e) => setResetPassword(e.target.value)}
               />
               <div className="staff-inline">
-                <button type="submit">Save temporary password</button>
+                <button type="submit">Save new password</button>
                 <button type="button" onClick={() => { setResetUserId(null); setResetPassword(''); }}>Cancel</button>
               </div>
             </form>
