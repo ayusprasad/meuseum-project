@@ -6,8 +6,8 @@ from pathlib import Path
 from .env_loader import load_environment
 
 ROOT=Path(__file__).resolve().parents[2]
-DATA=ROOT/'data'
 load_environment(ROOT)
+DATA=Path(os.getenv('MUSEUM_DATA_DIR',str(ROOT/'data'))).expanduser().resolve()
 
 LLM_BASE_URL=os.getenv('LLM_BASE_URL','').rstrip('/')
 LLM_API_KEY=os.getenv('LLM_API_KEY','')
@@ -22,6 +22,7 @@ UNSUPPORTED_POLICY=os.getenv('UNSUPPORTED_POLICY','remove').strip().lower()
 DEBUG_TRACE=os.getenv('DEBUG_TRACE','false').lower()=='true'
 DEBUG=os.getenv('DEBUG','false').lower()=='true'
 ENABLE_LOCAL_MODELS=os.getenv('ENABLE_LOCAL_MODELS','false').lower()=='true'
+BACKGROUND_MODEL_STARTUP=os.getenv('BACKGROUND_MODEL_STARTUP','true').lower()=='true'
 CONTEXT_BUDGET=int(os.getenv('CONTEXT_BUDGET','350'))
 BROAD_CONTEXT_BUDGET=int(os.getenv('BROAD_CONTEXT_BUDGET','500'))
 ENABLE_ANSWER_CACHE=os.getenv('ENABLE_ANSWER_CACHE','true').lower()=='true'

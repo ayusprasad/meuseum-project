@@ -1,0 +1,157 @@
+{
+  "measured_at": "2026-12-10T11:15:35",
+  "method": "isolated SQLite copy; MySQL disabled; local Ollama; no RAG threshold or code changes",
+  "metrics": {
+    "health": {
+      "n": 100,
+      "p50_ms": 15.96,
+      "p95_ms": 20.74,
+      "max_ms": 146.6,
+      "failures": []
+    },
+    "match": {
+      "n": 100,
+      "p50_ms": 13.78,
+      "p95_ms": 18.79,
+      "max_ms": 20.83,
+      "failures": []
+    },
+    "artifact": {
+      "n": 100,
+      "p50_ms": 5.89,
+      "p95_ms": 10.38,
+      "max_ms": 11.46,
+      "failures": []
+    },
+    "collection_list": {
+      "n": 100,
+      "p50_ms": 13.53,
+      "p95_ms": 19.06,
+      "max_ms": 24.3,
+      "failures": []
+    },
+    "warm_endpoint": {
+      "n": 100,
+      "p50_ms": 7.43,
+      "p95_ms": 14.34,
+      "max_ms": 353.24,
+      "failures": []
+    },
+    "chat": {
+      "structured_fast_path": {
+        "observed_paths": [
+          "structured_fast_path"
+        ],
+        "first_event": {
+          "n": 3,
+          "p50_ms": 7.26,
+          "p95_ms": 25.81,
+          "max_ms": 27.87
+        },
+        "ttft": {
+          "n": 3,
+          "p50_ms": 7.42,
+          "p95_ms": 25.94,
+          "max_ms": 28.0
+        },
+        "total": {
+          "n": 3,
+          "p50_ms": 21.32,
+          "p95_ms": 46.64,
+          "max_ms": 49.45
+        }
+      },
+      "refusal_no_llm": {
+        "observed_paths": [
+          "refusal_no_llm"
+        ],
+        "first_event": {
+          "n": 3,
+          "p50_ms": 289.77,
+          "p95_ms": 783.08,
+          "max_ms": 837.89
+        },
+        "ttft": {
+          "n": 3,
+          "p50_ms": 290.21,
+          "p95_ms": 783.53,
+          "max_ms": 838.34
+        },
+        "total": {
+          "n": 3,
+          "p50_ms": 317.99,
+          "p95_ms": 814.75,
+          "max_ms": 869.94
+        }
+      },
+      "refusal_with_llm": {
+        "observed_paths": [
+          "corrective_rag_local"
+        ],
+        "first_event": {
+          "n": 3,
+          "p50_ms": 217.06,
+          "p95_ms": 366.45,
+          "max_ms": 383.05
+        },
+        "ttft": {
+          "n": 3,
+          "p50_ms": 13209.45,
+          "p95_ms": 23734.86,
+          "max_ms": 24904.35
+        },
+        "total": {
+          "n": 3,
+          "p50_ms": 13233.78,
+          "p95_ms": 23755.21,
+          "max_ms": 24924.26
+        }
+      },
+      "corrective_rag_local": {
+        "observed_paths": [
+          "cache_hit",
+          "corrective_rag_local"
+        ],
+        "first_event": {
+          "n": 3,
+          "p50_ms": 437.52,
+          "p95_ms": 541.31,
+          "max_ms": 552.84
+        },
+        "ttft": {
+          "n": 3,
+          "p50_ms": 553.27,
+          "p95_ms": 15936.68,
+          "max_ms": 17645.95
+        },
+        "total": {
+          "n": 3,
+          "p50_ms": 579.5,
+          "p95_ms": 15967.17,
+          "max_ms": 17676.91
+        }
+      }
+    }
+  },
+  "temporary_data_copy_seconds": 6.35,
+  "cold_start_to_health_ms": 30355.2,
+  "health_at_start": {
+    "status": "ok",
+    "artifacts": 209,
+    "uploaded_artifacts": 9,
+    "upload_watcher_running": true,
+    "llm_configured": true,
+    "llm_state": "warm",
+    "qa_logging_enabled": false,
+    "roaming_rag": true,
+    "web": {
+      "provider": "disabled",
+      "message": "Offline roaming RAG is active",
+      "allow_web_default": false,
+      "used": false
+    },
+    "warm_in_flight": false,
+    "last_warmed_id": null
+  },
+  "startup_profile_top20": "Thu Dec 10 11:16:12 2026    C:\\Users\\ayush\\.codex\\worktrees\\museum-next\\museum\\logs\\p-0pl2e1ih\\startup.prof\n\n         9451920 function calls (9174156 primitive calls) in 26.280 seconds\n\n   Ordered by: cumulative time\n   List reduced from 16645 to 20 due to restriction <20>\n\n   ncalls  tottime  percall  cumtime  percall filename:lineno(function)\n      431    0.031    0.000   44.516    0.103 __init__.py:1(<module>)\n   178/10    0.007    0.000   27.770    2.777 single_dim_strategy.py:627(_resolve_foreach_elementwise_overload)\n  889/179    0.005    0.000   27.720    0.155 autogen.py:337(_find_foreach_variants)\n      183    0.014    0.000    9.025    0.049 library.py:272(define)\n       14    0.001    0.000    6.684    0.477 _jit_internal.py:1047(_overload)\n       56    0.001    0.000    6.101    0.109 library.py:882(wrap)\n      4/3    0.000    0.000    5.906    1.969 decorators.py:34(wrapper)\n       11    0.000    0.000    5.770    0.525 base.py:1(<module>)\n        5    0.000    0.000    5.053    1.011 library.py:1268(register)\n     3105    0.060    0.000    5.009    0.002 <frozen importlib._bootstrap_external>:1066(get_code)\n        6    0.000    0.000    4.867    0.811 grad_mode.py:294(__exit__)\n        1    0.000    0.000    4.695    4.695 local_models.py:20(__init__)\n        1    0.000    0.000    4.676    4.676 decorators.py:195(wrapper)\n        1    0.000    0.000    4.653    4.653 model.py:531(predict)\n        1    0.009    0.009    4.637    4.637 _contextlib.py:154(inference_mode)\n     3105    0.024    0.000    3.926    0.001 <frozen importlib._bootstrap_external>:1187(get_data)\n        3    0.000    0.000    3.766    1.255 quantize.py:1(<module>)\n       25    0.001    0.000    3.650    0.146 import_utils.py:3504(define_import_structure)\n     3105    3.571    0.001    3.571    0.001 {built-in method _io.open_code}\n  1167/25    0.434    0.000    3.452    0.138 import_utils.py:3180(create_import_structure_from_path)\n\n\n"
+}

@@ -11,6 +11,8 @@ def legacy_web_mode_for_existing_tests(monkeypatch, request):
     from backend.app import config
     monkeypatch.setattr(config, 'ROAMING_RAG', False)
     monkeypatch.setattr(config, 'AUTH_ENABLED', False)
+    # Keep TestClient startup deterministic; production launcher exercises the background path.
+    monkeypatch.setattr(config, 'BACKGROUND_MODEL_STARTUP', False)
     if request.node.name != 'test_live_chat_persists_answer_scores_sources_and_feedback_to_mysql':
         monkeypatch.setattr(config, 'MYSQL_ENABLED', False)
 

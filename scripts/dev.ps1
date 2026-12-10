@@ -30,7 +30,10 @@ try {
 $logDir = Initialize-LogDirectory -ProjectRoot $projectRoot
 
 # 1. Execution policy & host power/battery advisories
-$userPol = Get-ExecutionPolicy -Scope CurrentUser -ErrorAction SilentlyContinue
+$userPol = $null
+try { $userPol = Get-ExecutionPolicy -Scope CurrentUser -ErrorAction Stop } catch {
+    Write-Warning 'Could not read the CurrentUser execution policy; continuing with this PowerShell process policy.'
+}
 if ($userPol -in @('Restricted', 'Undefined')) {
     Write-Warning 'PowerShell CurrentUser execution policy is Restricted/Undefined. Fix once: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned'
 }
@@ -232,11 +235,15 @@ try {
         if ($backendProc.HasExited) { throw "Backend exited early (code $($backendProc.ExitCode)). Inspect $bErr" }
         try {
             $h = Invoke-RestMethod "http://127.0.0.1:$BackendPort/api/health" -TimeoutSec 2
-            if ($h -and $h.llm_state -in @('warm', 'not configured', 'unavailable')) { $health = $h }
+            if ($h -and $h.readiness.database -in @('ready', 'unavailable') -and $h.readiness.records -in @('ready', 'unavailable')) { $health = $h }
         } catch { }
     } while (-not $health -and (Get-Date) -lt $deadline)
     if (-not $health) { throw "Backend did not become healthy within 180s. Inspect $bErr" }
-    if ($health.llm_state -ne 'warm') { Write-Warning "Backend started with llm_state='$($health.llm_state)'. Check Ollama and $bErr" }
+    if ($health.readiness.models -eq 'warming' -or $health.readiness.ollama -eq 'warming') {
+        Write-Host "Backend is ready; local models are warming in the background (models=$($health.readiness.models), ollama=$($health.readiness.ollama))."
+    } elseif ($health.readiness.models -eq 'unavailable' -or $health.readiness.ollama -eq 'unavailable') {
+        Write-Warning "Backend is serving with a degraded model stage (models=$($health.readiness.models), ollama=$($health.readiness.ollama)). Check scripts/doctor.ps1 and $bErr"
+    }
     if ($health.roaming_rag) {
         Write-Host 'Offline roaming RAG is active; internet search is disabled for answers.'
     } elseif ($health.web) {
@@ -279,7 +286,8 @@ try {
     }
 
     Write-Host "Guide: $scheme`://localhost:$Port/"
-    Write-Host "API:   http://127.0.0.1:$BackendPort/api/health (llm_state=$($health.llm_state), artifacts=$($health.artifacts))"
+    Write-Host "API:   http://127.0.0.1:$BackendPort/api/health (models=$($health.readiness.models), ollama=$($health.readiness.ollama), artifacts=$($health.artifacts))"
+    if ($health.readiness.stage_ms.Count -gt 0) { Write-Host "Startup stage timings (ms): $($health.readiness.stage_ms | ConvertTo-Json -Compress)" }
     if ($health.upload_watcher_running) { Write-Host 'Document watcher: active (drop PDFs into data\uploads\incoming or use Add document).' }
     if ($Lan -or $Https) {
         $lanIp = Get-LanIpAddress

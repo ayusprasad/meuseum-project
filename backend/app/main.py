@@ -77,9 +77,40 @@ def _error_json(status_code: int, code: str, message: str, request_id: str, deta
     return JSONResponse(payload, status_code=status_code, headers=hdrs)
 
 
+def _load_local_resources(records):
+    """Load unchanged local retrieval/scoring models; callers keep this off the event loop."""
+    models = None
+    index_error = None
+    scoring_relevance = None
+    if config.ENABLE_LOCAL_MODELS:
+        try:
+            from .rag.local_models import LocalModels
+            models = LocalModels(config.DATA)
+            stale = any(
+                ident not in models.manifest
+                or models.manifest[ident]['hash'] != r['hash']
+                or models.manifest[ident].get('details_hash') != hashlib.sha256(r['details'].encode()).hexdigest()
+                for ident, r in records.items()
+            )
+            if stale:
+                models = None
+                index_error = 'Vector indexes are stale. Run python -m ingest or scripts/doctor.ps1.'
+        except Exception as exc:
+            models = None
+            index_error = f'Local vector store failed to load ({type(exc).__name__}). Run scripts/doctor.ps1 to diagnose.'
+        if models is not None:
+            try:
+                from .scoring.relevance import OnnxRelevance
+                scoring_relevance = OnnxRelevance(config.DATA)
+            except Exception:
+                log.info('Int8 scoring relevance model unavailable; lexical relevance will be used')
+    return models, index_error, scoring_relevance
+
+
 @asynccontextmanager
 async def lifespan(app):
     config.validate_config()
+    startup_started = time.perf_counter()
     db_path = config.DATA / 'museum.db'
     if not db_path.exists():
         raise RuntimeError('No museum database. Set DATASET_DIR and run python -m ingest first.')
@@ -124,49 +155,31 @@ async def lifespan(app):
         if config.UPLOAD_QR_BASE_URL:
             qr_urls.add(normalize(f'{config.UPLOAD_QR_BASE_URL}/artifact/{ident}'))
 
-    models = None
-    if config.ENABLE_LOCAL_MODELS and index_error is None:
-        try:
-            from .rag.local_models import LocalModels
-            models = LocalModels(config.DATA)
-            stale = any(
-                ident not in models.manifest
-                or models.manifest[ident]['hash'] != r['hash']
-                or models.manifest[ident].get('details_hash') != hashlib.sha256(r['details'].encode()).hexdigest()
-                for ident, r in records.items()
-            )
-            if stale:
-                models = None
-                index_error = 'Vector indexes are stale. Run python -m ingest or scripts/doctor.ps1.'
-                log.error(index_error)
-        except Exception as exc:
-            models = None
-            index_error = f'Local vector store failed to load ({type(exc).__name__}). Run scripts/doctor.ps1 to diagnose.'
-            log.error(index_error)
-
-    scoring_relevance = None
-    if config.ENABLE_LOCAL_MODELS and index_error is None:
-        try:
-            from .scoring.relevance import OnnxRelevance
-            scoring_relevance = OnnxRelevance(config.DATA)
-        except Exception as exc:
-            log.info('Int8 scoring relevance model unavailable; lexical relevance will be used')
-
     from urllib.parse import urlsplit
     local_provider = urlsplit(config.LLM_BASE_URL).hostname in {'localhost', '127.0.0.1', '::1'}
+    database_ready = index_error is None
+    model_stage = 'unavailable' if index_error else ('warming' if config.ENABLE_LOCAL_MODELS else 'disabled')
+    llm_stage = 'warming' if config.LLM_BASE_URL and config.LLM_MODEL else 'not_configured'
     state.update(
         records=records, chunks=chunks, spans=spans, index=index, qr_urls=qr_urls,
-        models=models, index_error=index_error,
-        scoring=ScoringWorker(), scoring_relevance=scoring_relevance,
+        models=None, index_error=index_error,
+        readiness={'database': 'ready' if database_ready else 'unavailable',
+                   'records': 'ready' if database_ready else 'unavailable',
+                   'indexes': model_stage, 'models': model_stage, 'ollama': llm_stage,
+                   'mysql': 'warming' if config.MYSQL_ENABLED else 'disabled',
+                   'started_at': time.time(),
+                   'stage_ms': {'database_and_records': round((time.perf_counter() - startup_started) * 1000, 2)}},
+        scoring=ScoringWorker(), scoring_relevance=None,
         client=httpx.AsyncClient(limits=httpx.Limits(max_keepalive_connections=20), trust_env=not local_provider),
         cache=OrderedDict(), cache_lock=threading.Lock(),
         llm_gate={'active': 0, 'queue': deque(), 'cond': asyncio.Condition()},
         metrics={'chat_requests': 0, 'cache_eligible': 0, 'cache_hits': 0},
-        llm_state='not configured', chat_active=0, warm_task=None, last_warmed=None,
+        llm_state='warming' if llm_stage == 'warming' else 'not configured', chat_active=0,
+        warm_task=None, model_task=None, llm_warm_task=None, last_warmed=None,
         upload_task=None, uploaded_artifacts=sum(ident.startswith('UPL-') for ident in records),
         preparing=set(), catalog_lock=asyncio.Lock(),
         qa_logger=None, qa_session_salt=config.MYSQL_SESSION_SALT or uuid.uuid4().hex,
-        mail_task=None,
+        mail_task=None, stopping=False,
     )
     if config.MYSQL_ENABLED:
         try:
@@ -174,9 +187,11 @@ async def lifespan(app):
             conn = await asyncio.to_thread(configured_connection)
             try:
                 await asyncio.to_thread(apply_migrations, conn)
+                state['readiness']['mysql'] = 'ready'
             finally:
                 conn.close()
         except Exception:
+            state['readiness']['mysql'] = 'unavailable'
             log.warning('Optional MySQL access schema is unavailable; guest chat remains available')
         try:
             state['qa_logger'] = QALogger(data_dir=config.ROOT)
@@ -190,19 +205,70 @@ async def lifespan(app):
             log.warning('Dashboard artifact catalog will refresh on next start')
         if reports._mail_configured():
             state['mail_task'] = asyncio.create_task(reports.outbox_worker())
-    if config.LLM_BASE_URL and config.LLM_MODEL:
-        state['llm_state'] = 'warming'
+    async def load_models():
+        if index_error is not None:
+            return
+        if not config.ENABLE_LOCAL_MODELS:
+            state['readiness']['models'] = state['readiness']['indexes'] = 'disabled'
+            return
+        started = time.perf_counter()
+        try:
+            models, model_error, relevance = await asyncio.to_thread(_load_local_resources, records)
+            if state.get('stopping'):
+                return
+            state['models'] = models
+            state['scoring_relevance'] = relevance
+            if model_error:
+                state['index_error'] = model_error
+                state['readiness']['models'] = state['readiness']['indexes'] = 'unavailable'
+                log.error(model_error)
+            elif models is not None:
+                state['readiness']['models'] = state['readiness']['indexes'] = 'ready'
+                if config.UPLOAD_ENABLED:
+                    from ingest.watch import watch_forever
+                    state['upload_task'] = asyncio.create_task(watch_forever(
+                        data=config.DATA, embed=models.embed, on_added=_register_uploaded,
+                        on_sync=_sync_catalog, logger=state.get('qa_logger')))
+            else:
+                state['readiness']['models'] = state['readiness']['indexes'] = 'disabled'
+        except Exception as exc:
+            if not state.get('stopping'):
+                state['index_error'] = f'Local vector store failed to load ({type(exc).__name__}). Run scripts/doctor.ps1 to diagnose.'
+                state['readiness']['models'] = state['readiness']['indexes'] = 'unavailable'
+                log.error('Local model initialization failed: %s', type(exc).__name__)
+        finally:
+            state['readiness']['stage_ms']['models'] = round((time.perf_counter() - started) * 1000, 2)
+
+    async def warm_language_model():
+        if not config.LLM_BASE_URL or not config.LLM_MODEL:
+            state['readiness']['ollama'] = 'not_configured'
+            state['llm_state'] = 'not configured'
+            return
+        started = time.perf_counter()
         try:
             async for _ in stream_answer(state['client'], 'What material?', '[page 1] Material: bronze.'):
                 pass
             state['llm_state'] = 'warm'
+            state['readiness']['ollama'] = 'ready'
         except ProviderError:
             log.warning('Language model warm-up failed; check provider status and configuration')
             state['llm_state'] = 'unavailable'
-    if config.UPLOAD_ENABLED and models is not None:
-        from ingest.watch import watch_forever
-        state['upload_task'] = asyncio.create_task(watch_forever(data=config.DATA, embed=models.embed, on_added=_register_uploaded, on_sync=_sync_catalog, logger=state.get('qa_logger')))
+            state['readiness']['ollama'] = 'unavailable'
+        finally:
+            state['readiness']['stage_ms']['ollama'] = round((time.perf_counter() - started) * 1000, 2)
+
+    if config.BACKGROUND_MODEL_STARTUP:
+        state['model_task'] = asyncio.create_task(load_models())
+        state['llm_warm_task'] = asyncio.create_task(warm_language_model())
+    else:
+        await load_models()
+        await warm_language_model()
     yield
+    state['stopping'] = True
+    for task_name in ('model_task', 'llm_warm_task'):
+        task = state.get(task_name)
+        if task and not task.done():
+            task.cancel()
     if state.get('upload_task'):
         state['upload_task'].cancel()
         try:
@@ -399,7 +465,8 @@ async def health():
     idx_err = state.get('index_error')
     llm_st = state.get('llm_state', 'starting')
     overall = 'degraded' if (idx_err or llm_st == 'unavailable') else 'ok'
-    result = {'status': overall, 'artifacts': len(state.get('records', {})), 'uploaded_artifacts': state.get('uploaded_artifacts', 0), 'upload_watcher_running': bool(state.get('upload_task') and not state['upload_task'].done()), 'llm_configured': bool(config.LLM_BASE_URL and config.LLM_MODEL), 'llm_state': llm_st, 'qa_logging_enabled': config.MYSQL_ENABLED, 'roaming_rag': config.ROAMING_RAG, 'web': web_runtime_config()}
+    readiness = state.get('readiness', {})
+    result = {'status': overall, 'artifacts': len(state.get('records', {})), 'uploaded_artifacts': state.get('uploaded_artifacts', 0), 'upload_watcher_running': bool(state.get('upload_task') and not state['upload_task'].done()), 'llm_configured': bool(config.LLM_BASE_URL and config.LLM_MODEL), 'llm_state': llm_st, 'readiness': {**readiness, 'stage_ms': dict(readiness.get('stage_ms', {}))}, 'qa_logging_enabled': config.MYSQL_ENABLED, 'roaming_rag': config.ROAMING_RAG, 'web': web_runtime_config()}
     if config.ROAMING_RAG:
         result['web'] = {'provider': 'disabled', 'message': 'Offline roaming RAG is active', 'allow_web_default': False, 'used': False}
     if idx_err:
@@ -407,6 +474,63 @@ async def health():
     if config.DEBUG_TRACE:
         result.update(warm_in_flight=bool(state.get('warm_task') and not state['warm_task'].done()), last_warmed_id=state['last_warmed'][0] if state.get('last_warmed') else None)
     return result
+
+
+@app.get('/api/health/deep')
+async def deep_health(request: Request):
+    principal = getattr(request.state, 'principal', {}) or {}
+    if not config.AUTH_ENABLED or principal.get('role') != 'MANAGER':
+        _require_local_admin(request)
+
+    timings = {}
+    sqlite_started = time.perf_counter()
+    try:
+        def probe_sqlite():
+            db = connect_db(config.DATA / 'museum.db', readonly=True)
+            try:
+                return int(db.execute('SELECT 1').fetchone()[0]) == 1
+            finally:
+                db.close()
+        sqlite_ok = await asyncio.to_thread(probe_sqlite)
+    except Exception:
+        sqlite_ok = False
+    timings['sqlite_ms'] = round((time.perf_counter() - sqlite_started) * 1000, 2)
+
+    mysql_started = time.perf_counter()
+    try:
+        mysql_result = await asyncio.to_thread(mysql_db.inspect_mysql)
+    except Exception:
+        mysql_result = {'enabled': config.MYSQL_ENABLED, 'connected': False, 'schema_version': None, 'last_write_at': None}
+    timings['mysql_ms'] = round((time.perf_counter() - mysql_started) * 1000, 2)
+
+    ollama_result = {'configured': bool(config.LLM_BASE_URL and config.LLM_MODEL), 'reachable': False}
+    ollama_started = time.perf_counter()
+    if config.LLM_BASE_URL and config.LLM_MODEL:
+        from urllib.parse import urlsplit
+        parsed = urlsplit(config.LLM_BASE_URL)
+        if parsed.hostname in {'localhost', '127.0.0.1', '::1'}:
+            api_root = config.LLM_BASE_URL.rstrip('/')
+            if api_root.endswith('/v1'):
+                api_root = api_root[:-3]
+            try:
+                response = await asyncio.wait_for(state['client'].get(api_root + '/api/tags', timeout=2.0), timeout=2.5)
+                ollama_result.update(reachable=response.is_success, status_code=response.status_code)
+            except Exception:
+                ollama_result['reachable'] = False
+        else:
+            ollama_result['skipped'] = 'non-local provider; no outbound probe made'
+    timings['ollama_ms'] = round((time.perf_counter() - ollama_started) * 1000, 2)
+
+    models = state.get('models')
+    readiness = state.get('readiness', {})
+    return {
+        'sqlite': {'ok': sqlite_ok},
+        'mysql': mysql_result,
+        'ollama': ollama_result,
+        'indexes': {'status': readiness.get('indexes'), 'count': len(getattr(models, 'indexes', {})) if models else 0},
+        'readiness': readiness,
+        'timings_ms': timings,
+    }
 
 
 @app.post('/api/feedback', status_code=202)
@@ -718,7 +842,8 @@ def _upload_guard(request, count):
     if not config.UPLOAD_ENABLED:
         raise HTTPException(404, 'Document uploads are disabled')
     if state.get('models') is None or state.get('index_error'):
-        raise HTTPException(503, 'Local search model is unavailable')
+        message = 'Local search models are warming up. Please retry shortly.' if state.get('readiness', {}).get('models') == 'warming' else 'Local search model is unavailable.'
+        raise HTTPException(503, message)
     if not 1 <= count <= 10:
         raise HTTPException(422, 'Upload between 1 and 10 PDFs at a time')
     expected_max = count * (config.UPLOAD_MAX_MB * 1024 * 1024 + 8192)
@@ -1005,6 +1130,16 @@ async def chat(body: Chat, request: Request):
 
     if state.get('index_error') and config.ENABLE_LOCAL_MODELS:
         raise HTTPException(503, state['index_error'])
+
+    readiness = state.get('readiness', {})
+    if config.ENABLE_LOCAL_MODELS and (
+        readiness.get('models') == 'warming' or readiness.get('ollama') == 'warming'
+    ):
+        message = 'The local guide is warming up. Please retry in a moment.'
+        async def warming():
+            yield event('status', {'branch': 'warming', 'message': message, 'request_id': rid})
+            yield event('error', {'message': message})
+        return StreamingResponse(warming(), media_type='text/event-stream')
 
     state['last_warmed'] = None
     state['chat_active'] += 1

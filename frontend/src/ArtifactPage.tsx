@@ -337,15 +337,19 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
 
     let active = true;
     let pollTimer: number | null = null;
+    let activeController: AbortController | null = null;
     let attempt = 0;
 
     const loadArtifact = () => {
       if (!active || seq !== artifactSeq.current) return;
       const ctrl = new AbortController();
+      activeController = ctrl;
       const tid = window.setTimeout(() => ctrl.abort(), 10000);
       const fromScan = Boolean((location.state as { fromScan?: boolean } | null)?.fromScan);
       fetch('/api/artifacts/' + encodeURIComponent(id || '') + (fromScan && attempt === 0 ? '?via=scan' : ''), { signal: ctrl.signal })
         .then(async (r) => {
+          // Any HTTP response proves that the API process answered; classify endpoint errors locally.
+          onBackendState?.(true);
           let payload: { message?: string } = {};
           if (!r.ok) {
             try { payload = await r.json(); } catch {}
@@ -362,10 +366,8 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
             throw new Error(payload.message || 'This artifact could not be found.');
           }
           if (!r.ok) {
-            if (r.status >= 500) onBackendState?.(false);
             throw new Error(payload.message || 'Could not load this artifact right now.');
           }
-          onBackendState?.(true);
           return r.json();
         })
         .then((data) => {
@@ -378,13 +380,13 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
           if (!active || seq !== artifactSeq.current) return;
           if (e instanceof Error && e.name === 'AbortError') {
             onBackendState?.(false);
-            setError('Loading timed out. Check your connection and try again.');
+            setError('Artifact loading timed out. Please try again.');
+          } else if (e instanceof TypeError) {
+            onBackendState?.(false);
+            setError('Could not load this artifact. Check the connection and try again.');
           } else {
             const msg = e instanceof Error ? e.message : 'This artifact could not be found.';
-            if (!(msg.includes('not be found') || msg.includes('not currently available') || msg.includes('awaiting museum approval'))) {
-              onBackendState?.(false);
-            }
-            setError(msg);
+            setError(msg === 'Failed to fetch' ? 'Could not load this artifact. Check the connection and try again.' : msg);
           }
         })
         .finally(() => window.clearTimeout(tid));
@@ -394,6 +396,7 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
 
     return () => {
       active = false;
+      activeController?.abort();
       if (pollTimer !== null) window.clearTimeout(pollTimer);
     };
   }, [id]);

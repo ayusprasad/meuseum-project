@@ -1,0 +1,209 @@
+{
+  "measured_at": "2026-12-10T12:08:54",
+  "method": "isolated SQLite copy; MySQL disabled; local Ollama; no RAG threshold or answer/scoring changes",
+  "metrics": {
+    "health_while_models_warm": {
+      "n": 8,
+      "p50_ms": 10.49,
+      "p95_ms": 191.7,
+      "max_ms": 255.65,
+      "failures": []
+    },
+    "health": {
+      "n": 100,
+      "p50_ms": 6.5,
+      "p95_ms": 8.74,
+      "max_ms": 12.36,
+      "failures": []
+    },
+    "match": {
+      "n": 100,
+      "p50_ms": 6.18,
+      "p95_ms": 8.11,
+      "max_ms": 22.87,
+      "failures": []
+    },
+    "artifact": {
+      "n": 100,
+      "p50_ms": 3.92,
+      "p95_ms": 5.31,
+      "max_ms": 9.56,
+      "failures": []
+    },
+    "collection_list": {
+      "n": 100,
+      "p50_ms": 6.16,
+      "p95_ms": 6.93,
+      "max_ms": 13.25,
+      "failures": []
+    },
+    "warm_endpoint": {
+      "n": 100,
+      "p50_ms": 4.87,
+      "p95_ms": 13.86,
+      "max_ms": 263.62,
+      "failures": []
+    },
+    "chat": {
+      "structured_fast_path": {
+        "observed_paths": [
+          "structured_fast_path"
+        ],
+        "first_event": {
+          "n": 3,
+          "p50_ms": 8.94,
+          "p95_ms": 29.96,
+          "max_ms": 32.3
+        },
+        "ttft": {
+          "n": 3,
+          "p50_ms": 9.09,
+          "p95_ms": 30.12,
+          "max_ms": 32.46
+        },
+        "total": {
+          "n": 3,
+          "p50_ms": 26.73,
+          "p95_ms": 56.7,
+          "max_ms": 60.03
+        }
+      },
+      "refusal_no_llm": {
+        "observed_paths": [
+          "refusal_no_llm"
+        ],
+        "first_event": {
+          "n": 3,
+          "p50_ms": 186.38,
+          "p95_ms": 202.44,
+          "max_ms": 204.23
+        },
+        "ttft": {
+          "n": 3,
+          "p50_ms": 186.67,
+          "p95_ms": 202.64,
+          "max_ms": 204.42
+        },
+        "total": {
+          "n": 3,
+          "p50_ms": 201.25,
+          "p95_ms": 215.5,
+          "max_ms": 217.08
+        }
+      },
+      "refusal_with_llm": {
+        "observed_paths": [
+          "corrective_rag_local"
+        ],
+        "first_event": {
+          "n": 3,
+          "p50_ms": 163.77,
+          "p95_ms": 165.34,
+          "max_ms": 165.52
+        },
+        "ttft": {
+          "n": 3,
+          "p50_ms": 8197.79,
+          "p95_ms": 8268.45,
+          "max_ms": 8276.3
+        },
+        "total": {
+          "n": 3,
+          "p50_ms": 8207.77,
+          "p95_ms": 8279.65,
+          "max_ms": 8287.64
+        }
+      },
+      "corrective_rag_local": {
+        "observed_paths": [
+          "cache_hit",
+          "corrective_rag_local"
+        ],
+        "first_event": {
+          "n": 3,
+          "p50_ms": 263.97,
+          "p95_ms": 278.55,
+          "max_ms": 280.17
+        },
+        "ttft": {
+          "n": 3,
+          "p50_ms": 264.22,
+          "p95_ms": 7294.52,
+          "max_ms": 8075.66
+        },
+        "total": {
+          "n": 3,
+          "p50_ms": 279.86,
+          "p95_ms": 7320.45,
+          "max_ms": 8102.74
+        }
+      }
+    }
+  },
+  "temporary_data_copy_seconds": 5.54,
+  "cold_start_to_health_ms": 2589.91,
+  "health_at_start": {
+    "status": "ok",
+    "artifacts": 209,
+    "uploaded_artifacts": 9,
+    "upload_watcher_running": false,
+    "llm_configured": true,
+    "llm_state": "warming",
+    "readiness": {
+      "database": "ready",
+      "records": "ready",
+      "indexes": "warming",
+      "models": "warming",
+      "ollama": "warming",
+      "mysql": "disabled",
+      "started_at": 1796884742.637173,
+      "stage_ms": {
+        "database_and_records": 348.95
+      }
+    },
+    "qa_logging_enabled": false,
+    "roaming_rag": true,
+    "web": {
+      "provider": "disabled",
+      "message": "Offline roaming RAG is active",
+      "allow_web_default": false,
+      "used": false
+    },
+    "warm_in_flight": false,
+    "last_warmed_id": null
+  },
+  "cold_start_to_models_ready_ms": 15194.32,
+  "health_when_benchmarked": {
+    "status": "ok",
+    "artifacts": 209,
+    "uploaded_artifacts": 9,
+    "upload_watcher_running": true,
+    "llm_configured": true,
+    "llm_state": "warm",
+    "readiness": {
+      "database": "ready",
+      "records": "ready",
+      "indexes": "ready",
+      "models": "ready",
+      "ollama": "ready",
+      "mysql": "disabled",
+      "started_at": 1796884742.637173,
+      "stage_ms": {
+        "database_and_records": 348.95,
+        "ollama": 657.81,
+        "models": 12194.47
+      }
+    },
+    "qa_logging_enabled": false,
+    "roaming_rag": true,
+    "web": {
+      "provider": "disabled",
+      "message": "Offline roaming RAG is active",
+      "allow_web_default": false,
+      "used": false
+    },
+    "warm_in_flight": false,
+    "last_warmed_id": null
+  },
+  "startup_profile_top20": "Thu Dec 10 12:09:02 2026    C:\\Users\\ayush\\.codex\\worktrees\\museum-next\\museum\\logs\\p-0jj_djn0\\startup.prof\n\n         304089 function calls (303250 primitive calls) in 0.532 seconds\n\n   Ordered by: cumulative time\n   List reduced from 1911 to 20 due to restriction <20>\n\n   ncalls  tottime  percall  cumtime  percall filename:lineno(function)\n      5/1    0.000    0.000    0.533    0.533 contextlib.py:205(__aenter__)\n      4/1    0.000    0.000    0.533    0.533 routing.py:254(merged_lifespan)\n        1    0.002    0.002    0.532    0.532 main.py:110(lifespan)\n        1    0.000    0.000    0.183    0.183 _client.py:1353(__init__)\n        1    0.000    0.000    0.183    0.183 _client.py:1432(_init_transport)\n        1    0.000    0.000    0.183    0.183 default.py:280(__init__)\n        1    0.000    0.000    0.183    0.183 _config.py:23(create_ssl_context)\n        1    0.000    0.000    0.179    0.179 ssl.py:682(create_default_context)\n        1    0.178    0.178    0.178    0.178 {method 'load_verify_locations' of '_ssl._SSLContext' objects}\n        1    0.027    0.027    0.132    0.132 spans.py:11(materialize_spans)\n     49/3    0.000    0.000    0.120    0.040 <frozen importlib._bootstrap>:1349(_find_and_load)\n     48/2    0.000    0.000    0.120    0.060 <frozen importlib._bootstrap>:1304(_find_and_load_unlocked)\n     43/3    0.000    0.000    0.118    0.039 <frozen importlib._bootstrap>:911(_load_unlocked)\n     39/3    0.000    0.000    0.118    0.039 <frozen importlib._bootstrap_external>:993(exec_module)\n        7    0.002    0.000    0.117    0.017 __init__.py:1(<module>)\n    115/5    0.000    0.000    0.117    0.023 <frozen importlib._bootstrap>:480(_call_with_frames_removed)\n     48/3    0.002    0.000    0.116    0.039 {built-in method builtins.exec}\n        1    0.000    0.000    0.113    0.113 runtime.py:1(<module>)\n    22/12    0.000    0.000    0.084    0.007 {built-in method builtins.__import__}\n    24/12    0.000    0.000    0.077    0.006 <frozen importlib._bootstrap>:1390(_handle_fromlist)\n\n\n"
+}

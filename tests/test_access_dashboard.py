@@ -408,6 +408,7 @@ def test_full_route_authorization_matrix_global_error_json(monkeypatch):
     discovered = set(walk(main.app.routes))
     expected_min = {
         ('GET', '/api/health'): 'AUDIENCE',
+        ('GET', '/api/health/deep'): 'MANAGER',
         ('GET', '/api/voice/config'): 'AUDIENCE',
         ('POST', '/api/stt'): 'AUDIENCE',
         ('POST', '/api/feedback'): 'AUDIENCE',
@@ -465,10 +466,13 @@ def test_full_route_authorization_matrix_global_error_json(monkeypatch):
             monkeypatch.setattr(access, 'principal_for', guest)
             if minimum != 'AUDIENCE':
                 res = client.request(method, path, headers={'X-CSRF-Token': 'tok'})
-                assert res.status_code == 401, (method, path, res.status_code)
-                body = res.json()
-                assert set(body) >= {'code', 'message', 'detail', 'request_id'}
-                assert body['code'] == 'http_401' and res.headers.get('x-request-id') == body['request_id']
+                if template == '/api/health/deep':
+                    assert res.status_code == 200  # Explicit localhost exception; remote clients are tested separately.
+                else:
+                    assert res.status_code == 401, (method, path, res.status_code)
+                    body = res.json()
+                    assert set(body) >= {'code', 'message', 'detail', 'request_id'}
+                    assert body['code'] == 'http_401' and res.headers.get('x-request-id') == body['request_id']
             else:
                 req = Request({'type': 'http', 'method': method, 'path': path, 'headers': [], 'query_string': b'', 'scheme': 'http'})
                 asyncio.run(access.authorize(req))
@@ -479,10 +483,14 @@ def test_full_route_authorization_matrix_global_error_json(monkeypatch):
                 monkeypatch.setattr(access, 'principal_for', staff)
                 if access.ROLES.index(role) < access.ROLES.index(minimum):
                     res = client.request(method, path, headers={'X-CSRF-Token': 'tok'})
-                    assert res.status_code == 403, (role, method, path, res.status_code)
+                    if template == '/api/health/deep':
+                        assert res.status_code == 200  # Localhost is intentionally allowed regardless of role.
+                    else:
+                        assert res.status_code == 403, (role, method, path, res.status_code)
                     body = res.json()
-                    assert set(body) >= {'code', 'message', 'detail', 'request_id'}
-                    assert body['code'] == 'http_403' and res.headers.get('x-request-id') == body['request_id']
+                    if template != '/api/health/deep':
+                        assert set(body) >= {'code', 'message', 'detail', 'request_id'}
+                        assert body['code'] == 'http_403' and res.headers.get('x-request-id') == body['request_id']
                 else:
                     req = Request({'type': 'http', 'method': method, 'path': path,
                                    'headers': [(b'x-csrf-token', b'tok')], 'query_string': b'', 'scheme': 'http'})

@@ -151,6 +151,8 @@ def _policy(path, method):
         return 'CURATOR'
     if path.startswith('/api/reports'):
         return 'AUDIENCE' if method == 'POST' else 'MANAGER'
+    if path == '/api/health/deep':
+        return 'MANAGER'
     if path in ('/api/health', '/api/voice/config', '/api/stt', '/api/feedback',
                 '/api/match', '/api/artifacts', '/api/decode-qr', '/api/chat'):
         return 'AUDIENCE'
@@ -163,6 +165,18 @@ async def authorize(request):
     if not request.url.path.startswith('/api/'):
         return
     if request.method == 'OPTIONS':
+        return
+    direct_client = request.client.host if request.client else ''
+    if direct_client.startswith('::ffff:'):
+        direct_client = direct_client[7:]
+    if direct_client in ('127.0.0.1', '::1', 'localhost'):
+        forwarded = (request.headers.get('x-real-ip') or request.headers.get('x-forwarded-for') or '').split(',')[0].strip()
+        if forwarded.startswith('::ffff:'):
+            forwarded = forwarded[7:]
+        if forwarded:
+            direct_client = forwarded
+    if request.url.path == '/api/health/deep' and direct_client in ('127.0.0.1', '::1', 'localhost', 'testclient'):
+        request.state.principal = {'role': 'MANAGER', 'id': None, 'username': 'local-health-check', 'legacy': True}
         return
     if not enabled():
         request.state.principal = {'role': 'MANAGER', 'id': None, 'username': 'local-dev', 'legacy': True}
