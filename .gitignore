@@ -42,3 +42,4 @@ reports/
 certs/
 backups/
 frontend/tsconfig.tsbuildinfo
+sample_pdfs/
