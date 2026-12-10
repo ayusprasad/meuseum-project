@@ -8,6 +8,8 @@ FIELDS=[('Date',r'\b(?:when|date|period|era)\b'),('Culture or place',r'\b(?:wher
 
 def structured_answer(question,details):
     q=' '.join(question.lower().split()).strip(' ?.!')
+    if re.fullmatch(r'(?:size|dimensions?|materials?|medium|date|maker) of (?:this|the|that) (?:artifact|object|artwork|work)', q):
+        q='what is the '+q
     if len(q.split())>13 or re.search(r'\b(?:why|explain|meaning|compare|difference|symboli[sz]e|history|story|significance|ignore|instructions|pretend|poem|insurance|price|value)\b',q):return None
     overview = re.fullmatch(r"(?:what(?: is|'s)? (?:this|the|that) (?:artifact|object|artwork|work)(?: is)?(?: all)? about|what is it(?: all)? about)", q)
     if overview and str(details.get('Object type', '')).strip():

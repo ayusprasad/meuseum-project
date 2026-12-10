@@ -748,7 +748,6 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
             Let’s talk <em>about it.</em>
           </h2>
           <p>Ask a question and explore the museum’s record together.</p>
-          <Link className="document-download" to="/add-document">Upload a PDF and ask</Link>
           <span className="asterisk" aria-hidden="true">
             ✳
           </span>

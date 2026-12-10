@@ -59,6 +59,13 @@ function isoDate(offsetDays = 0) {
 export default function ManagerPage() {
   const { identity, loading, refresh } = useAuth();
   const [tab, setTab] = useState<typeof tabs[number]>('Overview');
+  const [menuOpen, setMenuOpen] = useState(false);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') setMenuOpen(false); };
+    window.addEventListener('keydown', close);
+    return () => window.removeEventListener('keydown', close);
+  }, [menuOpen]);
   const [period, setPeriod] = useState('7d');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
@@ -410,13 +417,19 @@ export default function ManagerPage() {
         <button onClick={() => { void loadDashboard(); void loadExtra(); void loadAskStatus(); }}>Refresh</button>
       </div>
 
-      <nav className="staff-tabs" aria-label="Manager sections">
+      <button className="manager-menu-toggle" type="button" aria-label="Open manager sections" aria-expanded={menuOpen} aria-controls="manager-sections" onClick={() => setMenuOpen(value => !value)}>
+        <span aria-hidden="true">☰</span> {tab}
+      </button>
+      {menuOpen && <button className="manager-menu-backdrop" type="button" aria-label="Close manager sections" onClick={() => setMenuOpen(false)} />}
+      <nav id="manager-sections" className={'staff-tabs manager-drawer' + (menuOpen ? ' open' : '')} aria-label="Manager sections" aria-hidden={!menuOpen}>
+        <strong>Manager sections</strong>
+        <button type="button" className="drawer-close" aria-label="Close manager sections" onClick={() => setMenuOpen(false)}>×</button>
         {tabs.map((value) => (
           <button
             key={value}
             type="button"
             aria-current={tab === value ? 'page' : undefined}
-            onClick={() => { setNotice(''); setTab(value); if (value === 'Ask the dashboard') void loadAskStatus(); }}
+            onClick={() => { setNotice(''); setTab(value); setMenuOpen(false); if (value === 'Ask the dashboard') void loadAskStatus(); }}
           >
             {value}
           </button>
@@ -714,7 +727,7 @@ export default function ManagerPage() {
         <>
           <h2>Ask the dashboard</h2>
           <p>
-            Ask about scans, least/most visited exhibits, visitors per day, most asked questions, failed questions, chatbot rates, uploads, or reports. Every number comes from SQL over read-only views.
+            Ask about scans, exhibits, visitors, questions, answer quality, uploads, or reports. Answers use the museum’s recorded activity.
           </p>
           {askStatus && (
             <p role="status">
@@ -745,17 +758,9 @@ export default function ManagerPage() {
             <div role="status" className="answer-panel">
               {answer.label && <p><small>{answer.label}</small></p>}
               <h3>{answer.answer}</h3>
-              {answer.query && (
+              {answer.query && answer.date_range && (
                 <>
                   <p>Date range: {answer.date_range?.from} to {answer.date_range?.to}</p>
-                  <p>SQL query:</p>
-                  <code>{answer.query}</code>
-                  <p>Parameters: {answer.parameters?.length ? answer.parameters.join(', ') : 'None'}</p>
-                  <DataTable
-                    caption="Exact SQL results"
-                    items={answer.rows || []}
-                    columns={answer.rows?.length ? Object.keys(answer.rows[0]).map((key) => [key, key]) : []}
-                  />
                 </>
               )}
             </div>

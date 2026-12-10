@@ -50,6 +50,15 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 .staff-tabs { display: flex; gap: 8px; overflow-x: auto; border-bottom: 1px solid var(--line); padding: 16px 0; }
 .staff-tabs button { white-space: nowrap; }
 .staff-tabs [aria-current="page"] { color: #fff; background: var(--accent); }
+.manager-menu-toggle { display: inline-flex; align-items: center; gap: 12px; margin: 16px 0; }
+.manager-menu-toggle span { font-size: 24px; line-height: 1; }
+.manager-menu-backdrop { position: fixed; inset: 0; z-index: 29; background: rgba(0,0,0,.48) !important; border: 0 !important; }
+.manager-drawer { position: fixed; z-index: 30; top: 0; left: 0; bottom: 0; width: min(320px, 88vw); padding: 26px 18px; background: var(--card); box-shadow: 8px 0 30px rgba(0,0,0,.22); display: flex; flex-direction: column; align-items: stretch; gap: 10px; overflow-y: auto; transform: translateX(-105%); transition: transform .2s ease; }
+.manager-drawer.open { transform: translateX(0); }
+.manager-drawer:not(.open) { visibility: hidden; }
+.manager-drawer strong { padding: 8px 56px 12px 8px; font-family: Georgia, serif; font-size: 24px; }
+.manager-drawer .drawer-close { position: absolute; right: 16px; top: 24px; font-size: 26px; line-height: 1; }
+.manager-drawer button:not(.drawer-close) { width: 100%; text-align: left; }
 .staff-filters { margin: 22px 0; }
 .staff-page h2 { font-family: Georgia, serif; font-size: 27px; margin: 34px 0 12px; }
 .metric-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 22px 0; }

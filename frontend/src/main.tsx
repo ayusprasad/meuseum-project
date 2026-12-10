@@ -3,13 +3,13 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth';
 import { ErrorBoundary } from './ErrorBoundary';
+import CollectionPage from './CollectionPage';
 import './style.css';
 
 const ScanPage = lazy(() => import('./ScanPage'));
 const LoginPage = lazy(() => import('./LoginPage'));
 const ArtifactPage = lazy(() => import('./ArtifactPage'));
 const AddDocumentPage = lazy(() => import('./AddDocumentPage'));
-const CollectionPage = lazy(() => import('./CollectionPage'));
 const CuratorPage = lazy(() => import('./CuratorPage'));
 const ManagerPage = lazy(() => import('./ManagerPage'));
 const ReportPage = lazy(() => import('./ReportPage'));

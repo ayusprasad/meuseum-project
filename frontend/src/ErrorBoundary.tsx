@@ -6,9 +6,10 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   state: State = { hasError: false, message: '' };
 
   static getDerivedStateFromError(error: unknown): State {
+    const chunkFailure = error instanceof Error && /dynamically imported module|failed to fetch.*module/i.test(error.message);
     return {
       hasError: true,
-      message: error instanceof Error ? error.message : 'Something unexpected went wrong.',
+      message: chunkFailure ? 'This page did not finish loading. Check the connection and reload it.' : error instanceof Error ? error.message : 'Something unexpected went wrong.',
     };
   }
 
@@ -29,7 +30,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
           <button
             type="button"
             className="button dark"
-            onClick={() => this.setState({ hasError: false, message: '' })}
+            onClick={() => this.state.message.includes('did not finish loading') ? window.location.reload() : this.setState({ hasError: false, message: '' })}
           >
             Try again
           </button>

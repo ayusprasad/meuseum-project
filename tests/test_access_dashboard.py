@@ -281,6 +281,10 @@ def test_dashboard_validator_and_seeded_intents_exact_sql(tmp_path, monkeypatch)
     q_about = asyncio.run(dashboard.ask_dashboard(dashboard.DashboardQuestion(question='What did people ask about Emerald Bowl?'), req))
     assert 'DROP TABLE users' in q_about['rows'][0]['question']
 
+    q_count = asyncio.run(dashboard.ask_dashboard(dashboard.DashboardQuestion(question='How many questions were asked from Emerald Bowl?'), req))
+    assert q_count['answer_source'] == 'sql' and q_count['rows'][0]['question_count'] >= 1
+    assert 'Emerald Bowl' in q_count['answer']
+
     q_fail = asyncio.run(dashboard.ask_dashboard(dashboard.DashboardQuestion(question='How many failed questions or thumbs-down today?'), req))
     assert len(q_fail['rows']) == 2
 

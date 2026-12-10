@@ -3,7 +3,8 @@ from pathlib import Path
 import pytest
 from PIL import Image
 from fastapi.testclient import TestClient
-from backend.app.main import app, limits
+from backend.app.main import app, limits, state
+from backend.app import config
 from backend.app.qr.util import normalize, match, decode_image
 from backend.app.rag.grade import classify
 from backend.app.rag.crag import plan, groundedness
@@ -73,14 +74,18 @@ def client():
         config.MYSQL_ENABLED = previous
 
 def test_api_and_sample_qrs(client):
-    db=sqlite3.connect(ROOT/'data/museum.db')
+    db=sqlite3.connect(config.DATA/'museum.db')
     for ident,payload in db.execute('SELECT id,payload FROM artifacts'):
         limits.clear()
         response=client.post('/api/match',json={'payload':payload})
-        assert response.status_code==200 and response.json()['artifact_id']==ident
-        artifact=client.get('/api/artifacts/'+ident)
-        assert artifact.status_code==200 and artifact.json()['name']
-        assert client.get(artifact.json()['image_url']).status_code==200
+        if ident in state['records']:
+            assert response.status_code==200 and response.json()['artifact_id']==ident
+            artifact=client.get('/api/artifacts/'+ident)
+            assert artifact.status_code==200 and artifact.json()['name']
+            assert client.get(artifact.json()['image_url']).status_code==200
+        else:
+            assert response.status_code==404  # Unpublished records must not be scannable.
+            assert client.get('/api/artifacts/'+ident).status_code==404
     for p in (ROOT/'sample_data').glob('*.pdf'):
         limits.clear()
         ident=p.stem.split('_')[0]; qr=ROOT/'data/qrs'/f'{ident}.png'

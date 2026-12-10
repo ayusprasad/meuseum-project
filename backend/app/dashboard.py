@@ -774,6 +774,18 @@ def _build_plan(intent: str, question: str, catalog: list[dict], *, date_range_o
         )
         return 'top_questions', stmt, dr, {'artifact': artifact}
 
+    if intent == 'question_count_artifact':
+        artifact = artifact_override or _match_artifact(question, catalog)
+        if not artifact:
+            return None
+        start_d, end_d, dr = date_range_override or _extract_date_range(q)
+        stmt = _bounded_limit(
+            select(func.count(v_q.c.id).label('question_count'))
+            .where(v_q.c.artifact_id == artifact['id'], *_date_bounds(v_q.c.created_at, start_d, end_d)),
+            1,
+        )
+        return 'question_count_artifact', stmt, dr, {'artifact': artifact}
+
     if intent == 'questions_about':
         artifact = artifact_override or _match_artifact(question, catalog)
         if not artifact:
@@ -895,6 +907,10 @@ def _ask_plan(question: str, catalog: list[dict]):
         return _build_plan('least_scanned' if has_least_kw else 'most_scanned', question, catalog)
 
     if has_question_kw:
+        artifact = _match_artifact(question, catalog)
+        if artifact and not has_failed_kw:
+            count_requested = any(k in q for k in ('how many', 'count', 'number of', 'total'))
+            return _build_plan('question_count_artifact' if count_requested else 'questions_about', question, catalog, artifact_override=artifact)
         if ('what did' in q or 'questions about' in q or 'asked about' in q) and not has_most_kw:
             plan = _build_plan('questions_about', question, catalog)
             if plan:
@@ -1038,6 +1054,10 @@ def _format_sql_answer(kind: str, result_rows: list[dict], date_range: dict[str,
         if not result_rows:
             return f"No questions recorded yet for {artifact['title']} ({artifact['id']}) ({dr_label})."
         return f"{len(result_rows)} recorded question(s) found for {artifact['title']} ({artifact['id']})."
+
+    if kind == 'question_count_artifact':
+        count = int(result_rows[0]['question_count']) if result_rows else 0
+        return f"{count} question(s) recorded for {artifact['title']} ({artifact['id']}) ({dr_label})."
 
     if kind == 'failed_questions':
         if not result_rows:

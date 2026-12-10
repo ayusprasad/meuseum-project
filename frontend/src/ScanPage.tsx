@@ -18,7 +18,6 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
   const navigate = useNavigate();
   const video = useRef<HTMLVideoElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const pasteInputRef = useRef<HTMLInputElement>(null);
   const busy = useRef(false);
   const lastScan = useRef<{ payload: string; at: number }>({ payload: '', at: 0 });
   const streamRef = useRef<MediaStream | null>(null);
@@ -33,7 +32,6 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
   const [cameraError, setCameraError] = useState('');
   const [resumeRequired, setResumeRequired] = useState(false);
   const [drag, setDrag] = useState(false);
-  const [qrText, setQrText] = useState('');
 
   function stopCamera(updateUi = true, nextStatus?: string) {
     attemptRef.current += 1;
@@ -69,7 +67,7 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
       return 'The camera is in use by another app or tab. Close it and try again, or upload or paste a QR image below.';
     }
     if (name === 'SecurityError') {
-      return 'Camera access was blocked by browser security settings. Allow camera permissions or open the HTTPS address, or upload or paste a QR image below.';
+      return 'Camera access needs localhost or HTTPS. Open the HTTPS address from serve_lan.ps1, or upload a QR image.';
     }
     return 'We couldn’t start the camera. Check your browser and try again, or upload or paste a QR image below.';
   }
@@ -84,7 +82,7 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
     setResumeRequired(false);
     setStatus('Requesting camera access…');
     if (!window.isSecureContext && !['localhost', '127.0.0.1', '::1', '[::1]'].includes(window.location.hostname)) {
-      setCameraError('Camera access requires localhost or HTTPS (browsers block the camera on plain http:// LAN URLs). Open the HTTPS address from scripts\\serve_lan.ps1, or upload or paste a QR image below.');
+      setCameraError('Camera access requires localhost or HTTPS. This LAN address uses HTTP; open the HTTPS address from scripts\\serve_lan.ps1 or upload a QR image.');
       setStarting(false);
       startingRef.current = false;
       return;
@@ -184,7 +182,7 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
     }
     const cleaned = payload.trim();
     if (!cleaned) {
-      setStatus('Enter or paste a QR URL or artifact ID.');
+      setStatus('Scan or upload a QR image.');
       return;
     }
     const now = Date.now();
@@ -315,10 +313,6 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
         void decodeFile(image, 'paste');
         return;
       }
-      const tag = (document.activeElement?.tagName || '').toLowerCase();
-      if (tag === 'input' || tag === 'textarea') return;
-      const text = e.clipboardData?.getData('text')?.trim();
-      if (text) void matched(text, 'paste');
     };
 
     document.addEventListener('visibilitychange', onVisibility);
@@ -351,10 +345,8 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
           <br />
           <em>has a story.</em>
         </h1>
-        <p>Look closer, discover more. Tap Scan QR code to open the camera, or upload or paste a QR image to uncover an artifact’s story.</p>
+        <p>Look closer, discover more. Scan or upload a QR image to uncover an artifact’s story.</p>
         <Link className="document-download" to="/collection">Browse the collection</Link>
-        <br />
-        <Link className="document-download" to="/add-document">Upload a PDF and ask</Link>
         <div className="steps">
           <div>
             <b>01</b>
@@ -415,9 +407,6 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
             <button type="button" onClick={() => fileRef.current?.click()}>
               Upload photo of QR
             </button>
-            <button type="button" onClick={() => pasteInputRef.current?.focus()}>
-              Paste QR text
-            </button>
           </div>
         )}
         <button
@@ -461,25 +450,6 @@ export default function ScanPage({ onBackendState }: { onBackendState?: (ok: boo
           }}
         />
         <p className="upload-hint">or drag and drop an image · paste with Ctrl+V</p>
-        <form
-          className="scan-paste"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (qrText.trim()) void matched(qrText, 'paste');
-          }}
-        >
-          <label htmlFor="qr-text-input">Or paste a QR link or artifact ID</label>
-          <div className="scan-paste-row">
-            <input
-              id="qr-text-input"
-              ref={pasteInputRef}
-              value={qrText}
-              onChange={(e) => setQrText(e.target.value)}
-              placeholder="e.g. CMA-101358 or https://…/artifact/UPL-000009"
-            />
-            <button type="submit">Open</button>
-          </div>
-        </form>
       </section>
       <div className="scan-bottom">
         <span>AN OPEN INVITATION TO DISCOVER</span>
