@@ -4,6 +4,8 @@ import { SupportedText } from './safeText';
 import { EvaluationLine } from './EvaluationLine';
 import { useSpeaker, useVoiceCapture } from './voice';
 import { apiFetch } from './auth';
+import { Dialog } from './components/ui';
+import './artifact.css';
 
 export type Artifact = {
   id: string;
@@ -97,21 +99,21 @@ export type Message = {
 };
 
 function FeedbackButtons({ qaId }: { qaId: string }) {
-  const [sent, setSent] = useState(false);
+  const [rating, setRating] = useState<-1 | 1 | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  async function submit(rating: -1 | 1) {
-    if (busy || sent) return;
+  async function submit(ratingValue: -1 | 1) {
+    if (busy || rating !== null) return;
     setBusy(true);
     setError('');
     try {
       const response = await apiFetch('/api/feedback', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ qa_id: qaId, rating }),
+        body: JSON.stringify({ qa_id: qaId, rating: ratingValue }),
       });
       if (!response.ok) throw new Error('Feedback was not saved');
-      setSent(true);
+      setRating(ratingValue);
     } catch {
       setError('Could not save your rating. Please try again.');
     } finally {
@@ -120,10 +122,9 @@ function FeedbackButtons({ qaId }: { qaId: string }) {
   }
   return (
     <div className="answer-feedback" role="group" aria-label="Rate this answer">
-      {sent ? <span>Thanks for your feedback.</span> : <>
-        <button type="button" aria-label="Mark answer helpful" disabled={busy} onClick={() => void submit(1)}>👍</button>
-        <button type="button" aria-label="Mark answer not helpful" disabled={busy} onClick={() => void submit(-1)}>👎</button>
-      </>}
+      <button type="button" aria-label="Mark answer helpful" aria-pressed={rating === 1} disabled={busy || rating !== null} onClick={() => void submit(1)}>👍</button>
+      <button type="button" aria-label="Mark answer not helpful" aria-pressed={rating === -1} disabled={busy || rating !== null} onClick={() => void submit(-1)}>👎</button>
+      {rating !== null && <span role="status">Thanks for your feedback.</span>}
       {error && <span role="alert">{error}</span>}
     </div>
   );
@@ -156,18 +157,14 @@ function sourceDomain(raw: string) {
   }
 }
 
-function providerLabel(provider: string) {
-  const labels: Record<string, string> = {
-    openai: 'OpenAI web search',
-    tavily: 'Tavily Search',
-    tavily_keyless: 'Tavily keyless search',
-    wikipedia: 'Wikipedia (keyless)',
-    ddgs: 'DuckDuckGo search',
-    brave: 'Brave Search',
-    cache: 'cached web source',
-    disabled: 'disabled',
-  };
-  return labels[provider] || provider;
+function starterQuestions(item: Artifact) {
+  const questions: string[] = [];
+  const fields = Object.keys(item.details || {});
+  if (fields.some((field) => /maker|artist|creator|author/i.test(field))) questions.push('Who made this object?');
+  if (fields.some((field) => /date|period|year/i.test(field))) questions.push('What date does the museum record give?');
+  if (fields.some((field) => /material|technique/i.test(field))) questions.push('What materials are listed for this object?');
+  if (fields.some((field) => /culture|place|origin|region/i.test(field))) questions.push('What place or culture is listed?');
+  return [...new Set([...questions, ...(item.suggested_questions || [])])].slice(0, 4);
 }
 
 function WebSourceLinks({ urls }: { urls: string[] }) {
@@ -193,67 +190,31 @@ function ScorePanel({ message }: { message: Message }) {
   const webUrls = webAnswer ? (message.pipeline?.web.urls || scores?.sources?.web || []) : [];
   if (message.error || message.stopped || !scores || scores.status === 'unavailable')
     return <><EvaluationLine message={message} />{!message.error && !message.stopped && <WebSourceLinks urls={webUrls} />}</>;
-  const declined = scores.refusal?.refused;
-  const reason: Record<string, string> = {
-    not_in_records: 'not found in museum records',
-    off_topic: 'outside the scope of this guide',
-    no_web_results: 'no web results found',
-    web_unreachable: 'web search unavailable',
-    low_confidence: 'evidence could not be verified',
-  };
   return (
     <div className="answer-check">
       <EvaluationLine message={message} />
-      {declined && <div className="declined">Declined: {reason[scores.refusal?.reason_code || ''] || 'not found in museum records'}</div>}
       <div className="score-sources" aria-label="Answer sources">
         {Boolean(webUrls.length) && (
           <span className="source-badge internet-badge">
             Internet · {webUrls.length} {webUrls.length === 1 ? 'source' : 'sources'}
           </span>
         )}
-        {scores.sources?.structured && <span className="source-badge">Structured record</span>}
+        {!webAnswer && scores.sources?.structured && <span className="source-badge">Museum details</span>}
         {!webAnswer && scores.sources?.museum.map((p) => (
           <span className="source-badge" key={p}>
             Museum records p.{p}
           </span>
         ))}
-        {scores.sources?.roamed?.map((source) => (
+        {!webAnswer && scores.sources?.roamed?.map((source) => (
           <span className="source-badge" key={`${source.artifact_id}:${source.page}`}>
             {source.title} ({source.artifact_id}) p.{source.page}
           </span>
         ))}
       </div>
       <WebSourceLinks urls={webUrls} />
-      {!declined && (scores.hallucination_check === 'Review needed' || scores.hallucination_check === 'Likely unsupported') && (
+      {!scores.refusal?.refused && (scores.hallucination_check === 'Review needed' || scores.hallucination_check === 'Likely unsupported') && (
         <div className="verify-note">Verify with museum staff</div>
       )}
-      <details className="check-details">
-        <summary>How was this checked?</summary>
-        <div className="check-body">
-          <p>
-            Method:{' '}
-            {scores.method === 'evidence_support_v2' ? 'normalized evidence, entity, number, date, and relation checks; semantic models are tie-breakers only' : scores.method}.{' '}
-            {scores.calibrated ? 'Estimated accuracy is monotonic-calibrated on the stored evaluation labels, not human verified.' : 'Estimated accuracy is N/A because required inputs are unavailable.'}
-          </p>
-          {message.pipeline && <p>Path: {message.pipeline.path.replace(/_/g, ' ')}</p>}
-          {message.pipeline?.web.provider && (
-            <p>
-              {message.pipeline.web.provider_message || `Internet provider: ${providerLabel(message.pipeline.web.provider)}`}
-            </p>
-          )}
-          {(scores.sentence_support || []).map((s, i) => (
-            <div className="sentence-check" key={i}>
-              <b>{s.supported ? '✓ Supported' : '✕ Not supported'}</b>
-              <span>{s.sentence}</span>
-            </div>
-          ))}
-          {(message.pipeline?.integrity.checks || []).map((c, i) => (
-            <div className="pipeline-check" key={i}>
-              {c.ok ? '✓ Passed' : '✕ Failed'}: {c.name.replace(/_/g, ' ')}
-            </div>
-          ))}
-        </div>
-      </details>
     </div>
   );
 }
@@ -264,6 +225,11 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
   const [item, setItem] = useState<Artifact | null>(null);
   const [error, setError] = useState('');
   const [imgBroken, setImgBroken] = useState(false);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [storyExpanded, setStoryExpanded] = useState(false);
+  const [detailsExpanded, setDetailsExpanded] = useState(false);
+  const [liveAnnouncement, setLiveAnnouncement] = useState('');
+  const [connection, setConnection] = useState<'checking' | 'online' | 'offline'>('checking');
   const [messages, setMessages] = useState<Message[]>([]);
   const [question, setQuestion] = useState('');
   const [loading, setLoading] = useState(false);
@@ -293,12 +259,39 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
 
   const speaker = useSpeaker(language);
 
+  function reportBackendState(ok: boolean) {
+    setConnection(ok ? 'online' : 'offline');
+    onBackendState?.(ok);
+  }
+
   useEffect(() => {
     let active = true;
-    fetch('/api/health').then((response) => response.json()).then((health) => {
-      if (active) { setQaLoggingEnabled(Boolean(health.qa_logging_enabled)); setRoamingRag(Boolean(health.roaming_rag)); }
-    }).catch(() => {});
-    return () => { active = false; };
+    const check = async () => {
+      try {
+        const response = await fetch('/api/health', { cache: 'no-store' });
+        if (!response.ok) throw new Error('Guide unavailable');
+        const health = await response.json();
+        if (active) {
+          setConnection('online');
+          setQaLoggingEnabled(Boolean(health.qa_logging_enabled));
+          setRoamingRag(Boolean(health.roaming_rag));
+        }
+      } catch {
+        if (active) setConnection('offline');
+      }
+    };
+    const onOffline = () => setConnection('offline');
+    const onOnline = () => void check();
+    void check();
+    const interval = window.setInterval(() => void check(), 30000);
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
+    };
   }, []);
   const voice = useVoiceCapture({
     language,
@@ -349,7 +342,7 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
       fetch('/api/artifacts/' + encodeURIComponent(id || '') + (fromScan && attempt === 0 ? '?via=scan' : ''), { signal: ctrl.signal })
         .then(async (r) => {
           // Any HTTP response proves that the API process answered; classify endpoint errors locally.
-          onBackendState?.(true);
+          reportBackendState(true);
           let payload: { message?: string } = {};
           if (!r.ok) {
             try { payload = await r.json(); } catch {}
@@ -379,10 +372,10 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
         .catch((e) => {
           if (!active || seq !== artifactSeq.current) return;
           if (e instanceof Error && e.name === 'AbortError') {
-            onBackendState?.(false);
+            reportBackendState(false);
             setError('Artifact loading timed out. Please try again.');
           } else if (e instanceof TypeError) {
-            onBackendState?.(false);
+            reportBackendState(false);
             setError('Could not load this artifact. Check the connection and try again.');
           } else {
             const msg = e instanceof Error ? e.message : 'This artifact could not be found.';
@@ -463,6 +456,7 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
     if (!q || askingLock.current || loading || !item) return;
     askingLock.current = true;
     userStopped.current = false;
+    setLiveAnnouncement('');
     voice.cancel();
     speaker.stop();
     setLast(q);
@@ -524,7 +518,7 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
         signal: ctrl.signal,
       });
       if (!res.ok || !res.body) {
-        if (res.status >= 500 || res.status === 503 || res.status === 504) onBackendState?.(false);
+        if (res.status >= 500 || res.status === 503 || res.status === 504) reportBackendState(false);
         let msg = 'Could not start an answer.';
         try {
           const payload = await res.json();
@@ -532,7 +526,7 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
         } catch {}
         throw new Error(msg);
       }
-      onBackendState?.(true);
+      reportBackendState(true);
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
@@ -579,6 +573,7 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
             );
           } else if (kind === 'done') {
             answerDone = true;
+            if (scoresReceived) setLiveAnnouncement('Answer ready. Source check complete.');
             setMessages((m) =>
               m.map((v) =>
                 v.id === answerId
@@ -593,6 +588,7 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
             }
           } else if (kind === 'scores') {
             scoresReceived = true;
+            if (answerDone) setLiveAnnouncement('Answer ready. Source check complete.');
             setMessages((m) => m.map((v) => (v.id === answerId ? { ...v, scores: value, checking: false } : v)));
             if (
               fromVoice &&
@@ -618,8 +614,10 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
         setMessages((m) => m.map((v) => v.id === answerId
           ? { ...v, checking: false, scores: { status: 'unavailable', reason: 'missing_scores_event' } }
           : v));
+        setLiveAnnouncement('Answer ready. The source check is unavailable.');
       }
     } catch (e) {
+      setLiveAnnouncement(userStopped.current ? 'Answer stopped.' : 'The answer could not be completed. You can try again.');
       if (userStopped.current) {
         setMessages((m) =>
           m.map((v) =>
@@ -635,7 +633,7 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
           )
         );
       } else {
-        if (e instanceof TypeError) onBackendState?.(false);
+        if (e instanceof TypeError) reportBackendState(false);
         const errText =
           e instanceof Error && e.name === 'AbortError'
             ? 'The answer timed out. Please try again.'
@@ -667,6 +665,12 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
   }
 
   if (!item) return <div className="skeleton" aria-label="Loading artifact" role="status" />;
+
+  const detailEntries = Object.entries(item.details || {});
+  const visibleDetails = detailsExpanded ? detailEntries : detailEntries.slice(0, 8);
+  const questionStarters = starterQuestions(item);
+  // Short catalogue summaries can still exceed two lines on a phone.
+  const hasLongStory = item.summary.trim().length > 70;
 
   return (
     <div className="artifact-page">
@@ -700,14 +704,14 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
               Image temporarily unavailable
             </div>
           ) : (
-            <img
-              src={item.image_url}
-              alt={item.name}
-              width={460}
-              height={460}
-              decoding="async"
-              onError={() => setImgBroken(true)}
-            />
+            <button
+              className="visitor-image-open"
+              type="button"
+              aria-label={`View a larger image of ${item.name}`}
+              onClick={() => setLightboxOpen(true)}
+            >
+              <img src={item.image_url} alt={item.name} width={460} height={460} decoding="async" onError={() => setImgBroken(true)} />
+            </button>
           )}
           <span>THE COLLECTION &nbsp; / &nbsp; {item.id}</span>
         </div>
@@ -715,15 +719,19 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
           <div className="eyebrow small">THE DETAILS</div>
           <h2>A closer look.</h2>
           <dl>
-            {Object.entries(item.details)
-              .slice(0, 8)
-              .map(([k, v]) => (
+            {visibleDetails.map(([k, v]) => (
                 <div key={k}>
                   <dt>{k}</dt>
                   <dd>{v}</dd>
                 </div>
               ))}
           </dl>
+          {detailEntries.length > 8 && <button
+            className="visitor-text-toggle"
+            type="button"
+            aria-expanded={detailsExpanded}
+            onClick={() => setDetailsExpanded((value) => !value)}
+          >{detailsExpanded ? 'Show fewer details' : 'Show all details'}</button>}
           <div className="qr-meta">
             <img src={item.qr_url} alt="Artifact QR code" width={68} height={68} loading="lazy" decoding="async" />
             <div>
@@ -738,8 +746,20 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
         {item.source === 'uploaded' && <p className="community-badge">Community-added{item.uploaded_at ? ' · ' + new Date(item.uploaded_at * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' }) : ''}</p>}
         {item.pdf_url && <a className="document-download" href={item.pdf_url} download>Download source PDF</a>}
         <div className="eyebrow small">THE STORY IN BRIEF</div>
-        <p>{item.summary}</p>
+        <p className={storyExpanded ? 'story-copy is-expanded' : 'story-copy'}>{item.summary}</p>
+        {hasLongStory && <button
+          className="visitor-text-toggle"
+          type="button"
+          aria-expanded={storyExpanded}
+          onClick={() => setStoryExpanded((value) => !value)}
+        >{storyExpanded ? 'Show less' : 'Read full story'}</button>}
       </section>
+
+      <Dialog open={lightboxOpen} onClose={() => setLightboxOpen(false)} label={`Larger image of ${item.name}`} className="visitor-lightbox">
+        <button type="button" className="visitor-lightbox-close" aria-label="Close larger image" onClick={() => setLightboxOpen(false)}>Close</button>
+        <img src={item.image_url} alt={item.name} />
+        <p>{item.name}</p>
+      </Dialog>
 
       <section className="chat" id="chat">
         <div className="chat-intro">
@@ -763,10 +783,12 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
                 <small>Here to help you explore</small>
               </span>
             </div>
-            <span className="online">● ONLINE</span>
+            <span className={`online visitor-connection visitor-connection-${connection}`} role="status">
+              <span aria-hidden="true">●</span> {connection === 'checking' ? 'CHECKING' : connection === 'online' ? 'ONLINE' : 'OFFLINE'}
+            </span>
           </div>
 
-          <div className="messages" aria-live="polite">
+          <div className="messages">
             <div className="bubble assistant">
               Hello! What would you like to know about {item.name}?
               {speakerControls('greeting', `Hello! What would you like to know about ${item.name}?`, true)}
@@ -816,11 +838,11 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
             <div ref={end} />
           </div>
 
-          {messages.length === 0 && (
+          {messages.length === 0 && questionStarters.length > 0 && (
             <div className="suggestions">
-              {item.suggested_questions.map((q) => (
+              {questionStarters.map((q) => (
                 <button type="button" key={q} onClick={() => void ask(q)}>
-                  {q} ↗
+                  {q}
                 </button>
               ))}
             </div>
@@ -861,12 +883,6 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
               <select value={language} onChange={(e) => setLanguage(e.target.value)}>
                 <option value="en-IN">English (India)</option>
                 <option value="en-US">English (United States)</option>
-                <option value="hi-IN" disabled>
-                  Hindi — not verified
-                </option>
-                <option value="bn-IN" disabled>
-                  Bengali — not verified
-                </option>
               </select>
             </label>
             <p className="voice-privacy">
@@ -916,23 +932,17 @@ export default function ArtifactPage({ onBackendState }: { onBackendState?: (ok:
             >
               {voice.listening ? '■' : <MicIcon />}
             </button>
-            {loading ? (
-              <button
-                type="button"
-                className="stop-button"
-                aria-label="Stop generating"
-                title="Stop generating"
-                onClick={stopGeneration}
-              >
-                ■
-              </button>
-            ) : (
-              <button type="submit" className="send-button" disabled={!question.trim()} aria-label="Send question">
-                ↑
-              </button>
-            )}
+            <button
+              type={loading ? 'button' : 'submit'}
+              className={loading ? 'send-button stop-button' : 'send-button'}
+              disabled={!loading && !question.trim()}
+              aria-label={loading ? 'Stop generating' : 'Send question'}
+              title={loading ? 'Stop generating' : 'Send question'}
+              onClick={loading ? stopGeneration : undefined}
+            >{loading ? '■' : '↑'}</button>
           </form>
 
+          <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">{liveAnnouncement}</span>
           <div className="voice-status" role="status" aria-live="polite">
             {voice.status}
           </div>

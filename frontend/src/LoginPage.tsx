@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { apiFetch, useAuth } from './auth';
+import './staff.css';
 
 export default function LoginPage({ setup = false, changePassword = false }: { setup?: boolean; changePassword?: boolean }) {
   const { identity, login, refresh } = useAuth();
@@ -42,8 +43,14 @@ export default function LoginPage({ setup = false, changePassword = false }: { s
         if (response.status === 401 && payload.message === 'Please sign in') await refresh();
         if (!response.ok) throw new Error(payload.message || 'Could not change password. Check your current password.');
         await refresh();
-        if (wasForced && identity) {
-          navigate(identity.role === 'MANAGER' ? '/manager' : identity.role === 'CURATOR' ? '/curator' : '/');
+        if (wasForced) {
+          const currentResponse = await apiFetch('/api/auth/me');
+          const currentIdentity = currentResponse.ok ? await currentResponse.json() : null;
+          if (!currentIdentity || currentIdentity.guest) {
+            navigate('/login', { replace: true });
+          } else {
+            navigate(currentIdentity.role === 'MANAGER' ? '/manager' : currentIdentity.role === 'CURATOR' ? '/curator' : '/', { replace: true });
+          }
         } else {
           setCurrent('');
           setNewPassword('');

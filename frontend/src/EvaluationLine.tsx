@@ -5,45 +5,74 @@ const percent = (value: number | null | undefined) =>
     ? `${Math.round(value)}%`
     : 'N/A';
 
-/** Display observations from the scores event; never invent successful checks. */
+function trustLabel(message: Message) {
+  const scores = message.scores;
+  if (message.error || message.stopped) return 'Answer incomplete';
+  if (!scores && message.checking) return 'Checking the answer';
+  if (!scores || scores.status === 'unavailable') return 'Source check unavailable';
+  if (scores.refusal?.refused) {
+    return scores.refusal.reason_code === 'not_in_records'
+      ? 'Not found in museum records'
+      : 'Could not verify an answer';
+  }
+  const unsupported = scores.unsupported_count ?? scores.sentence_support?.filter((sentence) => !sentence.supported).length ?? 0;
+  if (
+    message.pipeline?.integrity.passed === false ||
+    unsupported > 0 ||
+    scores.hallucination_check === 'Review needed' ||
+    scores.hallucination_check === 'Likely unsupported'
+  ) return 'Partly supported';
+  if (message.pipeline?.path === 'corrective_rag_web') {
+    return scores.hallucination_check === 'Passed' ? 'Backed by listed websites' : 'Partly supported';
+  }
+  if (message.pipeline?.integrity.passed === true && (scores.hallucination_check === 'Passed' || scores.sources?.structured)) {
+    return 'Backed by the museum record';
+  }
+  return 'Partly supported';
+}
+
+/** Show a plain evidence summary first; keep numeric checks and sentence notes in the disclosure. */
 export function EvaluationLine({ message }: { message: Message }) {
   if (!message.text) return null;
-  if (message.error || message.stopped) {
-    return <div className="score-unavailable" role="status">Evaluation unavailable: answer incomplete</div>;
-  }
   const scores = message.scores;
-  if (!scores) return message.checking ? <div className="score-pending" role="status">Checking answer…</div> : null;
-  const ready = scores.status === 'ready';
-  const refused = ready && scores.refusal?.refused;
-  const evaluated = ready && !refused;
-  const sentences = scores.sentence_support;
-  const supported = sentences?.filter(s => s.supported).length;
-  const unsupported = scores.unsupported_count ?? (sentences?.length ? sentences.filter(s => !s.supported).length : scores.unsupported_claims?.length);
+  const pending = !scores && message.checking;
+  const ready = scores?.status === 'ready';
+  const sentences = scores?.sentence_support || [];
+  const supported = scores?.supported_count ?? sentences.filter((sentence) => sentence.supported).length;
+  const scored = scores?.scored_sentence_count ?? sentences.length;
+  const unsupported = scores?.unsupported_count ?? (sentences.length ? sentences.filter((sentence) => !sentence.supported).length : scores?.unsupported_claims?.length);
   const integrity = message.pipeline?.integrity.passed;
-  const assessed = evaluated && typeof scores.faithfulness === 'number' && Boolean(scores.scored_sentence_count ?? sentences?.length);
-  const verdict = !ready ? 'Unavailable' : refused ? 'N/A' : scores.hallucination_check || (assessed ? ((unsupported ?? 0) ? 'Review needed' : 'Passed') : 'N/A');
-  const flagged = evaluated && (integrity === false || verdict === 'Review needed' || verdict === 'Likely unsupported' || (unsupported ?? 0) > 0);
-  const sourceNames = [
-    ...(scores.sources?.structured ? ['structured record'] : []),
-    ...((scores.sources?.museum || []).map((p) => `museum records p.${p}`)),
-    ...((scores.sources?.web || []).map((url) => { try { return new URL(url).hostname; } catch { return 'web source'; } })),
-  ];
-  const sourceLabel = sourceNames.length ? [...new Set(sourceNames)].join(', ') : 'available evidence';
-  const calibrationPath = scores.accuracy_features?.calibration_path?.replace(/_/g, ' ');
-  const accuracyTitle = scores.calibrated && scores.accuracy_features?.calibration_n
-    ? `Isotonic estimate from ${scores.accuracy_features.calibration_n} ${calibrationPath || 'pipeline'} evaluation answers; labels are automatic and this is not a guarantee.`
-    : 'N/A when the selected path does not have all calibration inputs; this estimate is not a guarantee.';
+  const label = trustLabel(message);
+  const tone = label === 'Backed by the museum record' || label === 'Backed by listed websites'
+    ? 'supported'
+    : label === 'Not found in museum records' || label === 'Could not verify an answer' || label === 'Answer incomplete'
+      ? 'caution'
+      : 'review';
+
   return (
-    <div className={`score-row${flagged ? ' score-review' : ''}`} role="region" aria-label="Answer evaluation" tabIndex={0}
-      title="Automatic evidence support checks are not a guarantee of factual accuracy. Scroll sideways to see all metrics on a small screen.">
-      <span>Faithfulness <strong>{evaluated ? percent(scores.faithfulness) : 'N/A'}</strong></span>
-      <span title={accuracyTitle}>Est. accuracy <strong>{evaluated ? percent(scores.estimated_accuracy) : 'N/A'}</strong></span>
-      <span title={`${supported ?? 0} of ${scores.scored_sentence_count ?? sentences?.length ?? 0} sentences are supported by ${sourceLabel}.`}>Supported sentences <strong>{evaluated && (scores.scored_sentence_count ?? sentences?.length) ? `${scores.supported_count ?? supported}/${scores.scored_sentence_count ?? sentences?.length}` : 'N/A'}</strong></span>
-      <span>Unsupported <strong>{evaluated && (scores.scored_sentence_count ?? sentences?.length) ? unsupported : 'N/A'}</strong></span>
-      <span>Integrity <strong>{integrity === true ? 'Passed' : integrity === false ? 'Failed' : 'Unknown'}</strong></span>
-      <span>Hallucination check <strong>{verdict}</strong></span>
-      {evaluated && (scores.filtered_unsupported_count ?? 0) > 0 && <span title="Unsupported claims were removed before the answer was shown.">Unsupported removed <strong>{scores.filtered_unsupported_count}</strong></span>}
-      {!ready && <span>Score unavailable</span>}
+    <div className={`score-row visitor-evaluation visitor-evaluation-${tone}`} role="region" aria-label="Answer evaluation">
+      <span className="visitor-trust-label">{label}</span>
+      {!message.error && !message.stopped && <>
+        <span className="visitor-inline-metric"><strong>Faithfulness</strong> {ready ? percent(scores?.faithfulness) : 'N/A'}</span>
+        <span className="visitor-inline-metric"><strong>Est. accuracy</strong> {ready ? percent(scores?.estimated_accuracy) : 'N/A'}</span>
+        <span className="visitor-inline-metric"><strong>Supported</strong> {ready && scored ? `${supported}/${scored}` : 'N/A'}</span>
+        <span className="visitor-inline-metric"><strong>Unsupported</strong> {ready && scored ? unsupported ?? 0 : 'N/A'}</span>
+        <span className="visitor-inline-metric"><strong>Integrity</strong> {integrity === true ? 'Passed' : integrity === false ? 'Failed' : 'N/A'}</span>
+        <span className="visitor-inline-metric"><strong>Hallucination check</strong> {ready ? scores?.hallucination_check || 'N/A' : 'N/A'}</span>
+      </>}
+      {!message.error && !message.stopped && !pending && <details className="check-details visitor-evidence">
+        <summary>How was this checked?</summary>
+        <div className="check-body">
+          <p>These automatic checks compare answer sentences with the sources shown. They can help you review an answer, but they do not guarantee that every detail is correct.</p>
+          {!ready && <p>The full source check is not available for this answer.</p>}
+          {sentences.length > 0 && <ul className="visitor-sentence-evidence">
+            {sentences.map((sentence, index) => <li key={`${index}-${sentence.sentence}`}>
+              <strong>{sentence.supported ? 'Found in the sources' : 'Not found in the sources'}</strong>
+              <span>{sentence.sentence}</span>
+            </li>)}
+          </ul>}
+        </div>
+      </details>}
     </div>
   );
 }

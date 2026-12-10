@@ -1,6 +1,7 @@
 import { FormEvent, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { apiFetch } from './auth';
+import './report.css';
 
 export default function ReportPage() {
   const [searchParams] = useSearchParams();
@@ -26,7 +27,7 @@ export default function ReportPage() {
     } catch { setStatus('Your report could not be saved. Please try again.'); }
     finally { setBusy(false); }
   }
-  return <section className="access-page"><Link to="/">← Return to scanner</Link><h1>Report a problem</h1>
+  return <section className="access-page visitor-report-page"><Link to="/">← Return to scanner</Link><h1>Report a problem</h1>
     <p>Tell museum staff what went wrong. Name and email are optional.</p>
     <form onSubmit={event => void submit(event)}>
       <label htmlFor="report-category">What happened?</label>
@@ -36,8 +37,8 @@ export default function ReportPage() {
       </select>
       <label htmlFor="report-message">Describe the problem</label>
       <textarea id="report-message" minLength={10} maxLength={4000} required value={message} onChange={e => setMessage(e.target.value)} />
-      <label htmlFor="report-name">Your name (optional)</label><input id="report-name" maxLength={160} value={name} onChange={e => setName(e.target.value)} />
-      <label htmlFor="report-email">Email for a reply (optional)</label><input id="report-email" type="email" maxLength={255} value={email} onChange={e => setEmail(e.target.value)} />
+      <label htmlFor="report-name">Your name (optional)</label><input id="report-name" name="name" autoComplete="name" maxLength={160} value={name} onChange={e => setName(e.target.value)} />
+      <label htmlFor="report-email">Email for a reply (optional)</label><input id="report-email" name="email" type="email" autoComplete="email" maxLength={255} value={email} onChange={e => setEmail(e.target.value)} />
       <label htmlFor="report-screenshot">Screenshot (optional, under 2 MB)</label><input id="report-screenshot" type="file" accept="image/png,image/jpeg,image/webp" onChange={e => setScreenshot(e.target.files?.[0] || null)} />
       <button disabled={busy} type="submit">{busy ? 'Sending…' : 'Send report'}</button>
     </form>{status && <p role="status">{status}</p>}

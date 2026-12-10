@@ -3,7 +3,8 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth';
 import { ErrorBoundary } from './ErrorBoundary';
-import CollectionPage from './CollectionPage';
+const CollectionPage = lazy(() => import('./CollectionPage'));
+import './styles/tokens.css';
 import './style.css';
 
 const ScanPage = lazy(() => import('./ScanPage'));
@@ -13,6 +14,22 @@ const AddDocumentPage = lazy(() => import('./AddDocumentPage'));
 const CuratorPage = lazy(() => import('./CuratorPage'));
 const ManagerPage = lazy(() => import('./ManagerPage'));
 const ReportPage = lazy(() => import('./ReportPage'));
+const DesignGallery = lazy(() => import('./components/DesignGallery'));
+
+function NavigationLinks({ identity, loading, logout, onNavigate }: {
+  identity: ReturnType<typeof useAuth>['identity'];
+  loading: boolean;
+  logout: () => Promise<void>;
+  onNavigate?: () => void;
+}) {
+  return <>
+    {!loading && identity?.role !== 'AUDIENCE' && <Link onClick={onNavigate} className="add-document-link" to="/add-document">Add document</Link>}
+    {!loading && identity?.role === 'CURATOR' && <Link onClick={onNavigate} to="/curator">My uploads</Link>}
+    {!loading && identity?.role === 'MANAGER' && <Link onClick={onNavigate} to="/manager">Dashboard</Link>}
+    {!loading && identity && identity.auth_enabled && !identity.guest && <Link onClick={onNavigate} to="/change-password">Change password</Link>}
+    {!loading && (identity?.guest ? <Link onClick={onNavigate} to="/login">Staff sign in</Link> : <button type="button" onClick={() => { onNavigate?.(); void logout(); }}>Log out</button>)}
+  </>;
+}
 
 function NotFound() {
   return (
@@ -30,6 +47,8 @@ function App() {
   const location = useLocation();
   const { identity, loading, logout } = useAuth();
   const [dark, setDark] = useState(localStorage.theme === 'dark');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const mobileNavRef = useRef<HTMLDialogElement>(null);
   const [online, setOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
   const [healthState, setHealthState] = useState<'checking' | 'ready' | 'warming' | 'slow' | 'unreachable'>('checking');
   const [checking, setChecking] = useState(false);
@@ -39,12 +58,21 @@ function App() {
   const healthTimer = useRef<number | null>(null);
   const checkHealthRef = useRef<() => void>(() => {});
   const museumName = 'Museum Guide';
+  const canDesign = Boolean((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV) || identity?.role === 'MANAGER';
+
+  const toggleMobileNav = () => {
+    const dialog = mobileNavRef.current;
+    if (!dialog) return;
+    if (dialog.open) dialog.close();
+    else { dialog.showModal(); setMobileNavOpen(true); }
+  };
 
   useEffect(() => { healthStateRef.current = healthState; }, [healthState]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
     localStorage.theme = dark ? 'dark' : 'light';
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#16261f' : '#f7f5ef');
   }, [dark]);
 
   const checkHealth = useCallback(async () => {
@@ -121,6 +149,7 @@ function App() {
 
   return (
     <>
+      <a className="skip-link" href="#main-content">Skip to main content</a>
       <header className="topbar">
         <Link className="brand" to="/">
           <span className="brand-icon" aria-hidden="true">
@@ -131,17 +160,44 @@ function App() {
           </span>
         </Link>
         <span className="top-note">A CLOSER LOOK AT THE COLLECTION</span>
-        {!loading && identity?.role !== 'AUDIENCE' && <Link className="add-document-link" to="/add-document">Add document</Link>}
-        {!loading && identity?.role === 'CURATOR' && <Link to="/curator">My uploads</Link>}
-        {!loading && identity?.role === 'MANAGER' && <Link to="/manager">Dashboard</Link>}
-        {!loading && identity && identity.auth_enabled && !identity.guest && <Link to="/change-password">Change password</Link>}
+        <button
+          type="button"
+          className="mobile-nav-trigger"
+          aria-label={mobileNavOpen ? 'Close navigation menu' : 'Open navigation menu'}
+          aria-controls="site-nav-drawer"
+          aria-expanded={mobileNavOpen}
+          onClick={toggleMobileNav}
+        >
+          <svg aria-hidden="true" focusable="false" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+        </button>
+        <nav className="primary-nav" aria-label="Primary">
+          <NavigationLinks identity={identity} loading={loading} logout={logout} />
+        </nav>
+        <dialog
+          ref={mobileNavRef}
+          id="site-nav-drawer"
+          className="site-nav-dialog"
+          aria-label="Primary navigation"
+          onClose={() => setMobileNavOpen(false)}
+        >
+          <div className="site-nav-panel">
+            <div className="site-nav-heading">
+              <strong>{museumName}</strong>
+              <button type="button" className="site-nav-close" onClick={() => mobileNavRef.current?.close()} aria-label="Close navigation menu">×</button>
+            </div>
+            <nav className="site-nav-links" aria-label="Primary">
+              <NavigationLinks identity={identity} loading={loading} logout={logout} onNavigate={() => mobileNavRef.current?.close()} />
+            </nav>
+          </div>
+        </dialog>
         {!loading && <span className="role-badge" aria-label={'Role: ' + (identity?.guest ? 'guest audience' : identity?.role || 'unavailable')}>{identity?.guest ? 'VISITOR' : identity?.role || 'OFFLINE'}</span>}
-        {!loading && (identity?.guest ? <Link to="/login">Staff sign in</Link> : <button type="button" onClick={() => void logout()}>Log out</button>)}
         <button
           type="button"
           className="theme"
           onClick={() => setDark(!dark)}
           aria-label="Toggle color theme"
+          aria-pressed={dark}
+          title={dark ? 'Use light theme' : 'Use dark theme'}
         >
           {dark ? '☀' : '☾'}
         </button>
@@ -167,7 +223,7 @@ function App() {
           </button>
         </div>
       )}
-      <main>
+      <main id="main-content" tabIndex={-1}>
         <ErrorBoundary>
           <Suspense fallback={<div className="skeleton" aria-label="Loading page" role="status" />}>
             <Routes>
@@ -181,6 +237,7 @@ function App() {
               <Route path="/manager" element={<ManagerPage />} />
               <Route path="/report" element={<ReportPage />} />
               <Route path="/collection" element={<CollectionPage />} />
+              <Route path="/design" element={canDesign ? <DesignGallery /> : <NotFound />} />
               <Route path="*" element={<NotFound />} />
             </Routes>
           </Suspense>

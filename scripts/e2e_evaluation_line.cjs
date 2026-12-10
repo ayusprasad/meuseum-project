@@ -15,8 +15,8 @@ async function main(){
      vector_db:{queried:true,chunk_ids:[],pages:[2]},llm:{used:true,model:'fixture',prompt_tokens:1,output_tokens:1},
      web:{used:q==='web',urls:q==='web'?['https://en.wikipedia.org/wiki/Bronze']:[]},integrity:{passed:q==='failed_integrity'?false:true,checks:[]}};
     const score=q==='unavailable'?{status:'unavailable'}:{status:'ready',method:'lexical_entity_v1',calibrated:true,
-     faithfulness:low?50:100,estimated_accuracy:refused?null:low?45:98,
-     refusal:{refused,reason_code:refused?'off_topic':null},unsupported_claims:low?['Unsupported example']:[],
+     faithfulness:refused?null:low?50:100,estimated_accuracy:refused?null:low?45:98,
+     refusal:{refused,reason_code:refused?'off_topic':null},hallucination_check:low?'Review needed':'Passed',unsupported_claims:low?['Unsupported example']:[],
      sentence_support:refused?[]:[{sentence:'Supported example',supported:true,lexical_overlap:1,missing_entities:[]},...(low?[{sentence:'Unsupported example',supported:false,lexical_overlap:0,missing_entities:[]}]:[])],
      sources:{museum:[2],web:q==='web'?pipeline.web.urls:[],structured:q==='structured'}};
     let body=evt('status',{pages:[2]})+evt('token',`Answer for ${q}.`);
@@ -30,23 +30,24 @@ async function main(){
    for(const q of cases){
     await page.getByLabel('Your question',{exact:true}).fill(q);await page.getByRole('button',{name:'Send question'}).click();
     const answer=page.locator('.bubble.assistant').last();
-    if(q==='error'){await answer.getByText('Evaluation unavailable: answer incomplete').waitFor();continue}
+    if(q==='error'){await answer.getByText('Answer incomplete').waitFor();continue}
     const row=answer.getByRole('region',{name:'Answer evaluation'});await row.waitFor();
+    await row.getByText('How was this checked?',{exact:true}).click();
     const value=await row.innerText();
-    for(const label of ['Faithfulness','Est. accuracy','Supported sentences','Unsupported','Integrity','Hallucination check'])assert(value.includes(label),label);
+    for(const label of ['Faithfulness','Est. accuracy','Supported','Unsupported','Integrity','Hallucination check'])assert(value.includes(label),label);
     if(['unavailable','missing','refusal'].includes(q)){assert(value.includes('N/A'));assert(!value.includes('100%'));}
-    else if(q==='unsupported'){assert(value.includes('50%'));assert(value.includes('1/2'));assert(value.includes('Review needed'));}
-    else if(q==='failed_integrity'){assert(value.includes('Failed'));assert(value.includes('Review needed'));}
-    else{assert(value.includes('100%'));assert(value.includes('98%'));assert(value.includes('1/1'));assert(value.includes('Not flagged'));}
-    const positions=await row.locator(':scope > span').evaluateAll(nodes=>nodes.map(e=>e.getBoundingClientRect().top));
-    assert(positions.every(y=>Math.abs(y-positions[0])<2),'metrics must stay on one line');
+    else if(q==='unsupported'){assert(value.includes('50%'));assert(value.includes('1/2'));assert(value.includes('Review needed'));assert(value.includes('Partly supported'));}
+    else if(q==='failed_integrity'){assert(value.includes('Failed'));assert(value.includes('Partly supported'));}
+    else{assert(value.includes('100%'));assert(value.includes('98%'));assert(value.includes('1/1'));assert(value.includes('Passed'));}
+    const rowLayout=await row.evaluate(e=>({scrollWidth:e.scrollWidth,clientWidth:e.clientWidth,whiteSpace:getComputedStyle(e).whiteSpace}));
+    assert(rowLayout.scrollWidth<=rowLayout.clientWidth,'metrics must wrap without horizontal scrolling');
+    assert.equal(rowLayout.whiteSpace,'normal','metrics text must be allowed to wrap');
     assert(await page.locator('body').evaluate(e=>e.scrollWidth<=window.innerWidth),'no page overflow');
-    await row.evaluate(e=>e.scrollLeft=e.scrollWidth);await row.locator('span').last().scrollIntoViewIfNeeded();
-    if(q==='unsupported')await page.locator('.conversation').screenshot({path:path.join(__dirname,'..','work',`evaluation-${name}.png`)});
+    if(q==='unsupported')await page.locator('.conversation').screenshot({path:path.join(__dirname,'..','docs','screenshots','ui-v2',`evaluation-${name}.png`)});
    }
    const first=page.locator('.bubble.assistant').filter({hasText:'Answer for structured.'});
    assert((await first.getByRole('region',{name:'Answer evaluation'}).innerText()).includes('98%'),'older answer retains its own evaluation');
-   console.log(`PASS ${name}: ${cases.length} evaluation cases, single line and answer isolation`);await ctx.close();
+    console.log(`PASS ${name}: ${cases.length} evaluation cases, wrapped evidence and answer isolation`);await ctx.close();
   }
  }finally{await browser.close()}
 }

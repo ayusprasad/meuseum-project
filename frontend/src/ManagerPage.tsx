@@ -1,6 +1,7 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { apiFetch, useAuth } from './auth';
+import './staff.css';
 
 type Item = Record<string, any>;
 type TodayCounters = { visitors: number; scans: number; questions: number };
@@ -27,7 +28,7 @@ const tabs = ['Overview', 'Questions', 'Documents', 'Ask the dashboard', 'Report
 
 function DataTable({ items, columns, caption }: { items: Item[]; columns: [string, string][]; caption: string }) {
   return items.length ? (
-    <div className="table-wrap" tabIndex={0}>
+    <div className="table-wrap" role="region" aria-label={caption} tabIndex={0}>
       <table>
         <caption>{caption}</caption>
         <thead>
@@ -35,10 +36,10 @@ function DataTable({ items, columns, caption }: { items: Item[]; columns: [strin
         </thead>
         <tbody>
           {items.map((item, index) => (
-            <tr key={item.id || item.artifact_id || index}>
+            <tr key={item.id || item.artifact_id || index} aria-label={columns.map(([key, label]) => `${label}: ${formatCell(key, item[key])}`).join(', ')}>
               {columns.map(([key]) => (
                 <td key={key}>
-                  {item[key] === null || item[key] === undefined ? '—' : String(item[key])}
+                  {formatCell(key, item[key])}
                 </td>
               ))}
             </tr>
@@ -51,6 +52,17 @@ function DataTable({ items, columns, caption }: { items: Item[]; columns: [strin
   );
 }
 
+function formatCell(key: string, value: unknown) {
+  if (value === null || value === undefined || value === '') return '—';
+  if (/(created_at|last_scanned|last_login_at|updated_at|uploaded_at)$/i.test(key)) {
+    const date = new Date(String(value));
+    if (!Number.isNaN(date.getTime())) {
+      return new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+    }
+  }
+  return String(value);
+}
+
 function isoDate(offsetDays = 0) {
   const value = new Date(Date.now() + offsetDays * 86400000);
   return value.toISOString().slice(0, 10);
@@ -60,11 +72,18 @@ export default function ManagerPage() {
   const { identity, loading, refresh } = useAuth();
   const [tab, setTab] = useState<typeof tabs[number]>('Overview');
   const [menuOpen, setMenuOpen] = useState(false);
+  const drawerRef = useRef<HTMLDialogElement>(null);
+  const drawerTriggerRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (!menuOpen) return;
-    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') setMenuOpen(false); };
-    window.addEventListener('keydown', close);
-    return () => window.removeEventListener('keydown', close);
+    const dialog = drawerRef.current;
+    if (!dialog) return;
+    if (menuOpen && !dialog.open) {
+      dialog.showModal();
+      dialog.querySelector<HTMLButtonElement>('[data-manager-tab]')?.focus();
+    } else if (!menuOpen && dialog.open) {
+      dialog.close();
+      drawerTriggerRef.current?.focus();
+    }
   }, [menuOpen]);
   const [period, setPeriod] = useState('7d');
   const [from, setFrom] = useState('');
@@ -402,6 +421,33 @@ export default function ManagerPage() {
   }));
   const exportUrl = (section: string) =>
     '/api/manager/export?' + new URLSearchParams({ section, ...Object.fromEntries(new URLSearchParams(queryString)) });
+  const selectTab = (value: typeof tabs[number]) => {
+    setNotice('');
+    setTab(value);
+    setMenuOpen(false);
+    if (value === 'Ask the dashboard') void loadAskStatus();
+  };
+  const renderTabButtons = () => tabs.map((value) => (
+    <button
+      key={value}
+      type="button"
+      data-manager-tab
+      aria-current={tab === value ? 'page' : undefined}
+      onKeyDown={(event) => {
+        const keys = ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End'];
+        if (!keys.includes(event.key)) return;
+        const buttons = Array.from(event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[data-manager-tab]') || []);
+        const index = buttons.indexOf(event.currentTarget);
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
+          : (index + (event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
+        event.preventDefault();
+        buttons[next]?.focus();
+      }}
+      onClick={() => selectTab(value)}
+    >
+      {value}
+    </button>
+  ));
 
   return (
     <section className="staff-page manager-page">
@@ -417,25 +463,30 @@ export default function ManagerPage() {
         <button onClick={() => { void loadDashboard(); void loadExtra(); void loadAskStatus(); }}>Refresh</button>
       </div>
 
-      <button className="manager-menu-toggle" type="button" aria-label="Open manager sections" aria-expanded={menuOpen} aria-controls="manager-sections" onClick={() => setMenuOpen(value => !value)}>
+      <button ref={drawerTriggerRef} className="manager-menu-toggle" type="button" aria-label={`Open manager sections: ${tab}`} aria-haspopup="dialog" aria-expanded={menuOpen} aria-controls="manager-mobile-drawer" onClick={() => setMenuOpen(value => !value)}>
         <span aria-hidden="true">☰</span> {tab}
       </button>
-      {menuOpen && <button className="manager-menu-backdrop" type="button" aria-label="Close manager sections" onClick={() => setMenuOpen(false)} />}
-      <nav id="manager-sections" className={'staff-tabs manager-drawer' + (menuOpen ? ' open' : '')} aria-label="Manager sections" aria-hidden={!menuOpen}>
-        <strong>Manager sections</strong>
-        <button type="button" className="drawer-close" aria-label="Close manager sections" onClick={() => setMenuOpen(false)}>×</button>
-        {tabs.map((value) => (
-          <button
-            key={value}
-            type="button"
-            aria-current={tab === value ? 'page' : undefined}
-            onClick={() => { setNotice(''); setTab(value); setMenuOpen(false); if (value === 'Ask the dashboard') void loadAskStatus(); }}
-          >
-            {value}
-          </button>
-        ))}
-      </nav>
+      <dialog
+        ref={drawerRef}
+        id="manager-mobile-drawer"
+        className="manager-mobile-drawer"
+        aria-label="Manager sections"
+        onCancel={(event) => { event.preventDefault(); setMenuOpen(false); }}
+        onClose={() => { setMenuOpen(false); drawerTriggerRef.current?.focus(); }}
+        onClick={(event) => { if (event.target === event.currentTarget) setMenuOpen(false); }}
+      >
+        <div className="manager-mobile-drawer-head">
+          <strong>Manager sections</strong>
+          <button type="button" aria-label="Close manager sections" onClick={() => setMenuOpen(false)}>×</button>
+        </div>
+        <nav aria-label="Manager sections">{renderTabButtons()}</nav>
+      </dialog>
 
+      <div className="manager-dashboard-layout">
+        <aside className="manager-sidebar" aria-label="Dashboard navigation">
+          <nav id="manager-sections" className="manager-desktop-nav" aria-label="Manager sections">{renderTabButtons()}</nav>
+        </aside>
+        <div className="manager-dashboard-main">
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
 
@@ -592,8 +643,8 @@ export default function ManagerPage() {
                 </thead>
                 <tbody>
                   {data.failed_questions.map((row) => (
-                    <tr key={row.id}>
-                      <td>{row.question}<small>{row.created_at}</small></td>
+                    <tr key={row.id} aria-label={`${row.question}, artifact ${row.artifact_id}, ${row.answer_status}`}>
+                      <td>{row.question}<small>{formatCell('created_at', row.created_at)}</small></td>
                       <td>{row.artifact_id}</td>
                       <td>
                         {row.answer_status}, {row.crag_band || 'unknown'}{row.roamed ? ' · roamed' : ''}; faithfulness{' '}
@@ -601,6 +652,7 @@ export default function ManagerPage() {
                       </td>
                       <td>
                         <button
+                          aria-label={`${row.reviewed_at ? 'Reviewed' : 'Mark reviewed'} question for ${row.artifact_id}`}
                           disabled={!!row.reviewed_at}
                           onClick={() =>
                             void post('/api/manager/failed/' + row.id + '/review')
@@ -611,6 +663,7 @@ export default function ManagerPage() {
                           {row.reviewed_at ? 'Reviewed' : 'Mark reviewed'}
                         </button>
                         <button
+                          aria-label={`Create curator task for ${row.artifact_id}`}
                           onClick={() =>
                             void post('/api/manager/tasks', {
                               qa_id: row.id,
@@ -673,8 +726,8 @@ export default function ManagerPage() {
                 </thead>
                 <tbody>
                   {data.new_documents.map((row) => (
-                    <tr key={row.id}>
-                      <td>{row.created_at}</td>
+                    <tr key={row.id} aria-label={`${row.filename || 'Document'}, ${row.artifact_id || 'no artifact ID'}, ${row.status}`}>
+                      <td>{formatCell('created_at', row.created_at)}</td>
                       <td>{row.filename}</td>
                       <td>{row.artifact_id || '—'}{row.publication_state ? <small>{row.publication_state}</small> : null}</td>
                       <td>{row.uploader || 'Staff'}</td>
@@ -758,10 +811,21 @@ export default function ManagerPage() {
             <div role="status" className="answer-panel">
               {answer.label && <p><small>{answer.label}</small></p>}
               <h3>{answer.answer}</h3>
-              {answer.query && answer.date_range && (
-                <>
-                  <p>Date range: {answer.date_range?.from} to {answer.date_range?.to}</p>
-                </>
+              {answer.date_range && <p>Date range: {answer.date_range.from} to {answer.date_range.to}</p>}
+              {(answer.query || answer.parameters || answer.rows) && (
+                <details className="dashboard-query-details">
+                  <summary>View query details and source rows</summary>
+                  {answer.query && <><h4>Query</h4><pre><code>{answer.query}</code></pre></>}
+                  {Array.isArray(answer.parameters) && answer.parameters.length > 0 && <p><strong>Parameters:</strong> {answer.parameters.join(', ')}</p>}
+                  {Array.isArray(answer.rows) && answer.rows.length > 0 && (
+                    <DataTable
+                      caption="Exact source rows"
+                      items={answer.rows}
+                      columns={Object.keys(answer.rows[0]).map((key) => [key, key.replace(/_/g, ' ')]) as [string, string][]}
+                    />
+                  )}
+                  {Array.isArray(answer.rows) && answer.rows.length === 0 && <p>No source rows were returned.</p>}
+                </details>
               )}
             </div>
           )}
@@ -841,11 +905,11 @@ export default function ManagerPage() {
               </thead>
               <tbody>
                 {users.map((row) => (
-                  <tr key={row.id}>
+                  <tr key={row.id} aria-label={`${row.display_name}, ${row.username}, ${row.role}, ${row.is_active ? 'Active' : 'Disabled'}`}>
                     <td>{row.display_name}<small>{row.username}</small></td>
                     <td>{row.role}</td>
                     <td>{row.is_active ? 'Active' : 'Disabled'}</td>
-                    <td>{row.last_login_at || 'Never'}</td>
+                    <td>{row.last_login_at ? formatCell('last_login_at', row.last_login_at) : 'Never'}</td>
                     <td>
                       <div className="staff-inline">
                         <select
@@ -897,6 +961,8 @@ export default function ManagerPage() {
           />
         </>
       )}
+        </div>
+      </div>
     </section>
   );
 }
@@ -910,7 +976,7 @@ function ReportCard({ row, onSave }: { row: Item; onSave: (id: string, status: s
       <p>{row.message}</p>
       <p>
         <small>
-          {row.created_at} · {row.name || 'Anonymous'} {row.email ? '· ' + row.email : ''}
+          {formatCell('created_at', row.created_at)} · {row.name || 'Anonymous'} {row.email ? '· ' + row.email : ''}
           {row.page_url ? ' · Page: ' + row.page_url : ''}
         </small>
       </p>

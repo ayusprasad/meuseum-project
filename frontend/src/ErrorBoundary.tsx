@@ -9,7 +9,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
     const chunkFailure = error instanceof Error && /dynamically imported module|failed to fetch.*module/i.test(error.message);
     return {
       hasError: true,
-      message: chunkFailure ? 'This page did not finish loading. Check the connection and reload it.' : error instanceof Error ? error.message : 'Something unexpected went wrong.',
+      message: chunkFailure ? 'This page did not finish loading. Check the connection, then reload the latest version.' : error instanceof Error ? error.message : 'Something unexpected went wrong.',
     };
   }
 
@@ -23,14 +23,22 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   render() {
     if (!this.state.hasError) return this.props.children;
     return (
-      <div className="empty error-boundary" role="alert">
-        <h1>Something went wrong</h1>
+      <section className="empty error-boundary" role="alert" aria-labelledby="error-boundary-title">
+        <h2 id="error-boundary-title">This page could not open</h2>
         <p>{this.state.message}</p>
-        <div className="boundary-actions">
+        <div className="error-actions">
           <button
             type="button"
             className="button dark"
-            onClick={() => this.state.message.includes('did not finish loading') ? window.location.reload() : this.setState({ hasError: false, message: '' })}
+            onClick={() => {
+              if (this.state.message.includes('did not finish loading')) {
+                const current = new URL(window.location.href);
+                current.searchParams.set('_refresh', String(Date.now()));
+                window.location.replace(current.toString());
+              } else {
+                this.setState({ hasError: false, message: '' });
+              }
+            }}
           >
             Try again
           </button>
@@ -38,7 +46,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
             ← Scan another artifact
           </a>
         </div>
-      </div>
+      </section>
     );
   }
 }

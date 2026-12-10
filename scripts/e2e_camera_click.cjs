@@ -281,7 +281,7 @@ async function run() {
       await page.route(/jsqr/i, (route) => route.abort());
       await page.goto(BASE_URL, { waitUntil: 'networkidle' });
       await page.getByRole('button', { name: 'Scan QR code' }).click();
-      await page.getByRole('alert').getByText('Could not load the QR scanner module', { exact: false }).waitFor({ timeout: 10000 });
+      await page.getByRole('alert').getByText('The scanner could not start.', { exact: false }).waitFor({ timeout: 10000 });
       await page.getByRole('button', { name: 'Try again' }).waitFor();
       await page.getByRole('button', { name: 'Upload photo of QR' }).waitFor();
       await page.getByRole('button', { name: 'Paste QR text' }).waitFor();

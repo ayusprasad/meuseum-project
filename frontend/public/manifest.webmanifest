@@ -1,0 +1,14 @@
+{
+  "name": "Museum Artifact Guide",
+  "short_name": "Museum Guide",
+  "description": "Explore museum objects and their stories.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f7f5ef",
+  "theme_color": "#f7f5ef",
+  "icons": [
+    { "src": "/icons/museum-guide.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/icons/museum-guide-maskable.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+  ]
+}

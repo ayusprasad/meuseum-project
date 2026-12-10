@@ -1,0 +1,85 @@
+@font-face {
+  font-family: 'Museum Sans';
+  src: url('/fonts/dm-sans-latin.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 100 1000;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Museum Serif';
+  src: url('/fonts/source-serif-4-latin.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 200 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Museum Serif';
+  src: url('/fonts/source-serif-4-latin-italic.woff2') format('woff2');
+  font-style: italic;
+  font-weight: 200 900;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light;
+  --font-body: 'Museum Sans', Arial, sans-serif;
+  --font-display: 'Museum Serif', Georgia, serif;
+  --font-mono: 'Cascadia Code', Consolas, 'Liberation Mono', monospace;
+  --bg: #f7f5ef;
+  --card: #fffefa;
+  --ink: #223730;
+  --muted: #4f5b52;
+  --line: #d4d8cc;
+  --soft: #eeefe7;
+  --accent: #8c3f26;
+  --accent-contrast: #fffefa;
+  --gold: #806827;
+  --danger: #8c3023;
+  --danger-soft: #f8e9e4;
+  --success: #245c3a;
+  --status-bg: #8c3023;
+  --status-ink: #fffefa;
+  --focus: #8c3f26;
+  --image-surface: #e8e9df;
+  --image-ink: #364238;
+  --image-border: #6f7c71;
+  --image-label-bg: rgb(255 254 250 / 92%);
+  --image-label-ink: #223730;
+  --avatar-bg: #e5ece4;
+  --avatar-ink: #244a31;
+  --camera-surface: #dfe5da;
+  --scan-line: #a35739;
+  font-family: var(--font-body);
+  color: var(--ink);
+  background: var(--bg);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #16261f;
+  --card: #20352b;
+  --ink: #f6f2e8;
+  --muted: #d0d9cf;
+  --line: #43594c;
+  --soft: #2b4337;
+  --accent: #e0a083;
+  --accent-contrast: #16261f;
+  --gold: #dbc582;
+  --danger: #ffb4a7;
+  --danger-soft: #482b27;
+  --success: #9bd8ad;
+  --status-bg: #472923;
+  --status-ink: #fff4ef;
+  --focus: #f0b195;
+  --image-surface: #344139;
+  --image-ink: #f6f2e8;
+  --image-border: #a4b3a7;
+  --image-label-bg: rgb(24 35 30 / 92%);
+  --image-label-ink: #f6f2e8;
+  --avatar-bg: #264833;
+  --avatar-ink: #d8f2df;
+  --camera-surface: #2a3730;
+  --scan-line: #e0a083;
+}
