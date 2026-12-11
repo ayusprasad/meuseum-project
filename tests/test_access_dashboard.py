@@ -1,5 +1,6 @@
 import asyncio
 import json
+import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -73,7 +74,16 @@ def _make_temp_engines(tmp_path: Path):
     with rw.begin() as conn:
         for ddl in view_sqls:
             conn.execute(text(ddl))
-    ro = create_engine(f'sqlite:///file:{db_file.as_posix()}?mode=ro&uri=true', future=True)
+    # Use SQLite's URI API directly. Building this path through SQLAlchemy's URL
+    # parser loses the Windows drive root and silently makes the RO engine point
+    # at an unopenable relative path.
+    ro = create_engine(
+        'sqlite://',
+        creator=lambda: sqlite3.connect(
+            db_file.as_uri() + '?mode=ro', uri=True, check_same_thread=False,
+        ),
+        future=True,
+    )
     return rw, ro
 
 
@@ -335,6 +345,43 @@ def test_dashboard_validator_and_seeded_intents_exact_sql(tmp_path, monkeypatch)
     with pytest.raises(HTTPException) as unavailable:
         asyncio.run(dashboard.ask_dashboard(dashboard.DashboardQuestion(question='How many visitors today?'), req))
     assert unavailable.value.status_code == 503
+
+
+def test_ask_dashboard_http_question_without_metric_is_unsupported(tmp_path, monkeypatch):
+    """The public manager endpoint must never turn an artifact question into scan totals."""
+    from fastapi.testclient import TestClient
+    from backend.app import main
+
+    rw, ro = _make_temp_engines(tmp_path)
+    monkeypatch.setattr(mysql_db, 'get_rw_engine', lambda: rw)
+    monkeypatch.setattr(mysql_db, 'get_ro_engine', lambda: ro)
+    monkeypatch.setattr(access, 'enabled', lambda: False)
+    monkeypatch.setattr(access, 'audit', lambda *args, **kwargs: None)
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    with rw.begin() as conn:
+        conn.execute(mysql_db.artifact_catalog.insert().values(
+            id='CMA-1', title='Example Vessel', source='original', object_type='vessel', updated_at=now,
+        ))
+        conn.execute(mysql_db.scan_events.insert(), [
+            {'id': f'{i:032x}', 'artifact_id': 'CMA-1', 'session_hash': f'{i % 25:064x}',
+             'created_at': now, 'source': 'camera', 'user_id': None, 'role': 'AUDIENCE'}
+            for i in range(39)
+        ])
+
+    client = TestClient(main.app)
+    try:
+        response = client.post('/api/manager/ask', json={'question': 'which artifact is too long'})
+    finally:
+        client.close()
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload['status'] == 'unsupported'
+    assert payload['request_id']
+    assert payload['answer_source'] == 'unanswerable'
+    assert 'scan(s)' not in payload['answer']
+    assert '25 unique visitor' not in payload['answer']
 
 
 def test_scan_and_report_events_are_anonymous_and_bufferable(tmp_path):

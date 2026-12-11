@@ -878,7 +878,10 @@ def _ask_plan(question: str, catalog: list[dict]):
     q = question.casefold().strip()
 
     has_visitor_kw = any(k in q for k in ('visitor', 'visitors', 'unique user', 'unique visitor', 'people visited'))
-    has_scan_kw = any(k in q for k in ('scan', 'scans', 'scanned', 'visit', 'visited', 'visits', 'open', 'opened', 'opens', 'view', 'viewed', 'views', 'exhibit', 'exhibits', 'artifact', 'artifacts', 'unattended', 'looked at'))
+    # Keep the metric vocabulary separate from artifact/entity words. Treating
+    # "artifact" as a scan signal made any "which artifact ..." question fall
+    # through to the aggregate scan-count template.
+    has_scan_kw = any(k in q for k in ('scan', 'scans', 'scanned', 'visit', 'visited', 'visits', 'open', 'opened', 'opens', 'view', 'viewed', 'views', 'looked at'))
     has_least_kw = any(k in q for k in ('least', 'lowest', 'fewest', 'minimum', 'never', 'zero', 'unattended', 'rarely', 'not visited', 'not scanned', 'nobody', 'no one', "didn't get scanned"))
     has_most_kw = any(k in q for k in ('most ', 'top ', 'popular', 'highest', 'frequent', 'busiest'))
     has_question_kw = any(k in q for k in ('question', 'questions', 'asked', 'ask'))
@@ -903,7 +906,7 @@ def _ask_plan(question: str, catalog: list[dict]):
     if has_visitor_kw and has_count_kw and not ('least' in q or 'most visited' in q or 'least visited' in q):
         return _build_plan('visitors', question, catalog)
 
-    if (has_least_kw or has_most_kw) and (has_scan_kw or 'exhibit' in q or 'artifact' in q or 'which item' in q) and not has_question_kw:
+    if (has_least_kw or has_most_kw) and (has_scan_kw or 'popular' in q) and not has_question_kw:
         return _build_plan('least_scanned' if has_least_kw else 'most_scanned', question, catalog)
 
     if has_question_kw:
@@ -1178,12 +1181,13 @@ class DashboardQuestion(BaseModel):
 @router.post('/ask')
 async def ask_dashboard(body: DashboardQuestion, request: Request):
     actor = access.require(request, 'MANAGER')
+    request_id = uuid.uuid4().hex
     v_art = mysql_db.v_dashboard_artifacts
     with mysql_db.rw_connection() as conn:
         catalog = [dict(r) for r in conn.execute(select(v_art.c.id, v_art.c.title)).mappings().all()]
 
     plan = _ask_plan(body.question, catalog)
-    if not plan and _is_stat_like_question(body.question):
+    if not plan and config.DASHBOARD_LLM_PLAN and _is_stat_like_question(body.question):
         plan = await _llm_map_intent(body.question, catalog)
     if not plan:
         # Optional artifact-content route via offline Roaming RAG when clearly non-statistical
@@ -1192,14 +1196,27 @@ async def ask_dashboard(body: DashboardQuestion, request: Request):
             if artifact:
                 rag_reply = await _answer_content_question(artifact, body.question)
                 if rag_reply:
+                    rag_reply.update(
+                        status='answered',
+                        request_id=request_id,
+                        headline=rag_reply.get('answer', ''),
+                        interpretation={'intent': 'artifact_content', 'confidence': 0.8},
+                    )
                     access.audit('dashboard_question', 'museum_record', principal=actor,
-                                 details={'question': redact_text(body.question), 'artifact_id': artifact['id']})
+                                 details={'request_id': request_id, 'status': 'answered',
+                                          'question': redact_text(body.question), 'artifact_id': artifact['id']})
                     return rag_reply
 
         examples_text = '; '.join(EXAMPLE_QUESTIONS)
         result = {
+            'status': 'unsupported',
+            'request_id': request_id,
+            'interpretation': {'intent': 'unknown', 'confidence': 0.0},
+            'headline': "I can't answer that from the available data.",
             'answer': f"I can't answer that from the available data. Try: {examples_text}",
             'examples': EXAMPLE_QUESTIONS,
+            'suggestions': EXAMPLE_QUESTIONS,
+            'alternatives': [],
             'answer_source': 'unanswerable',
             'query': None,
             'parameters': [],
@@ -1207,7 +1224,8 @@ async def ask_dashboard(body: DashboardQuestion, request: Request):
             'date_range': None,
         }
         access.audit('dashboard_question', None, 'unanswerable', actor,
-                     {'question': redact_text(body.question), 'answer': result['answer'][:300]})
+                     {'request_id': request_id, 'status': 'unsupported',
+                      'question': redact_text(body.question), 'answer': result['answer'][:300]})
         return result
 
     intent, stmt, date_range, meta = plan
@@ -1244,6 +1262,10 @@ async def ask_dashboard(body: DashboardQuestion, request: Request):
 
     answer = _format_sql_answer(intent, result_rows, date_range, meta)
     result = {
+        'status': 'answered',
+        'request_id': request_id,
+        'interpretation': {'intent': intent, 'confidence': 0.93},
+        'headline': answer,
         'answer': answer,
         'answer_source': 'sql',
         'query': sql_display if '?' in sql_ran or ':' in sql_ran else sql_ran,
@@ -1252,6 +1274,7 @@ async def ask_dashboard(body: DashboardQuestion, request: Request):
         'date_range': date_range,
     }
     access.audit('dashboard_question', intent, principal=actor,
-                 details={'question': redact_text(body.question), 'row_count': len(result_rows),
+                 details={'request_id': request_id, 'status': 'answered',
+                          'question': redact_text(body.question), 'row_count': len(result_rows),
                           'date_range': date_range, 'answer': redact_text(answer)[:300]})
     return result
