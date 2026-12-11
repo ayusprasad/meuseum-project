@@ -46,9 +46,11 @@
   --success: #24583b;
   --success-soft: #e3eee5;
   --warning-soft: #f3edda;
+  --warning-ink: #705b22;
   --status-bg: #842d24;
   --status-ink: #fffef9;
   --focus: #843b26;
+  --focus-ring: #843b26;
   --image-surface: #e4e8df;
   --image-ink: #283c32;
   --image-border: #66786c;
@@ -70,6 +72,7 @@
   --space-12: 48px;
   --space-16: 64px;
 
+  --radius-xs: 3px;
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 16px;
@@ -110,9 +113,11 @@
   --success: #9bd6ad;
   --success-soft: #263f32;
   --warning-soft: #443d2a;
+  --warning-ink: #e0c982;
   --status-bg: #472923;
   --status-ink: #fff4ef;
   --focus: #f0b195;
+  --focus-ring: #f0b195;
   --image-surface: #2c3d33;
   --image-ink: #f4f1e8;
   --image-border: #a4b3a7;
