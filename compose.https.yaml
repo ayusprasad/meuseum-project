@@ -1,0 +1,17 @@
+services:
+  caddy:
+    image: caddy:2.10.2
+    profiles: [https]
+    ports:
+      - '0.0.0.0:${HTTPS_PORT:-8443}:8443'
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_state:/data
+    networks: [private]
+    depends_on:
+      app: {condition: service_healthy}
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+    logging: {driver: json-file, options: {max-size: '10m', max-file: '3'}}
+volumes:
+  caddy_state: {}

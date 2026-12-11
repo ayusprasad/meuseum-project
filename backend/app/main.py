@@ -1,4 +1,4 @@
-import asyncio, copy, gzip, hashlib, json, logging, re, sqlite3, threading, time, uuid
+import asyncio, copy, gzip, hashlib, json, logging, os, re, sqlite3, threading, time, uuid
 from collections import OrderedDict, defaultdict, deque
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -467,6 +467,8 @@ async def health():
     overall = 'degraded' if (idx_err or llm_st == 'unavailable') else 'ok'
     readiness = state.get('readiness', {})
     result = {'status': overall, 'artifacts': len(state.get('records', {})), 'uploaded_artifacts': state.get('uploaded_artifacts', 0), 'upload_watcher_running': bool(state.get('upload_task') and not state['upload_task'].done()), 'llm_configured': bool(config.LLM_BASE_URL and config.LLM_MODEL), 'llm_state': llm_st, 'readiness': {**readiness, 'stage_ms': dict(readiness.get('stage_ms', {}))}, 'qa_logging_enabled': config.MYSQL_ENABLED, 'roaming_rag': config.ROAMING_RAG, 'web': web_runtime_config()}
+    if os.getenv('DOCKER_CONTAINER') == 'true':
+        result['build'] = {'commit': os.getenv('MUSEUM_BUILD_COMMIT', 'unknown'), 'date_utc': os.getenv('MUSEUM_BUILD_DATE', 'unknown')}
     if config.ROAMING_RAG:
         result['web'] = {'provider': 'disabled', 'message': 'Offline roaming RAG is active', 'allow_web_default': False, 'used': False}
     if idx_err:

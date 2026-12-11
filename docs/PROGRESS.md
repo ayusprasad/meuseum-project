@@ -1,5 +1,10 @@
 # Progress
 
+## Docker authoring mode (2026-12-11)
+
+- Added Docker app/Ollama/MySQL/optional HTTPS/GPU definitions, a 200-original-artifact content snapshotter, an install script, and a Windows build/export script. The canonical source is the `feat/lan-hosting` worktree; frozen Desktop `main` lacks the manager dashboard changes.
+- The current Codex command environment cannot access the installed Docker CLI or daemon, even with elevated execution. Image build, Desktop `images.tar`, clean-room transfer, parity, and resource measurements are therefore **UNVERIFIED**. See `docs/DOCKER_REPORT.md` for exact evidence and the local build command.
+
 ## Live cleanup, SQLAlchemy refactor, Settings removal, and Ask-the-dashboard fix (2026-12-09)
 
 - Backed up pre-existing MySQL test telemetry to `backups/mysql-pre-clean-20261209-083930/` (CSV/SQL, zero secrets) and cleared `feedback`, `qa_sources`, `qa_log`, `conversations`, `scan_events`, `email_outbox`, `problem_reports`, `curator_tasks`, `audit_log`, and `upload_log` to `0` while keeping schema/views, `artifact_catalog` (`208`), `users` (`1`), and SQLite `data/museum.db` (`208` artifacts, including untouched `UPL-000001..UPL-000008`).

@@ -1,6 +1,7 @@
 """Central SQLAlchemy Core metadata, engines and read/write helpers for MySQL analytics and access control."""
 from __future__ import annotations
 
+import os
 import threading
 from contextlib import contextmanager
 from typing import Any
@@ -349,7 +350,7 @@ _ro_state: dict[str, Any] = {'key': None, 'engine': None}
 
 
 def _validate_local_host() -> str:
-    if config.MYSQL_HOST not in ('127.0.0.1', 'localhost'):
+    if config.MYSQL_HOST not in ('127.0.0.1', 'localhost') and not (os.getenv('DOCKER_CONTAINER') == 'true' and config.MYSQL_HOST == 'db'):
         raise ValueError('MySQL Q&A logging is restricted to localhost')
     return config.MYSQL_HOST
 

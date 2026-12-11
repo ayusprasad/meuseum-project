@@ -143,7 +143,7 @@ def validate_config():
     """Validate configuration ranges and degrade misconfigured optional keys safely."""
     global WEB_SEARCH_PROVIDER
     log = logging.getLogger('museum')
-    if MYSQL_HOST not in ('127.0.0.1', 'localhost'):
+    if MYSQL_HOST not in ('127.0.0.1', 'localhost') and not (os.getenv('DOCKER_CONTAINER') == 'true' and MYSQL_HOST == 'db'):
         raise ValueError('MYSQL_HOST must be localhost; Q&A logging is local-only.')
     if not (0.75 <= DUP_SIM_THRESHOLD <= 1):
         raise ValueError('DUP_SIM_THRESHOLD must be between 0.75 and 1.')

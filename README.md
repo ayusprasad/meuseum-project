@@ -1,5 +1,17 @@
 # Museum Artifact Guide
 
+## Run with Docker (authoring mode)
+
+The Docker build files are in this checkout. On a Windows PC with Docker Desktop running Linux/amd64 containers and at least **6 GB assigned to Docker**, run from this project folder:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\docker_build.ps1 -Version local
+```
+
+The script prepares a snapshot of the **200 original artifacts**, builds the app and Ollama images, starts MySQL, provisions the dashboard's read-only view account, and saves one `images.tar` in `dist\MuseumGuide_Docker_local\` and `C:\Users\ayush\Desktop\MuseumGuide_Docker_Bundle\`. Source PDFs and the 12 uploaded artifacts are excluded. The generated `.env.docker` and MySQL data volume remain local; neither is committed or copied into the transfer bundle. The other PC uses the transfer bundle's `INSTALL_AND_RUN.bat` to generate fresh secrets and its first manager password. Back up its volumes with `BACKUP.bat` before moving or upgrading it.
+
+Docker Desktop on this PC previously reported only **1.915 GiB**, below the 6 GB minimum used by the install script. In `%USERPROFILE%\.wslconfig`, set `[wsl2]`, `memory=8GB`, and `swap=4GB`; run `wsl --shutdown`, restart Docker Desktop, and confirm `docker info` reports at least 6 GB. Keep at least 30 GB of free disk before building. A phone needs the optional `compose.https.yaml` profile and must trust Caddy's local CA before camera and microphone access. See [Docker report](docs/DOCKER_REPORT.md) for verification limits.
+
 Local-first QR artifact scanner and RAG museum guide serving 200 original collection objects plus uploaded museum PDFs (`SQLite WAL` + per-artifact `FAISS` `BGE-small` + `BM25` + `MiniLM` cross-encoder reranker + local Ollama `museum-guide:1.5b`), with deterministic provenance gates, evidence scores, voice input/readback, and offline cross-artifact correction.
 
 ---

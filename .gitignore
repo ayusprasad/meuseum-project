@@ -41,5 +41,10 @@ logs/
 reports/
 certs/
 backups/
+dist/
+*.tar
+docker/build-content/
+docker/ollama_models/
+.env.docker
 frontend/tsconfig.tsbuildinfo
 sample_pdfs/
