@@ -152,3 +152,60 @@ gap: 8px;
 min-height: 28px;
 }
 }
+
+/* Collection catalogue */
+.collection-page {
+  max-width: var(--content-width);
+  width: min(100% - 48px, var(--content-width));
+  margin: 0 auto;
+  padding: 42px 0 88px;
+}
+.collection-page .back { margin-bottom: 20px; }
+.collection-heading { align-items: end; margin: 0 0 30px; gap: 24px; }
+.collection-heading h1 { margin-top: 10px; font-size: clamp(42px, 5vw, 64px); }
+.collection-heading > p { max-width: 38ch; color: var(--muted); font-size: 15px; line-height: 1.6; }
+.collection-tools { align-items: end; padding: 18px 20px; margin-bottom: 24px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--card); box-shadow: var(--shadow-sm); }
+.collection-search-wrap label { color: var(--muted); font-size: 13px; }
+.collection-search { min-height: 48px; margin-top: 6px; padding: 10px 82px 10px 14px; border-radius: var(--radius-sm); background: var(--bg); font-size: 16px; }
+.collection-search:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 20%, transparent); }
+.collection-clear { border-radius: var(--radius-sm); transition: border-color var(--duration-fast) var(--ease-standard), background var(--duration-fast) var(--ease-standard); }
+.collection-clear:hover { background: var(--accent-soft); }
+.collection-count { font-size: 13px; font-weight: 700; white-space: nowrap; }
+.collection-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 20px; }
+.collection-grid > article { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--card); box-shadow: var(--shadow-sm); transition: transform var(--duration-standard) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), box-shadow var(--duration-standard) var(--ease-standard); }
+.collection-grid > article:hover { transform: translateY(-3px); border-color: color-mix(in srgb, var(--accent) 42%, var(--line)); box-shadow: var(--shadow-md); }
+.collection-image-frame { aspect-ratio: 4 / 3; border-radius: var(--radius-sm); background: var(--image-surface); }
+.collection-image-frame img { padding: 8px; transition: transform 250ms var(--ease-standard); }
+.collection-grid > article:hover .collection-image-frame img { transform: scale(1.025); }
+.collection-grid h2 { margin: 14px 4px 5px; font-size: 22px; line-height: 1.2; }
+.collection-id { margin: 0 4px 10px; font-size: 12px; color: var(--muted); }
+.collection-grid .community-badge { margin: 2px 4px 4px; }
+.collection-empty { padding: 58px 24px; border: 1px dashed var(--line); border-radius: var(--radius-lg); background: var(--card); }
+.collection-empty > span { margin-bottom: 10px; color: var(--accent); font-size: 42px; }
+.collection-empty h2 { margin: 8px 0; font-size: 28px; }
+.collection-empty p { color: var(--muted); }
+.collection-empty-clear { margin-top: 18px; }
+.collection-more { min-width: 220px; min-height: 48px; margin-top: 28px; border-radius: var(--radius-sm); background: var(--forest); color: #fffef9; font-weight: 750; }
+.collection-more:hover:not(:disabled) { background: var(--forest-deep); }
+.visitor-error { margin: 14px 0; padding: 14px 16px; border: 1px solid var(--danger); border-radius: var(--radius-sm); background: var(--danger-soft); color: var(--danger); }
+
+@media (max-width: 760px) {
+  .collection-page { width: min(100% - 36px, var(--content-width)); padding: 28px 0 64px; }
+  .collection-heading { align-items: start; margin-bottom: 22px; }
+  .collection-tools { padding: 14px; }
+  .collection-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 14px; }
+}
+@media (max-width: 520px) {
+  .collection-page { width: calc(100% - 32px); padding-top: 22px; }
+  .collection-heading h1 { font-size: 42px; }
+  .collection-tools { gap: 4px; }
+  .collection-search-wrap { width: 100%; }
+  .collection-count { min-height: 34px; white-space: normal; }
+  .collection-grid { grid-template-columns: 1fr; }
+  .collection-grid > article { padding: 10px; }
+  .collection-image-frame { aspect-ratio: 16 / 10; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .collection-grid > article, .collection-image-frame img { transition: none; }
+  .collection-grid > article:hover { transform: none; }
+}

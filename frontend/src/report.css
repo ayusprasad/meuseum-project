@@ -33,3 +33,29 @@ min-height: 48px; margin-top: 12px; border: 1px solid var(--accent); background:
 .visitor-report-page form button:disabled {
 opacity: .55;
 }
+
+.visitor-report-page {
+  width: min(100% - 48px, 740px);
+  max-width: 740px;
+  margin-top: 24px;
+  margin-bottom: 54px;
+  padding: clamp(26px, 5vw, 48px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+  box-shadow: var(--shadow-md);
+}
+.visitor-report-page > a { margin-bottom: 22px; }
+.visitor-report-page h1 { margin: 10px 0 14px; font-size: clamp(42px, 5vw, 58px); }
+.visitor-report-page > p { color: var(--muted); line-height: 1.65; }
+.visitor-report-page form { gap: 10px; margin-top: 26px; }
+.visitor-report-page label { margin-top: 7px; font-size: 14px; }
+.visitor-report-page input:not([type="file"]):not([type="checkbox"]), .visitor-report-page select, .visitor-report-page textarea { min-height: 48px; padding: 11px 13px; border-radius: var(--radius-sm); }
+.visitor-report-page textarea { min-height: 160px; }
+.visitor-report-page form button[type="submit"] { min-height: 48px; margin-top: 10px; border-radius: var(--radius-sm); background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); font-weight: 750; }
+.visitor-report-page form button[type="submit"]:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+.visitor-report-page form button:disabled { cursor: not-allowed; }
+@media (max-width: 560px) {
+  .visitor-report-page { width: calc(100% - 32px); margin-top: 18px; padding: 22px 18px; }
+  .visitor-report-page h1 { font-size: 42px; }
+}
