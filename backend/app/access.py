@@ -52,6 +52,7 @@ def verify_password(stored_hash: str, password: str) -> bool:
     except (argon_errors.VerifyMismatchError, argon_errors.InvalidHashError, argon_errors.VerificationError):
         return False
 _attempts = defaultdict(deque)
+_recovery_attempts = defaultdict(deque)
 _attempt_lock = threading.Lock()
 ROLES = ('AUDIENCE', 'CURATOR', 'MANAGER')
 
@@ -142,7 +143,7 @@ async def principal_for(request):
 
 def _policy(path, method):
     if path.startswith('/api/auth/'):
-        if path in ('/api/auth/me', '/api/auth/login', '/api/auth/logout', '/api/auth/bootstrap', '/api/auth/setup', '/api/auth/password'):
+        if path in ('/api/auth/me', '/api/auth/login', '/api/auth/logout', '/api/auth/bootstrap', '/api/auth/setup', '/api/auth/password', '/api/auth/recover'):
             return 'AUDIENCE'
         return 'MANAGER'
     if path.startswith('/api/manager/') or path in ('/api/metrics',) or path.startswith('/api/trace/'):
@@ -187,14 +188,14 @@ async def authorize(request):
     if need is None:
         raise HTTPException(403, 'Access denied')
     if who.get('guest') and config.AUDIENCE_LOGIN_REQUIRED and need == 'AUDIENCE' and request.url.path not in (
-            '/api/health', '/api/voice/config', '/api/auth/me', '/api/auth/login', '/api/auth/bootstrap', '/api/auth/setup', '/api/auth/logout'):
+            '/api/health', '/api/voice/config', '/api/auth/me', '/api/auth/login', '/api/auth/bootstrap', '/api/auth/setup', '/api/auth/logout', '/api/auth/recover'):
         raise HTTPException(401, 'Please sign in')
     if ROLES.index(who['role']) < ROLES.index(need):
         raise HTTPException(401 if who.get('guest') else 403, 'Please sign in' if who.get('guest') else 'Access denied')
-    if who.get('must_change_password') and request.url.path not in ('/api/auth/me', '/api/auth/password', '/api/auth/logout'):
+    if who.get('must_change_password') and request.url.path not in ('/api/auth/me', '/api/auth/password', '/api/auth/logout', '/api/auth/recover'):
         raise HTTPException(403, 'Change your password before continuing')
     if request.method not in ('GET', 'HEAD', 'OPTIONS') and not who.get('guest') and request.url.path not in (
-            '/api/auth/login', '/api/auth/bootstrap'):
+            '/api/auth/login', '/api/auth/bootstrap', '/api/auth/recover'):
         supplied = request.headers.get('x-csrf-token', '')
         if not supplied or not hmac.compare_digest(digest(supplied), who['csrf_hash']):
             raise HTTPException(403, 'Invalid request token')
@@ -401,5 +402,64 @@ async def change_password(body: PasswordChange, request: Request):
             conn.execute(delete(s).where(s.c.user_id == who['id'], s.c.token_hash != cur_hash))
         else:
             conn.execute(delete(s).where(s.c.user_id == who['id']))
+        conn.execute(delete(mysql_db.password_recovery_codes).where(
+            mysql_db.password_recovery_codes.c.user_id == who['id']))
     audit('password_change', who['username'], principal=who)
     return {'ok': True, 'message': 'Password saved.'}
+
+
+def issue_recovery_code(user_id: int, created_by: int | None = None) -> str:
+    """Create a short-lived, single-use code; only its SHA-256 digest is stored."""
+    u, codes = mysql_db.users, mysql_db.password_recovery_codes
+    code = secrets.token_urlsafe(32)
+    now = _now()
+    with mysql_db.rw_connection() as conn:
+        user = conn.execute(select(u.c.id, u.c.role, u.c.is_active).where(u.c.id == user_id).with_for_update()).first()
+        if not user or not user.is_active or user.role not in ('MANAGER', 'CURATOR'):
+            raise HTTPException(404, 'Active staff account not found')
+        conn.execute(delete(codes).where(codes.c.user_id == user_id))
+        conn.execute(insert(codes).values(token_hash=digest(code), user_id=user_id,
+                                          created_at=now, expires_at=now + timedelta(minutes=15),
+                                          created_by=created_by))
+    return code
+
+
+class PasswordRecovery(BaseModel):
+    username: str = Field(min_length=1, max_length=80)
+    code: str = Field(min_length=1, max_length=128)
+    new_password: str
+
+
+@router.post('/recover')
+async def recover_password(body: PasswordRecovery, request: Request):
+    if not enabled():
+        raise HTTPException(503, 'Staff sign-in is unavailable')
+    validate_password(body.new_password)
+    username = body.username.strip().casefold()
+    key = digest(username)
+    now_monotonic = time.monotonic()
+    with _attempt_lock:
+        attempts = _recovery_attempts[key]
+        while attempts and attempts[0] < now_monotonic - 900:
+            attempts.popleft()
+        if len(attempts) >= 8:
+            raise HTTPException(429, 'Too many recovery attempts. Try again later.')
+        attempts.append(now_monotonic)
+
+    u, codes, sessions = mysql_db.users, mysql_db.password_recovery_codes, mysql_db.user_sessions
+    with mysql_db.rw_connection() as conn:
+        user = conn.execute(select(u.c.id, u.c.role, u.c.is_active).where(u.c.username == username).with_for_update()).first()
+        row = conn.execute(select(codes.c.user_id).where(
+            codes.c.token_hash == digest(body.code), codes.c.expires_at > _now()
+        ).with_for_update()).first()
+        if not user or not user.is_active or user.role not in ('MANAGER', 'CURATOR') or not row or row.user_id != user.id:
+            raise HTTPException(400, 'Invalid or expired recovery code')
+        new_hash = hash_password(body.new_password)
+        conn.execute(update(u).where(u.c.id == user.id).values(
+            password_hash=new_hash, must_change_password=False,
+            failed_logins=0, locked_until=None,
+        ))
+        conn.execute(delete(sessions).where(sessions.c.user_id == user.id))
+        conn.execute(delete(codes).where(codes.c.user_id == user.id))
+    audit('password_recovery', username, principal={'id': user.id, 'role': user.role})
+    return {'ok': True, 'message': 'Password saved. Sign in with the new password.'}

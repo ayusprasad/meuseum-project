@@ -56,6 +56,15 @@ user_sessions = Table(
     Column('last_seen_at', DateTime, nullable=False),
 )
 
+password_recovery_codes = Table(
+    'password_recovery_codes', metadata,
+    Column('token_hash', String(64), primary_key=True),
+    Column('user_id', BigInteger, nullable=False),
+    Column('created_at', DateTime, nullable=False),
+    Column('expires_at', DateTime, nullable=False),
+    Column('created_by', BigInteger),
+)
+
 audit_log = Table(
     'audit_log', metadata,
     Column('id', String(32), primary_key=True),
@@ -65,6 +74,19 @@ audit_log = Table(
     Column('action', String(80), nullable=False),
     Column('target', String(200)),
     Column('result', String(32), nullable=False),
+    Column('details_json', Text),
+)
+
+dashboard_ask_log = Table(
+    'dashboard_ask_log', metadata,
+    Column('id', String(32), primary_key=True),
+    Column('created_at', DateTime, nullable=False),
+    Column('user_id', BigInteger),
+    Column('role', String(16)),
+    Column('request_id', String(32), nullable=False),
+    Column('question_redacted', Text, nullable=False),
+    Column('status', String(32), nullable=False),
+    Column('intent', String(80)),
     Column('details_json', Text),
 )
 
@@ -248,6 +270,7 @@ v_dashboard_questions = Table(
     Column('total_ms', Float),
     Column('cache_hit', Boolean),
     Column('input_mode', String(16)),
+    Column('answer_chars', Integer),
     Column('thumbs_up', Integer),
     Column('thumbs_down', Integer),
 )

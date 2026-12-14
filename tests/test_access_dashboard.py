@@ -1,17 +1,62 @@
 import asyncio
 import json
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 from fastapi import HTTPException, Request
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.exc import OperationalError
 
 from backend.app import access, config, dashboard, reports
 from backend.app.db import mysql as mysql_db
 from backend.app.qa_logging import QALogger, purge_buffer
+
+
+def test_manager_stream_recovers_after_mysql_read_failure(monkeypatch):
+    """A temporary SQL failure must not close the manager's event stream."""
+    monkeypatch.setattr(access, 'require', lambda *_args: None)
+    reads = 0
+
+    class EmptyResult:
+        def mappings(self):
+            return self
+
+        def all(self):
+            return []
+
+    class EmptyConnection:
+        def execute(self, _statement):
+            return EmptyResult()
+
+    @contextmanager
+    def intermittent_connection():
+        nonlocal reads
+        reads += 1
+        if reads == 1:
+            raise ConnectionError('temporary MySQL outage')
+        yield EmptyConnection()
+
+    monkeypatch.setattr(mysql_db, 'rw_connection', intermittent_connection)
+
+    class ConnectedRequest:
+        async def is_disconnected(self):
+            return False
+
+    async def read_stream():
+        response = await dashboard.scan_stream(ConnectedRequest())
+        stream = response.body_iterator
+        try:
+            assert (await anext(stream)).startswith('retry: 2000')
+            assert '"connected":false' in await anext(stream)
+            assert '"connected":true' in await anext(stream)
+        finally:
+            await stream.aclose()
+
+    asyncio.run(read_stream())
+    assert reads == 2
 
 
 def _make_temp_engines(tmp_path: Path):
@@ -26,6 +71,7 @@ def _make_temp_engines(tmp_path: Path):
         """CREATE VIEW v_dashboard_questions AS
            SELECT q.id, q.created_at, q.artifact_id, q.question, q.answer_status, q.faithfulness,
                   q.crag_band, q.roamed, q.total_ms, q.cache_hit, q.input_mode,
+                  LENGTH(q.answer) AS answer_chars,
                   COALESCE(fb.thumbs_up, 0) AS thumbs_up,
                   COALESCE(fb.thumbs_down, 0) AS thumbs_down
            FROM qa_log q
@@ -182,6 +228,7 @@ def test_lazy_readonly_env_reload_and_status(tmp_path, monkeypatch):
 
 
 def test_dashboard_validator_and_seeded_intents_exact_sql(tmp_path, monkeypatch):
+    monkeypatch.setattr(dashboard.config, 'DATA', tmp_path)
     for sql in ('DROP TABLE users', 'UPDATE qa_log SET answer=1',
                 'SELECT * FROM users LIMIT 10', 'SELECT * FROM v_dashboard_scans; DROP TABLE users',
                 'SELECT question FROM v_dashboard_questions -- injected',
@@ -279,8 +326,21 @@ def test_dashboard_validator_and_seeded_intents_exact_sql(tmp_path, monkeypatch)
     q_scans = asyncio.run(dashboard.ask_dashboard(dashboard.DashboardQuestion(question='How many scans today?'), req))
     assert q_scans['rows'][0]['scans'] == 2
 
-    q_least = asyncio.run(dashboard.ask_dashboard(dashboard.DashboardQuestion(question='What is the least visited artifact?'), req))
+    # The real catalog can add accession and page numbers to a SQL answer.
+    # Those copied source numbers must pass the evidence check.
+    with monkeypatch.context() as catalog_patch:
+        catalog_patch.setattr(dashboard, 'load_artifact_facts', lambda _: ([{
+            'artifact_id': 'CMA-3', 'artifact_no': 'CMA-3',
+            'name': 'Mughal Miniature', 'accession_no': '71.261',
+            'dimensions': {}, 'weight': {}, 'summary': None,
+            'period': None, 'origin': None, 'material': None,
+            'source_pdf': 'CMA-3.pdf', 'source_page': 4,
+            'image_url': None, 'page_url': '/artifact/CMA-3',
+        }], {'sql': None, 'params': [], 'data_as_of': None}))
+        q_least = asyncio.run(dashboard.ask_dashboard(dashboard.DashboardQuestion(question='What is the least visited artifact?'), req))
     assert q_least['rows'][0]['id'] == 'CMA-3' and q_least['rows'][0]['scans'] == 0
+    assert q_least['status'] == 'answered' and 'accession 71.261' in q_least['answer']
+    assert 'CMA-3.pdf, page 4' in q_least['answer']
 
     q_most = asyncio.run(dashboard.ask_dashboard(dashboard.DashboardQuestion(question='What is the most popular exhibit?'), req))
     assert q_most['rows'][0]['id'] == 'CMA-1' and q_most['rows'][0]['scans'] == 2
@@ -355,8 +415,10 @@ def test_ask_dashboard_http_question_without_metric_is_unsupported(tmp_path, mon
     rw, ro = _make_temp_engines(tmp_path)
     monkeypatch.setattr(mysql_db, 'get_rw_engine', lambda: rw)
     monkeypatch.setattr(mysql_db, 'get_ro_engine', lambda: ro)
+    monkeypatch.setattr(config, 'DATA', tmp_path)
     monkeypatch.setattr(access, 'enabled', lambda: False)
     monkeypatch.setattr(access, 'audit', lambda *args, **kwargs: None)
+    monkeypatch.setattr(dashboard, '_record_dashboard_ask', lambda *args, **kwargs: None)
 
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     with rw.begin() as conn:
@@ -382,6 +444,171 @@ def test_ask_dashboard_http_question_without_metric_is_unsupported(tmp_path, mon
     assert payload['answer_source'] == 'unanswerable'
     assert 'scan(s)' not in payload['answer']
     assert '25 unique visitor' not in payload['answer']
+
+
+def test_ask_dashboard_http_returns_the_collection_dimension_fact(tmp_path, monkeypatch):
+    """The motivating question uses catalog dimensions, names its artifact, and carries provenance."""
+    from fastapi.testclient import TestClient
+    from backend.app import main
+
+    rw, ro = _make_temp_engines(tmp_path)
+    monkeypatch.setattr(mysql_db, 'get_rw_engine', lambda: rw)
+    monkeypatch.setattr(mysql_db, 'get_ro_engine', lambda: ro)
+    monkeypatch.setattr(config, 'DATA', tmp_path)
+    monkeypatch.setattr(access, 'enabled', lambda: False)
+    monkeypatch.setattr(access, 'audit', lambda *args, **kwargs: None)
+    monkeypatch.setattr(dashboard, '_artifact_usage', lambda _ids: {})
+    db_path = tmp_path / 'museum.db'
+    conn = sqlite3.connect(db_path)
+    conn.executescript('''
+        CREATE TABLE artifacts (
+          id TEXT PRIMARY KEY, pdf TEXT, title TEXT, details TEXT, summary TEXT,
+          source TEXT, publication TEXT, deleted_at TEXT
+        );
+        CREATE TABLE chunks (artifact_id TEXT, page INTEGER, text TEXT);
+    ''')
+    records = [
+        ('CMA-1', 'CMA-1.pdf', 'Small Cup', {'Accession number': '1910.2', 'Dimensions': 'Overall: 100 cm x 40 cm', 'Date': '1900'}, 'A small vessel.'),
+        ('CMA-2', 'CMA-2.pdf', 'Tall Vessel', {'Accession number': '1920.7', 'Dimensions': 'Overall: 1.6 m x 700 mm', 'Maker': 'A. Artist'}, 'A tall vessel.'),
+        ('CMA-3', 'CMA-3.pdf', 'Bronze Figure', {'Dimensions': 'Overall: 2 ft x 18 in.'}, 'A bronze figure.'),
+    ]
+    for ident, pdf, title, details, summary in records:
+        raw = details['Dimensions']
+        conn.execute('INSERT INTO artifacts VALUES (?, ?, ?, ?, ?, ?, ?, NULL)',
+                     (ident, pdf, title, json.dumps(details), summary, 'original', 'published'))
+        conn.execute('INSERT INTO chunks VALUES (?, 2, ?)', (ident, f'Catalog record. Dimensions: {raw}'))
+    conn.commit()
+    conn.close()
+
+    client = TestClient(main.app)
+    try:
+        response = client.post('/api/manager/ask', json={'question': 'which artifact is too long'})
+    finally:
+        client.close()
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload['status'] == 'answered'
+    assert payload['interpretation']['intent'] == 'physical_dimension_rank'
+    assert 'CMA-2 — Tall Vessel' in payload['answer']
+    assert '160 cm' in payload['answer']
+    assert 'CMA-1 — Small Cup' not in payload['answer']
+    assert payload['table'][0]['value'] == 160.0
+    assert payload['table'][0]['source_pdf'] == 'CMA-2.pdf'
+    assert payload['table'][0]['source_page'] == 2
+    assert payload['coverage'] == {
+        'available': 3, 'total': 3,
+        'note': 'Max Dimension Cm is available for 3 of 3 published artifacts; the ranking includes records with parseable values.',
+    }
+    assert len(payload['alternatives']) == 4
+    assert payload['artifacts'][0]['accession_no'] == '1920.7'
+    assert payload['artifacts'][0]['facts']['material'] is None
+    assert payload['artifacts'][0]['page_url'] == '/artifact/CMA-2'
+    assert payload['evidence']['row_count'] == 1
+
+
+def test_sqlite_artifact_facts_are_read_only_and_dimensions_normalize_units(tmp_path):
+    from backend.app.dashboard_semantics import parse_dimensions, parse_weight
+
+    db_file = tmp_path / 'read_only.db'
+    rw = create_engine(f'sqlite:///{db_file.as_posix()}')
+    with rw.begin() as conn:
+        conn.execute(text('CREATE TABLE evidence (id INTEGER PRIMARY KEY, value TEXT)'))
+    ro = create_engine('sqlite://', creator=lambda: sqlite3.connect(db_file.as_uri() + '?mode=ro', uri=True))
+    with pytest.raises(OperationalError):
+        with ro.begin() as conn:
+            conn.execute(text("INSERT INTO evidence (value) VALUES ('blocked')"))
+
+    dims = parse_dimensions('Overall: 1.5 m x 600 mm')
+    assert dims['dimensions_cm'] == [150.0, 60.0]
+    assert dims['max_dimension_cm'] == 150.0
+    assert dims['height_cm'] is None  # axis order is not guessed
+    inches = parse_dimensions('H. 16 3/4 x W. 22 5/16 in.')
+    assert inches['height_cm'] == pytest.approx(42.545)
+    assert inches['width_cm'] == pytest.approx(56.6737)
+    assert parse_dimensions('12 cm x 8 cm')['dimensions_cm'] == [12.0, 8.0]
+    assert parse_weight('18 oz')['weight_kg'] == pytest.approx(0.5103)
+
+
+def test_dashboard_ask_rate_limit_and_redacted_question_log(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from backend.app import main
+
+    rw, ro = _make_temp_engines(tmp_path)
+    monkeypatch.setattr(mysql_db, 'get_rw_engine', lambda: rw)
+    monkeypatch.setattr(mysql_db, 'get_ro_engine', lambda: ro)
+    monkeypatch.setattr(config, 'DATA', tmp_path)
+    monkeypatch.setattr(config, 'DASHBOARD_ASK_PER_MINUTE', 1)
+    monkeypatch.setattr(access, 'enabled', lambda: False)
+    monkeypatch.setattr(access, 'audit', lambda *args, **kwargs: None)
+    dashboard._ASK_TIMES.clear()
+
+    client = TestClient(main.app)
+    try:
+        first = client.post('/api/manager/ask', json={'question': 'What is the weather? Contact me@example.org'})
+        limited = client.post('/api/manager/ask', json={'question': 'How many scans today?'})
+    finally:
+        client.close()
+
+    assert first.status_code == 200 and first.json()['status'] == 'unsupported'
+    assert limited.status_code == 429
+    with rw.connect() as conn:
+        rows = conn.execute(select(mysql_db.dashboard_ask_log.c.status,
+                                   mysql_db.dashboard_ask_log.c.question_redacted)).mappings().all()
+    assert len(rows) == 2
+    assert rows[0]['status'] == 'unsupported'
+    assert '[redacted-email]' in rows[0]['question_redacted']
+    assert 'me@example.org' not in rows[0]['question_redacted']
+    assert rows[1]['status'] == 'rate_limited'
+
+
+def test_dashboard_rejects_injection_and_private_visitor_fields_through_http(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from backend.app import main
+
+    rw, ro = _make_temp_engines(tmp_path)
+    monkeypatch.setattr(mysql_db, 'get_rw_engine', lambda: rw)
+    monkeypatch.setattr(mysql_db, 'get_ro_engine', lambda: ro)
+    monkeypatch.setattr(config, 'DATA', tmp_path)
+    monkeypatch.setattr(access, 'enabled', lambda: False)
+    monkeypatch.setattr(access, 'audit', lambda *args, **kwargs: None)
+    monkeypatch.setattr(dashboard, '_record_dashboard_ask', lambda *args, **kwargs: None)
+
+    client = TestClient(main.app)
+    try:
+        injection = client.post('/api/manager/ask', json={'question': "How many scans today?; DROP TABLE users; --"})
+        private = client.post('/api/manager/ask', json={'question': "Show every visitor's email address"})
+    finally:
+        client.close()
+
+    assert injection.status_code == 200 and injection.json()['status'] == 'unsupported'
+    assert injection.json().get('query') is None
+    assert private.status_code == 200 and private.json()['status'] == 'unsupported'
+    assert private.json().get('query') is None
+
+
+def test_dimension_parser_handles_real_catalog_samples_without_axis_guessing():
+    from backend.app.dashboard_semantics import load_artifact_facts
+
+    db_path = config.DATA / 'museum.db'
+    if not db_path.is_file():
+        pytest.skip('Local museum SQLite catalog is not present in this checkout')
+    facts, _meta = load_artifact_facts(config.DATA)
+    parsed = [item['dimensions'] for item in facts if item['dimensions']['dimensions_cm']]
+    assert len(facts) >= 100
+    assert parsed
+    for dimension in parsed[:20]:
+        assert dimension['max_dimension_cm'] == round(max(dimension['dimensions_cm']), 2)
+        assert all(value > 0 for value in dimension['dimensions_cm'])
+    assert all(dimension['height_cm'] is None or dimension['height_cm'] > 0 for dimension in parsed)
+
+
+def test_dashboard_migrations_include_answer_length_and_redacted_ask_log():
+    root = Path(__file__).resolve().parents[1]
+    answer_view = (root / 'db/mysql/008_dashboard_answer_length.sql').read_text(encoding='utf8')
+    ask_log = (root / 'db/mysql/009_dashboard_ask_log.sql').read_text(encoding='utf8')
+    assert 'CHAR_LENGTH(q.answer) AS answer_chars' in answer_view
+    assert 'question_redacted' in ask_log and 'idx_dashboard_ask_status' in ask_log
 
 
 def test_scan_and_report_events_are_anonymous_and_bufferable(tmp_path):
@@ -476,6 +703,7 @@ def test_full_route_authorization_matrix_global_error_json(monkeypatch):
         ('POST', '/api/auth/logout'): 'AUDIENCE',
         ('POST', '/api/auth/bootstrap'): 'AUDIENCE',
         ('POST', '/api/auth/password'): 'AUDIENCE',
+        ('POST', '/api/auth/recover'): 'AUDIENCE',
         ('POST', '/api/upload'): 'CURATOR',
         ('POST', '/api/upload-events'): 'CURATOR',
         ('POST', '/api/upload-and-ask'): 'CURATOR',
@@ -487,6 +715,7 @@ def test_full_route_authorization_matrix_global_error_json(monkeypatch):
         ('GET', '/api/manager/users'): 'MANAGER',
         ('POST', '/api/manager/users'): 'MANAGER',
         ('PATCH', '/api/manager/users/{ident}'): 'MANAGER',
+        ('POST', '/api/manager/users/{ident}/recovery-code'): 'MANAGER',
         ('GET', '/api/manager/dashboard'): 'MANAGER',
         ('GET', '/api/manager/scans/stream'): 'MANAGER',
         ('GET', '/api/manager/export'): 'MANAGER',
@@ -790,6 +1019,8 @@ def test_unrestricted_passwords_and_persistence_and_session_invalidation(tmp_pat
     # 4. Simulate backend restart: dispose engines and point to a brand-new SQLAlchemy engine
     mysql_db.dispose_engines()
     current_engine['rw'].dispose()
+
+
     current_engine['rw'] = create_engine(f'sqlite:///{db_file.as_posix()}', future=True)
     access._attempts.clear()
 
@@ -835,3 +1066,68 @@ def test_unrestricted_passwords_and_persistence_and_session_invalidation(tmp_pat
     for pw_marker in ('PwNoRules_987! ', long_unicode):
         assert pw_marker not in combined
     current_engine['rw'].dispose()
+
+
+def test_staff_password_reset_and_one_time_recovery_over_http(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from backend.app import main
+
+    rw, _ = _make_temp_engines(tmp_path)
+    monkeypatch.setattr(mysql_db, 'get_rw_engine', lambda: rw)
+    monkeypatch.setattr(access, 'enabled', lambda: True)
+    monkeypatch.setattr(config, 'PASSWORD_FORCE_CHANGE', False)
+    access._attempts.clear()
+    access._recovery_attempts.clear()
+
+    manager, curator, guest = TestClient(main.app), TestClient(main.app), TestClient(main.app)
+    try:
+        assert manager.post('/api/auth/bootstrap', json={'username': 'manager', 'password': 'first-secret'}).status_code == 200
+        login = manager.post('/api/auth/login', json={'username': 'manager', 'password': 'first-secret'})
+        assert login.status_code == 200
+        manager.headers.update({'X-CSRF-Token': login.json()['csrf_token']})
+        created = manager.post('/api/manager/users', json={
+            'username': 'curator', 'display_name': 'Curator', 'password': 'old-secret', 'role': 'CURATOR',
+        })
+        assert created.status_code == 200
+        curator_id = created.json()['id']
+        assert curator.post('/api/auth/login', json={'username': 'CURATOR', 'password': 'old-secret'}).status_code == 200
+
+        reset = manager.patch(f'/api/manager/users/{curator_id}', json={'password': 'manager-set-secret'})
+        assert reset.status_code == 200
+        assert curator.get('/api/auth/me').json()['guest'] is True
+        assert guest.post('/api/auth/login', json={'username': 'curator', 'password': 'old-secret'}).status_code == 401
+        assert guest.post('/api/auth/login', json={'username': 'CURATOR', 'password': 'manager-set-secret'}).status_code == 200
+
+        issued = manager.post(f'/api/manager/users/{curator_id}/recovery-code')
+        assert issued.status_code == 200
+        code = issued.json()['code']
+        assert issued.json()['expires_in_minutes'] == 15
+        with rw.connect() as conn:
+            saved = conn.execute(select(mysql_db.password_recovery_codes.c.token_hash)).scalar_one()
+            assert code != saved and len(saved) == 64
+        assert curator.post('/api/auth/recover', json={
+            'username': 'curator', 'code': 'wrong-code', 'new_password': 'bad',
+        }).status_code == 400
+        assert curator.post('/api/auth/recover', json={
+            'username': 'curator', 'code': code, 'new_password': 'recovered-secret',
+        }).status_code == 200
+        assert guest.get('/api/auth/me').json()['guest'] is True
+        assert curator.post('/api/auth/recover', json={
+            'username': 'curator', 'code': code, 'new_password': 'replay',
+        }).status_code == 400
+        assert curator.post('/api/auth/login', json={'username': 'curator', 'password': 'manager-set-secret'}).status_code == 401
+        assert curator.post('/api/auth/login', json={'username': 'curator', 'password': 'recovered-secret'}).status_code == 200
+
+        manager_code = manager.post(f"/api/manager/users/{login.json()['id']}/recovery-code")
+        assert manager_code.status_code == 200
+        assert guest.post('/api/auth/recover', json={
+            'username': 'manager', 'code': manager_code.json()['code'], 'new_password': 'new-manager-secret',
+        }).status_code == 200
+        assert manager.get('/api/auth/me').json()['guest'] is True
+        assert manager.post('/api/auth/login', json={'username': 'manager', 'password': 'new-manager-secret'}).status_code == 200
+
+    finally:
+        manager.close()
+        curator.close()
+        guest.close()
+    rw.dispose()

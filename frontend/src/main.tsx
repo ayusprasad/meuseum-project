@@ -80,7 +80,7 @@ function App() {
     healthInFlight.current = true;
     setChecking(true);
     const ctrl = new AbortController();
-    const tid = window.setTimeout(() => ctrl.abort(), 3000);
+    const tid = window.setTimeout(() => ctrl.abort(), 8000);
     const schedule = (delay: number) => {
       if (healthTimer.current !== null) window.clearTimeout(healthTimer.current);
       healthTimer.current = window.setTimeout(() => { healthTimer.current = null; checkHealthRef.current(); }, delay);
@@ -88,8 +88,8 @@ function App() {
     try {
       const r = await fetch('/api/health', { signal: ctrl.signal });
       if (!r.ok) {
-        failuresRef.current = 0;
-        setHealthState('slow');
+        failuresRef.current += 1;
+        if (failuresRef.current >= 2) setHealthState('slow');
         schedule(r.status === 429 || r.status === 503 ? 5000 : 15000);
         return;
       }
@@ -108,7 +108,9 @@ function App() {
       }
     } catch {
       failuresRef.current += 1;
-      setHealthState(failuresRef.current >= 2 ? 'unreachable' : 'slow');
+      if (failuresRef.current >= 2) {
+        setHealthState(failuresRef.current >= 3 ? 'unreachable' : 'slow');
+      }
       const backoff = Math.min(30000, 2000 * (2 ** Math.min(failuresRef.current - 1, 4)));
       schedule(backoff);
     } finally {

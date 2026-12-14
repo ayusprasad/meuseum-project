@@ -126,10 +126,22 @@ async def change_user(ident: int, body: UserChange, request: Request):
             conn.execute(update(u).where(u.c.id == ident).values(**values))
             if body.is_active is False or body.password is not None or body.role is not None:
                 conn.execute(delete(s).where(s.c.user_id == ident))
+                conn.execute(delete(mysql_db.password_recovery_codes).where(
+                    mysql_db.password_recovery_codes.c.user_id == ident))
     access.audit('user_change', str(ident), principal=actor,
                  details={'role': body.role, 'is_active': body.is_active,
                           'password_reset': body.password is not None})
     return {'ok': True}
+
+
+@router.post('/manager/users/{ident}/recovery-code')
+async def create_recovery_code(ident: int, request: Request):
+    actor = access.require(request, 'MANAGER')
+    if actor.get('id') is None:
+        raise HTTPException(403, 'Sign in as a manager to issue a recovery code')
+    code = access.issue_recovery_code(ident, actor['id'])
+    access.audit('password_recovery_issued', str(ident), principal=actor)
+    return {'code': code, 'expires_in_minutes': 15}
 
 
 @router.get('/curator/uploads')

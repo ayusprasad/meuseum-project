@@ -27,6 +27,10 @@ CONTEXT_BUDGET=int(os.getenv('CONTEXT_BUDGET','350'))
 BROAD_CONTEXT_BUDGET=int(os.getenv('BROAD_CONTEXT_BUDGET','500'))
 ENABLE_ANSWER_CACHE=os.getenv('ENABLE_ANSWER_CACHE','true').lower()=='true'
 DASHBOARD_LLM_PLAN=os.getenv('DASHBOARD_LLM_PLAN','false').lower()=='true'
+DASHBOARD_INTENT_HIGH=float(os.getenv('DASHBOARD_INTENT_HIGH','0.80'))
+DASHBOARD_INTENT_LOW=float(os.getenv('DASHBOARD_INTENT_LOW','0.35'))
+DASHBOARD_INTENT_MARGIN=float(os.getenv('DASHBOARD_INTENT_MARGIN','0.12'))
+DASHBOARD_ASK_PER_MINUTE=max(1,int(os.getenv('DASHBOARD_ASK_PER_MINUTE','30')))
 ENABLE_WEB_FALLBACK=os.getenv('ENABLE_WEB_FALLBACK','true').lower()=='true'
 ROAMING_RAG=os.getenv('ROAMING_RAG','true').lower()=='true'
 WEB_SEARCH_PROVIDER=os.getenv('WEB_SEARCH_PROVIDER','auto').lower()
@@ -169,6 +173,10 @@ def validate_config():
         raise ValueError('ALLOWED_ORIGINS must specify at least one explicit origin when LAN_MODE=true.')
     if not (0.0 <= T_VERY_LOW < T_LOW < T_HIGH <= 1.0):
         raise ValueError(f'Invalid CRAG thresholds: require 0 <= T_VERY_LOW ({T_VERY_LOW}) < T_LOW ({T_LOW}) < T_HIGH ({T_HIGH}) <= 1.')
+    if not (0.0 <= DASHBOARD_INTENT_LOW <= DASHBOARD_INTENT_HIGH <= 1.0):
+        raise ValueError('DASHBOARD_INTENT_LOW and DASHBOARD_INTENT_HIGH must satisfy 0 <= LOW <= HIGH <= 1.')
+    if not (0.0 <= DASHBOARD_INTENT_MARGIN <= 1.0):
+        raise ValueError('DASHBOARD_INTENT_MARGIN must be between 0 and 1.')
     if not (0 <= HALLUC_REVIEW <= HALLUC_PASS <= 100):
         raise ValueError('HALLUC_REVIEW and HALLUC_PASS must satisfy 0 <= REVIEW <= PASS <= 100.')
     if UNSUPPORTED_POLICY not in ('flag','remove'):

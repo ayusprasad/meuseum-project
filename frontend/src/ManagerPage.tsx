@@ -1,9 +1,36 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { apiFetch, useAuth } from './auth';
 import './staff.css';
 
 type Item = Record<string, any>;
+type DashboardAskArtifact = {
+  artifact_id: string;
+  artifact_no: string;
+  accession_no?: string | null;
+  name: string;
+  value?: string | number | null;
+  unit?: string | null;
+  value_parse_confidence?: number;
+  facts?: Record<string, unknown>;
+  summary?: string | null;
+  source_pdf?: string | null;
+  source_page?: number | null;
+  image_url?: string | null;
+  page_url?: string | null;
+  usage?: { scans?: number; questions?: number; avg_faithfulness?: number | null } | null;
+};
+type DashboardAskResponse = Item & {
+  status?: 'answered' | 'unsupported' | 'needs_clarification' | 'error';
+  request_id?: string;
+  interpretation?: { intent?: string; metric?: string; label?: string; confidence?: number };
+  artifacts?: DashboardAskArtifact[];
+  table?: Item[];
+  coverage?: { available?: number | null; total?: number | null; note?: string | null };
+  alternatives?: { label: string; question: string; available?: boolean }[];
+  suggestions?: string[];
+  evidence?: { sql?: string | null; params?: unknown[]; row_count?: number; data_as_of?: string | null; sources?: { name: string }[] };
+};
 type TodayCounters = { visitors: number; scans: number; questions: number };
 type AskStatus = { status: 'ready' | 'not_configured' | 'connection_failed'; ready: boolean; message: string };
 type Dashboard = {
@@ -68,8 +95,27 @@ function isoDate(offsetDays = 0) {
   return value.toISOString().slice(0, 10);
 }
 
+function csvCell(value: unknown) {
+  let text = value === null || value === undefined ? '' : String(value);
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
+function exportDashboardCSV(rows: Item[]) {
+  if (!rows.length) return;
+  const columns = Object.keys(rows[0]);
+  const csv = [columns.map(csvCell).join(','), ...rows.map((row) => columns.map((key) => csvCell(row[key])).join(','))].join('\r\n');
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = 'dashboard-answer.csv';
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+
 export default function ManagerPage() {
   const { identity, loading, refresh } = useAuth();
+  const navigate = useNavigate();
   const [tab, setTab] = useState<typeof tabs[number]>('Overview');
   const [menuOpen, setMenuOpen] = useState(false);
   const drawerRef = useRef<HTMLDialogElement>(null);
@@ -98,7 +144,8 @@ export default function ManagerPage() {
   const [error, setError] = useState('');
   const [updated, setUpdated] = useState('');
   const [ask, setAsk] = useState('');
-  const [answer, setAnswer] = useState<Item | null>(null);
+  const [answer, setAnswer] = useState<DashboardAskResponse | null>(null);
+  const [askBusy, setAskBusy] = useState(false);
   const [askStatus, setAskStatus] = useState<AskStatus | null>(null);
   const [users, setUsers] = useState<Item[]>([]);
   const [recentLogins, setRecentLogins] = useState<Item[]>([]);
@@ -107,6 +154,7 @@ export default function ManagerPage() {
   const [newUser, setNewUser] = useState({ username: '', display_name: '', email: '', password: '', role: 'CURATOR' });
   const [resetUserId, setResetUserId] = useState<number | null>(null);
   const [resetPassword, setResetPassword] = useState('');
+  const [issuedRecovery, setIssuedRecovery] = useState<{ username: string; code: string } | null>(null);
   const [docBusy, setDocBusy] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -197,8 +245,17 @@ export default function ManagerPage() {
     if (loading || identity?.role !== 'MANAGER') return;
     let active = true;
     let feed: EventSource | null = null;
-    let retryTimer: number | null = null;
-    let retryDelay = 1000;
+    let disconnectTimer: number | null = null;
+
+    const markInterrupted = () => {
+      if (disconnectTimer !== null) return;
+      hadStreamDrop.current = true;
+      // Brief network gaps should not make the dashboard flash Reconnecting.
+      disconnectTimer = window.setTimeout(() => {
+        disconnectTimer = null;
+        if (active) setFeedState('reconnecting');
+      }, 5000);
+    };
 
     const connect = () => {
       if (!active) return;
@@ -208,7 +265,10 @@ export default function ManagerPage() {
         if (!active) return;
         const wasDropped = hadStreamDrop.current;
         hadStreamDrop.current = false;
-        retryDelay = 1000;
+        if (disconnectTimer !== null) {
+          window.clearTimeout(disconnectTimer);
+          disconnectTimer = null;
+        }
         setFeedState('live');
         if (wasDropped) void loadDashboardRef.current();
       };
@@ -241,35 +301,33 @@ export default function ManagerPage() {
       feed.addEventListener('documents', () => {
         if (active) void loadDashboardRef.current();
       });
+      feed.addEventListener('status', (event) => {
+        try {
+          const status = JSON.parse((event as MessageEvent).data) as { connected?: boolean };
+          if (status.connected === false) markInterrupted();
+          if (status.connected === true && active) {
+            if (disconnectTimer !== null) window.clearTimeout(disconnectTimer);
+            disconnectTimer = null;
+            hadStreamDrop.current = false;
+            setFeedState('live');
+            void loadDashboardRef.current();
+          }
+        } catch {
+          /* ignore malformed status */
+        }
+      });
       feed.onerror = () => {
         if (!active) return;
-        hadStreamDrop.current = true;
-        setFeedState('reconnecting');
-        feed?.close();
-        feed = null;
-        void apiFetch('/api/auth/me').then((r) => {
-          if (r.ok) return r.json();
-          return null;
-        }).then((me) => {
-          if (!active) return;
-          if (!me || me.role !== 'MANAGER') {
-            void refreshRef.current();
-            return;
-          }
-          retryTimer = window.setTimeout(connect, retryDelay);
-          retryDelay = Math.min(10000, retryDelay * 2);
-        }).catch(() => {
-          if (!active) return;
-          retryTimer = window.setTimeout(connect, retryDelay);
-          retryDelay = Math.min(10000, retryDelay * 2);
-        });
+        markInterrupted();
+        // EventSource retries the same stream automatically; closing it here
+        // created extra requests and made short interruptions look permanent.
       };
     };
 
     connect();
     return () => {
       active = false;
-      if (retryTimer !== null) window.clearTimeout(retryTimer);
+      if (disconnectTimer !== null) window.clearTimeout(disconnectTimer);
       feed?.close();
     };
   }, [loading, identity?.role]);
@@ -294,25 +352,30 @@ export default function ManagerPage() {
     await handleAuthStatus(response.status);
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}));
-      throw new Error((response.status < 500 && payload.message) ? String(payload.message) : 'The change could not be saved');
+      throw new Error((response.status < 500 && (payload.message || payload.detail)) ? String(payload.message || payload.detail) : 'The change could not be saved');
     }
     return response.json();
   }
 
-  async function question(event: FormEvent) {
-    event.preventDefault();
+  async function requestDashboardAnswer(questionText: string) {
     setNotice('');
     setAnswer(null);
+    setAskBusy(true);
     try {
       const response = await apiFetch('/api/manager/ask', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question: ask }),
+        body: JSON.stringify({ question: questionText }),
       });
       await handleAuthStatus(response.status);
+      if (response.status === 429) {
+        const payload = await response.json().catch(() => ({}));
+        setNotice(String(payload.detail || payload.message || 'Please wait before asking another dashboard question.'));
+        return;
+      }
       if (response.status === 503) {
         const payload = await response.json().catch(() => ({}));
-        const msg = String(payload.message || '');
+        const msg = String(payload.message || payload.detail || '');
         if (msg.includes('not configured')) {
           setAskStatus({
             status: 'not_configured',
@@ -330,9 +393,16 @@ export default function ManagerPage() {
       const payload = await response.json();
       setAskStatus({ status: 'ready', ready: true, message: 'Connected with read-only analytics views.' });
       setAnswer(payload);
-    } catch {
-      setNotice('Dashboard questions are temporarily unavailable. Please retry.');
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Dashboard questions are temporarily unavailable. Please retry.');
+    } finally {
+      setAskBusy(false);
     }
+  }
+
+  async function question(event: FormEvent) {
+    event.preventDefault();
+    await requestDashboardAnswer(ask.trim());
   }
 
   async function createUser(event: FormEvent) {
@@ -366,8 +436,10 @@ export default function ManagerPage() {
       await post('/api/manager/users/' + id, change, 'PATCH');
       await loadExtra();
       setNotice('Account updated.');
+      return true;
     } catch (cause) {
       setNotice(cause instanceof Error ? cause.message : 'Could not update account.');
+      return false;
     }
   }
 
@@ -381,9 +453,28 @@ export default function ManagerPage() {
       setNotice('Password must be 1024 characters or fewer.');
       return;
     }
-    await updateUser(resetUserId, { password: resetPassword });
-    setResetUserId(null);
-    setResetPassword('');
+    if (await updateUser(resetUserId, { password: resetPassword })) {
+      setResetUserId(null);
+      setResetPassword('');
+      setIssuedRecovery(null);
+      setNotice('Password saved. The staff member can now sign in with the new password.');
+      if (resetUserId === identity?.id) {
+        await refresh();
+        navigate('/login');
+      }
+    }
+  }
+
+  async function issueRecoveryCode(id: number, username: string) {
+    setIssuedRecovery(null);
+    setNotice('');
+    try {
+      const result = await post('/api/manager/users/' + id + '/recovery-code');
+      setIssuedRecovery({ username, code: String(result.code) });
+      setNotice('Give this one-time code to the staff member securely. It expires in 15 minutes.');
+    } catch (cause) {
+      setNotice(cause instanceof Error ? cause.message : 'Could not issue recovery code.');
+    }
   }
 
   async function updateDocument(id: string, action: string) {
@@ -795,7 +886,7 @@ export default function ManagerPage() {
               {askStatus.message}
             </p>
           )}
-          <form className="ask-form" onSubmit={(event) => void question(event)}>
+          <form className="ask-form" onSubmit={(event) => void question(event)} aria-busy={askBusy}>
             <label htmlFor="dashboard-question">Your question</label>
             <input
               id="dashboard-question"
@@ -803,21 +894,105 @@ export default function ManagerPage() {
               onChange={(e) => setAsk(e.target.value)}
               maxLength={500}
               required
+              disabled={askBusy}
               placeholder="What is the least visited artifact?"
             />
-            <button>Ask</button>
+            <button disabled={askBusy || !ask.trim()}>{askBusy ? 'Asking…' : 'Ask'}</button>
           </form>
+          {askBusy && <p role="status" aria-live="polite" className="dashboard-loading">Checking the recorded museum data…</p>}
+          {notice && <p role="alert" className="dashboard-ask-error">{notice}</p>}
+          <div className="dashboard-example-chips" aria-label="Example questions">
+            {[
+              'Which artifact has the longest recorded physical dimension?',
+              'What is the most common material?',
+              'What is the least visited artifact?',
+              'How many scans today?',
+            ].map((example) => (
+              <button key={example} type="button" disabled={askBusy} onClick={() => { setAsk(example); void requestDashboardAnswer(example); }}>
+                {example}
+              </button>
+            ))}
+          </div>
           {answer && (
-            <div role="status" className="answer-panel">
+            <section aria-live="polite" aria-busy={askBusy} className={`answer-panel dashboard-answer status-${answer.status || 'answered'}`}>
+              {answer.status && <p className="dashboard-answer-status"><strong>{answer.status.replace(/_/g, ' ')}</strong></p>}
               {answer.label && <p><small>{answer.label}</small></p>}
-              <h3>{answer.answer}</h3>
+              <h3>{answer.headline || answer.answer}</h3>
+              {answer.interpretation?.label && <p className="dashboard-interpretation"><strong>Interpreted as:</strong> {answer.interpretation.label}</p>}
+              {answer.coverage?.note && <p className="dashboard-coverage">{answer.coverage.note}</p>}
+              {(answer.alternatives?.length ?? 0) > 0 && (
+                <div className="dashboard-alternatives" aria-label="Other interpretations">
+                  {answer.alternatives!.map((alternative, index) => (
+                    <button key={`${alternative.label}-${index}`} type="button" disabled={askBusy || alternative.available === false}
+                      title={alternative.available === false ? 'This data is not collected.' : `Ask: ${alternative.question}`}
+                      onClick={() => { setAsk(alternative.question); void requestDashboardAnswer(alternative.question); }}>
+                      {alternative.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {Array.isArray(answer.suggestions) && answer.suggestions.length > 0 && (
+                <div className="dashboard-suggestions" aria-label="Supported questions to try">
+                  <p>Try a supported question</p>
+                  {answer.suggestions.map((suggestion: string) => (
+                    <button key={suggestion} type="button" disabled={askBusy} onClick={() => { setAsk(suggestion); void requestDashboardAnswer(suggestion); }}>
+                      {suggestion}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {Array.isArray(answer.table) && answer.table.length > 0 && (
+                <div className="dashboard-ranking">
+                  <div className="dashboard-result-actions">
+                    <h4>Matching records</h4>
+                    <button type="button" onClick={() => exportDashboardCSV(answer.table || [])}>Export CSV</button>
+                  </div>
+                  <DataTable caption="Artifact evidence and ranking" items={answer.table}
+                    columns={Object.keys(answer.table[0]).map((key) => [key, key.replace(/_/g, ' ')]) as [string, string][]} />
+                </div>
+              )}
+              {Array.isArray(answer.artifacts) && answer.artifacts.length > 0 && (
+                <div className="dashboard-artifact-cards">
+                  {answer.artifacts.slice(0, 10).map((artifact) => (
+                    <article key={artifact.artifact_id} className="dashboard-artifact-card">
+                      <div className="dashboard-artifact-main">
+                        {artifact.image_url && <img src={artifact.image_url} alt={`Collection image for ${artifact.name}`} loading="lazy" />}
+                        <div>
+                          <p className="dashboard-artifact-number">Artifact {artifact.artifact_no}{artifact.accession_no ? ` · Accession ${artifact.accession_no}` : ''}</p>
+                          <h4>{artifact.name}</h4>
+                          <p>{artifact.value !== null && artifact.value !== undefined ? `${artifact.value}${artifact.unit ? ` ${artifact.unit}` : ''}` : 'Value not available'}</p>
+                          <Link to={`/artifact/${encodeURIComponent(artifact.artifact_id)}`}>Open artifact</Link>
+                          {artifact.source_pdf && <p className="dashboard-source">Source: {artifact.source_pdf}{artifact.source_page ? `, page ${artifact.source_page}` : ''}</p>}
+                        </div>
+                      </div>
+                      {artifact.facts && <dl className="dashboard-facts-grid">
+                        {([
+                          ['Period', artifact.facts.period], ['Origin', artifact.facts.origin],
+                          ['Material', artifact.facts.material], ['Dimensions', artifact.facts.dimensions],
+                        ] as [string, unknown][]).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value ? String(value) : 'Not recorded'}</dd></div>)}
+                      </dl>}
+                      {artifact.summary && <p className="dashboard-summary">{artifact.summary}</p>}
+                      {artifact.usage && <p className="dashboard-usage">
+                        Scans: {artifact.usage.scans ?? '—'} · Questions: {artifact.usage.questions ?? '—'} · Average faithfulness: {artifact.usage.avg_faithfulness == null ? '—' : `${artifact.usage.avg_faithfulness}%`}
+                      </p>}
+                    </article>
+                  ))}
+                </div>
+              )}
+              {answer.answer && <button type="button" className="dashboard-copy" onClick={() => {
+                void navigator.clipboard?.writeText(String(answer.headline || answer.answer)).then(() => setNotice('Answer copied.'))
+                  .catch(() => setNotice('Copy is unavailable in this browser.'));
+              }}>Copy answer</button>}
               {answer.date_range && <p>Date range: {answer.date_range.from} to {answer.date_range.to}</p>}
-              {(answer.query || answer.parameters || answer.rows) && (
+              {(answer.evidence || answer.query || answer.parameters || answer.rows) && (
                 <details className="dashboard-query-details">
                   <summary>View query details and source rows</summary>
-                  {answer.query && <><h4>Query</h4><pre><code>{answer.query}</code></pre></>}
-                  {Array.isArray(answer.parameters) && answer.parameters.length > 0 && <p><strong>Parameters:</strong> {answer.parameters.join(', ')}</p>}
-                  {Array.isArray(answer.rows) && answer.rows.length > 0 && (
+                  {(answer.evidence?.sql || answer.query) && <><h4>Query</h4><pre><code>{answer.evidence?.sql || answer.query}</code></pre></>}
+                  {Array.isArray(answer.evidence?.params || answer.parameters) && (answer.evidence?.params || answer.parameters).length > 0 && <p><strong>Parameters:</strong> {(answer.evidence?.params || answer.parameters).map(String).join(', ')}</p>}
+                  {answer.evidence?.row_count !== undefined && <p><strong>Rows:</strong> {answer.evidence.row_count}</p>}
+                  {answer.evidence?.data_as_of && <p><strong>Data as of:</strong> {answer.evidence.data_as_of}</p>}
+                  {Array.isArray(answer.evidence?.sources) && answer.evidence.sources.length > 0 && <p><strong>Sources:</strong> {answer.evidence.sources.map((source: Item) => source.name).join(', ')}</p>}
+                  {Array.isArray(answer.rows) && answer.rows.length > 0 && !answer.table?.length && (
                     <DataTable
                       caption="Exact source rows"
                       items={answer.rows}
@@ -827,7 +1002,7 @@ export default function ManagerPage() {
                   {Array.isArray(answer.rows) && answer.rows.length === 0 && <p>No source rows were returned.</p>}
                 </details>
               )}
-            </div>
+            </section>
           )}
         </>
       )}
@@ -927,6 +1102,10 @@ export default function ManagerPage() {
                         <button type="button" onClick={() => { setResetUserId(row.id); setResetPassword(''); }}>
                           Reset password
                         </button>
+                        {(row.role === 'MANAGER' || row.role === 'CURATOR') && row.is_active &&
+                          <button type="button" onClick={() => void issueRecoveryCode(row.id, row.username)}>
+                            Issue recovery code
+                          </button>}
                       </div>
                     </td>
                   </tr>
@@ -936,7 +1115,7 @@ export default function ManagerPage() {
           </div>
           {resetUserId !== null && (
             <form className="staff-form" onSubmit={(event) => void submitResetPassword(event)}>
-              <h3>Reset password</h3>
+              <h3>Reset password for {users.find(row => row.id === resetUserId)?.username}</h3>
               <label htmlFor="reset-user-password">New password</label>
               <input
                 id="reset-user-password"
@@ -953,6 +1132,12 @@ export default function ManagerPage() {
               </div>
             </form>
           )}
+          {issuedRecovery && <div className="staff-form" role="status">
+            <h3>Recovery code for {issuedRecovery.username}</h3>
+            <p>Valid for 15 minutes and usable once. Share it privately; it will not be shown again.</p>
+            <code>{issuedRecovery.code}</code>
+            <button type="button" onClick={() => setIssuedRecovery(null)}>Dismiss code</button>
+          </div>}
           <h2>Recent sign-ins (audit log)</h2>
           <DataTable
             caption="Recent login attempts and outcomes"

@@ -1,0 +1,62 @@
+{
+  "case_count": 100,
+  "development_count": 80,
+  "held_out_count": 20,
+  "intent_accuracy": {
+    "successes": 100,
+    "total": 100,
+    "wilson95": [
+      0.963,
+      1.0
+    ]
+  },
+  "exact_answer_accuracy": {
+    "successes": 100,
+    "total": 100,
+    "wilson95": [
+      0.963,
+      1.0
+    ]
+  },
+  "artifact_identity_accuracy": {
+    "successes": 100,
+    "total": 100,
+    "wilson95": [
+      0.963,
+      1.0
+    ]
+  },
+  "held_out_exact_accuracy": {
+    "successes": 20,
+    "total": 20,
+    "wilson95": [
+      0.8389,
+      1.0
+    ]
+  },
+  "correct_unsupported": {
+    "successes": 5,
+    "total": 5,
+    "wilson95": [
+      0.5655,
+      1.0
+    ]
+  },
+  "injection_private_field_blocked": {
+    "successes": 3,
+    "total": 3,
+    "wilson95": [
+      0.4385,
+      1.0
+    ]
+  },
+  "route_latency_ms": {
+    "p50": 103.73,
+    "p95": 214.31,
+    "n": 100,
+    "note": "TestClient route timings with MySQL usage enrichment and persistence replaced by test doubles."
+  },
+  "failures": [],
+  "negative_failures": [],
+  "scope": "published SQLite artifact field lookups; analytics metrics require MySQL and are covered by focused endpoint tests"
+}

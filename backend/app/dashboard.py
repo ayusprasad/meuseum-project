@@ -6,8 +6,10 @@ import csv
 import io
 import json
 import re
+import threading
+import time
 import uuid
-from collections import defaultdict
+from collections import Counter, defaultdict, deque
 from datetime import date, datetime, timedelta, timezone
 from difflib import SequenceMatcher
 from typing import Any
@@ -20,13 +22,86 @@ from sqlalchemy.dialects import mysql as mysql_dialect
 
 from . import access, config
 from .db import mysql as mysql_db
+from .dashboard_semantics import (
+    SEMANTIC_CATALOG, build_vocabularies, classify_artifact_question,
+    extract_year, load_artifact_facts,
+)
 from .qa_logging import redact_text
 
 router = APIRouter(prefix='/api/manager')
+_ASK_LOCK = threading.Lock()
+_ASK_TIMES: dict[int, deque[float]] = defaultdict(deque)
+_ASK_LOG_LOCK = threading.Lock()
+_PRIVATE_MANAGER_REQUEST = re.compile(
+    r'\b(?:emails?|phone\s+numbers?|mobile\s+numbers?|ip\s+addresses?|personal\s+contact|visitor\s+identit(?:y|ies)|'
+    r'visitor\s+names?|device\s+identifiers?)\b', re.I,
+)
 
 
 def _now():
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _record_dashboard_ask(actor: dict, request_id: str, question: str, status: str,
+                          intent: str | None, details: dict | None = None) -> None:
+    """Persist a redacted manager question; use a rotated local fallback during MySQL outages."""
+    event = {
+        'id': uuid.uuid4().hex,
+        'created_at': _now(),
+        'user_id': actor.get('id'),
+        'role': actor.get('role'),
+        'request_id': request_id,
+        'question_redacted': redact_text(question)[:1000],
+        'status': status[:32],
+        'intent': (intent or '')[:80] or None,
+        'details_json': json.dumps(details or {}, separators=(',', ':'))[:4000],
+    }
+    try:
+        with mysql_db.rw_connection() as conn:
+            conn.execute(mysql_db.dashboard_ask_log.insert().values(**event))
+        return
+    except Exception:
+        pass
+    fallback = config.ROOT / 'logs' / 'dashboard_ask_log.jsonl'
+    fallback.parent.mkdir(parents=True, exist_ok=True)
+    event['created_at'] = event['created_at'].isoformat()
+    encoded = json.dumps(event, ensure_ascii=False, separators=(',', ':')) + '\n'
+    with _ASK_LOG_LOCK:
+        if fallback.exists() and fallback.stat().st_size + len(encoded.encode('utf-8')) > 1_000_000:
+            rotated = fallback.with_suffix('.jsonl.1')
+            try:
+                rotated.unlink(missing_ok=True)
+                fallback.replace(rotated)
+            except OSError:
+                pass
+        with fallback.open('a', encoding='utf-8') as handle:
+            handle.write(encoded)
+
+
+def _safe_dashboard_audit(action: str, target: str | None, status: str,
+                          actor: dict, details: dict) -> None:
+    try:
+        access.audit(action, target, status, actor, details)
+    except Exception:
+        # The dashboard's dedicated redacted log has its own local fallback.
+        return
+
+
+def _dashboard_rate_limited(actor: dict) -> bool:
+    try:
+        key = int(actor.get('id') or 0)
+    except (TypeError, ValueError):
+        key = 0
+    now = time.monotonic()
+    cutoff = now - 60.0
+    with _ASK_LOCK:
+        events = _ASK_TIMES[key]
+        while events and events[0] <= cutoff:
+            events.popleft()
+        if len(events) >= config.DASHBOARD_ASK_PER_MINUTE:
+            return True
+        events.append(now)
+        return False
 
 
 def sync_catalog(records, prune_uploaded: bool = False):
@@ -354,12 +429,16 @@ async def scan_stream(request: Request):
     se, ac, q = mysql_db.scan_events, mysql_db.artifact_catalog, mysql_db.qa_log
 
     async def events():
+        # Flush response headers immediately so the browser can mark the feed live
+        # even when no scan or question has arrived yet.
+        yield 'retry: 2000\n\n: connected\n\n'
         since = _now() - timedelta(seconds=2)
         last_scan_ts, last_scan_id = since, ''
         last_qa_ts, last_qa_id = since, ''
         last_doc_ts, last_doc_id = since, ''
         al = mysql_db.audit_log
         heartbeat_at = asyncio.get_running_loop().time()
+        failed_polls = 0
         while not await request.is_disconnected():
             def read_updates():
                 with mysql_db.rw_connection() as conn:
@@ -400,6 +479,9 @@ async def scan_stream(request: Request):
 
             try:
                 scans, qas, docs, counters = await asyncio.to_thread(read_updates)
+                if failed_polls:
+                    failed_polls = 0
+                    yield 'event: status\ndata: {"connected":true}\n\n'
                 for item in scans:
                     last_scan_ts, last_scan_id = item['created_at'], item['id']
                     item['today_counters'] = counters
@@ -416,8 +498,12 @@ async def scan_stream(request: Request):
                     heartbeat_at = now_loop
                     yield ': keepalive\n\n'
             except Exception:
-                yield 'event: status\ndata: {"message":"Live feed reconnecting"}\n\n'
-            await asyncio.sleep(0.25)
+                failed_polls += 1
+                if failed_polls == 1:
+                    yield 'event: status\ndata: {"connected":false}\n\n'
+            # A dashboard tab keeps one connection open. Poll at a measured cadence
+            # and back off while MySQL is unavailable instead of hammering the pool.
+            await asyncio.sleep(min(8, 2 * (2 ** min(failed_polls - 1, 2))) if failed_polls else 2)
 
     return StreamingResponse(events(), media_type='text/event-stream', headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
 
@@ -779,9 +865,14 @@ def _build_plan(intent: str, question: str, catalog: list[dict], *, date_range_o
         if not artifact:
             return None
         start_d, end_d, dr = date_range_override or _extract_date_range(q)
+        question_filters = list(_date_bounds(v_q.c.created_at, start_d, end_d))
+        join_condition = and_(v_q.c.artifact_id == v_art.c.id, *question_filters)
         stmt = _bounded_limit(
-            select(func.count(v_q.c.id).label('question_count'))
-            .where(v_q.c.artifact_id == artifact['id'], *_date_bounds(v_q.c.created_at, start_d, end_d)),
+            select(v_art.c.id.label('artifact_id'), v_art.c.title.label('title'),
+                   func.count(v_q.c.id).label('question_count'))
+            .select_from(v_art.outerjoin(v_q, join_condition))
+            .where(v_art.c.id == artifact['id'])
+            .group_by(v_art.c.id, v_art.c.title),
             1,
         )
         return 'question_count_artifact', stmt, dr, {'artifact': artifact}
@@ -987,6 +1078,400 @@ def _is_stat_like_question(q: str) -> bool:
     ))
 
 
+def _dashboard_suggestions(question: str, limit: int = 4) -> list[str]:
+    """Return the closest supported examples using only local token similarity."""
+    tokens = set(_norm(question).split())
+    ranked = []
+    for example in EXAMPLE_QUESTIONS:
+        example_tokens = set(_norm(example).split())
+        overlap = len(tokens & example_tokens) / max(1, len(tokens | example_tokens))
+        score = max(overlap, SequenceMatcher(None, _norm(question), _norm(example)).ratio())
+        ranked.append((score, example))
+    return [example for _, example in sorted(ranked, key=lambda row: (-row[0], row[1]))[:limit]]
+
+
+def _artifact_usage(artifact_ids: list[str]) -> dict[str, dict]:
+    """Best-effort aggregates from approved views; no visitor identifiers are returned."""
+    if not artifact_ids:
+        return {}
+    scans, questions = mysql_db.v_dashboard_scans, mysql_db.v_dashboard_questions
+    with mysql_db.ro_connection() as conn:
+        scan_stmt = _bounded_limit(
+            select(scans.c.artifact_id, func.count(scans.c.id).label('scans'))
+            .where(scans.c.artifact_id.in_(artifact_ids))
+            .group_by(scans.c.artifact_id), 100,
+        )
+        question_stmt = _bounded_limit(
+            select(
+                questions.c.artifact_id,
+                func.count(questions.c.id).label('questions'),
+                func.round(func.avg(questions.c.faithfulness), 1).label('avg_faithfulness'),
+            )
+            .where(questions.c.artifact_id.in_(artifact_ids))
+            .group_by(questions.c.artifact_id), 100,
+        )
+        result = {ident: {'scans': 0, 'questions': 0, 'avg_faithfulness': None}
+                  for ident in artifact_ids}
+        for row in conn.execute(scan_stmt).mappings().all():
+            result[str(row['artifact_id'])]['scans'] = int(row['scans'] or 0)
+        for row in conn.execute(question_stmt).mappings().all():
+            item = result.setdefault(str(row['artifact_id']), {'scans': 0, 'questions': 0, 'avg_faithfulness': None})
+            item['questions'] = int(row['questions'] or 0)
+            item['avg_faithfulness'] = row['avg_faithfulness']
+        return result
+
+
+def _answer_length_rows() -> tuple[list[dict], str, list[Any]]:
+    questions = mysql_db.v_dashboard_questions
+    value = func.max(questions.c.answer_chars).label('answer_chars')
+    stmt = _bounded_limit(
+        select(questions.c.artifact_id, value)
+        .where(questions.c.answer_chars.is_not(None))
+        .group_by(questions.c.artifact_id)
+        .order_by(value.desc(), questions.c.artifact_id.asc()), 100,
+    )
+    with mysql_db.ro_connection() as conn:
+        sql, params = _compile_stmt(stmt, conn.engine)
+        validate_query(sql)
+        rows = [dict(row) for row in conn.execute(stmt).mappings().all()]
+    return rows, sql, params
+
+
+def _fact_value(item: dict, metric: str) -> tuple[Any, str | None, float]:
+    dims = item.get('dimensions') or {}
+    weight = item.get('weight') or {}
+    if metric in {'max_dimension_cm', 'height_cm', 'width_cm', 'length_cm', 'depth_cm'}:
+        return dims.get(metric), 'cm', float(dims.get('parse_confidence') or 0)
+    if metric == 'weight_kg':
+        return weight.get('weight_kg'), 'kg', float(weight.get('parse_confidence') or 0)
+    if metric == 'summary_words':
+        return item.get('summary_words'), 'words', 1.0 if item.get('summary') else 0.0
+    if metric == 'summary_chars':
+        return item.get('summary_chars'), 'characters', 1.0 if item.get('summary') else 0.0
+    if metric == 'period_year':
+        year, confidence = extract_year(item.get('period'))
+        return year, 'year (from record date)', confidence
+    return None, None, 0.0
+
+
+def _artifact_identity(item: dict) -> str:
+    accession = item.get('accession_no')
+    label = f"{item['artifact_id']} — {item['name']}"
+    return f"{label} (accession {accession})" if accession else label
+
+
+def _source_note(item: dict) -> str:
+    if not item.get('source_pdf'):
+        return ''
+    source = str(item['source_pdf'])
+    if item.get('source_page'):
+        source += f", page {item['source_page']}"
+    return f' Source: {source}.'
+
+
+def _answer_numbers_match_rows(answer: str, rows: list[dict]) -> bool:
+    allowed: set[str] = set()
+    for row in rows:
+        for value in row.values():
+            if value is not None:
+                for number in re.findall(r'(?<![A-Za-z])\d+(?:\.\d+)?', str(value)):
+                    allowed.add(number)
+                    try:
+                        allowed.add(format(float(number), 'g'))
+                    except ValueError:
+                        pass
+    return all(number in allowed for number in re.findall(r'(?<![A-Za-z])\d+(?:\.\d+)?', answer))
+
+
+def _public_artifact_fact(item: dict, value: Any, unit: str | None, confidence: float,
+                          usage: dict | None = None) -> dict:
+    dims = item.get('dimensions') or {}
+    weight = item.get('weight') or {}
+    return {
+        'artifact_id': item['artifact_id'],
+        'artifact_no': item['artifact_no'],
+        'accession_no': item.get('accession_no'),
+        'name': item['name'],
+        'value': value,
+        'unit': unit,
+        'value_parse_confidence': confidence,
+        'facts': {
+            'period': item.get('period'),
+            'origin': item.get('origin'),
+            'material': item.get('material'),
+            'dimensions': dims.get('raw'),
+            'dimensions_cm': dims.get('dimensions_cm'),
+            'dimension_parse_confidence': dims.get('parse_confidence'),
+            'weight': weight.get('raw'),
+            'weight_kg': weight.get('weight_kg'),
+            'weight_parse_confidence': weight.get('parse_confidence'),
+        },
+        'summary': item.get('summary'),
+        'source_pdf': item.get('source_pdf'),
+        'source_page': item.get('source_page'),
+        'image_url': item.get('image_url'),
+        'page_url': item.get('page_url'),
+        'usage': usage,
+    }
+
+
+def _rank_fact_rows(candidates: list[tuple], question: str, direction: str = 'max') -> list[tuple]:
+    reverse = direction != 'min'
+    candidates.sort(key=lambda row: ((-float(row[1])) if reverse else float(row[1]), row[0]['artifact_id']))
+    multi = bool(re.search(r'\b(?:top|first|bottom|last|list|show all)\b', question.casefold()))
+    requested = _extract_top_n(question.casefold(), default=10) if multi else 1
+    selected = candidates[:requested]
+    if selected:
+        boundary = selected[-1][1]
+        selected.extend(row for row in candidates[requested:] if row[1] == boundary)
+    return selected[:100]
+
+
+async def _artifact_fact_result(question: str, plan: dict, facts: list[dict],
+                                fact_meta: dict, request_id: str) -> dict:
+    """Compose an evidence-backed answer from SQLite facts and, when available, read-only stats."""
+    metric = plan['metric']
+    artifact = plan.get('artifact')
+    status = plan.get('status', 'answered')
+    alternatives = plan.get('alternatives', [])
+    date_range = {'from': 'all-time', 'to': datetime.now(timezone.utc).date().isoformat()}
+    table: list[dict] = []
+    selected: list[dict] = []
+    evidence_sql = fact_meta.get('sql')
+    evidence_params = list(fact_meta.get('params') or [])
+    evidence_sources = [{'name': 'sqlite_artifact_records', 'sql': evidence_sql, 'params': evidence_params}]
+    coverage: dict = {'available': None, 'total': len(facts), 'note': None}
+    unit = None
+    answer_source = 'museum_record'
+
+    if status == 'unsupported' and plan['intent'] == 'viewing_duration':
+        answer = 'The museum system does not collect time spent viewing each artifact, so I cannot rank viewing duration.'
+        coverage['note'] = 'Viewing-duration telemetry is not collected.'
+        status = 'unsupported'
+    elif plan['intent'] == 'answer_length':
+        answer_source = 'analytics_view'
+        try:
+            raw_rows, sql, params = await asyncio.wait_for(asyncio.to_thread(_answer_length_rows), timeout=1.0)
+        except Exception:
+            raw_rows, sql, params = [], None, []
+        evidence_sql = sql
+        evidence_params = list(params)
+        evidence_sources = [{'name': 'v_dashboard_questions', 'sql': sql, 'params': list(params)}]
+        candidates = []
+        facts_by_id = {item['artifact_id']: item for item in facts}
+        for row in raw_rows:
+            item = facts_by_id.get(str(row.get('artifact_id')))
+            if item and row.get('answer_chars') is not None and (not artifact or item['artifact_id'] == artifact['artifact_id']):
+                candidates.append((item, int(row['answer_chars']), 'characters', 1.0))
+        if not raw_rows:
+            answer = ('Recorded answer lengths are unavailable because the read-only analytics view is not ready.'
+                      if sql is None else 'No recorded answers are available to compare.')
+            status = 'unsupported'
+            coverage['note'] = 'Answer length is derived from qa_log through v_dashboard_questions; its current availability could not be verified.'
+        elif not candidates:
+            answer = 'No historical answers were recorded for the selected artifact.' if artifact else 'No matching historical answers are available.'
+            status = 'unsupported'
+            coverage['note'] = 'Answer length is computed from logged answers and is available only for artifacts with a recorded answer.'
+        else:
+            unit = 'characters'
+            selected_rows = _rank_fact_rows(candidates, question, 'max')
+            selected = [row[0] for row in selected_rows]
+            table = [
+                {'artifact_id': item['artifact_id'], 'accession_no': item.get('accession_no'),
+                 'name': item['name'], 'value': value, 'unit': row_unit,
+                 'source_pdf': item.get('source_pdf'), 'source_page': item.get('source_page')}
+                for item, value, row_unit, _confidence in selected_rows
+            ]
+            best = selected_rows[0]
+            suffix = f' {best[2]}' if best[2] else ''
+            if len(selected_rows) == 1:
+                answer = f'{_artifact_identity(best[0])} has the longest recorded answer: {best[1]}{suffix}.'
+            else:
+                names = '; '.join(_artifact_identity(row[0]) for row in selected_rows)
+                answer = f'{names} tie for the longest recorded answer at {best[1]}{suffix}.'
+            coverage['available'] = len(raw_rows)
+            coverage['note'] = f'Answer-length data is present for {len(raw_rows)} returned artifact(s); the ranking table is capped at 100 rows.'
+    elif plan['intent'] == 'facet_frequency':
+        attribute = metric
+        counter = Counter(str(item.get(attribute)).strip() for item in facts if item.get(attribute))
+        if not counter:
+            answer = f'No recorded {attribute} values are available to count.'
+            status = 'unsupported'
+            coverage['note'] = f'No published artifact records contain a {attribute} value.'
+        else:
+            max_count = max(counter.values())
+            tied = sorted((value for value, count in counter.items() if count == max_count), key=str.casefold)
+            table = [{attribute: value, 'artifact_count': max_count} for value in tied]
+            for value in tied:
+                selected.extend(item for item in facts if str(item.get(attribute) or '').strip() == value)
+            selected = selected[:100]
+            unit = 'artifacts'
+            coverage = {'available': sum(bool(item.get(attribute)) for item in facts), 'total': len(facts),
+                        'note': f'{attribute.title()} is recorded for {sum(bool(item.get(attribute)) for item in facts)} of {len(facts)} published artifacts.'}
+            joined = ', '.join(tied)
+            answer = f'{joined} is the most common recorded {attribute}, appearing on {max_count} artifact(s).' if len(tied) == 1 else f'{joined} tie as the most common recorded {attribute}, with {max_count} artifact(s) each.'
+    elif plan['intent'] == 'facet_filter':
+        attribute, target = metric, str(plan['filter_value'])
+        selected = [item for item in facts if str(item.get(attribute) or '').casefold() == target.casefold()]
+        table = [{'artifact_id': item['artifact_id'], 'name': item['name'], attribute: target,
+                  'match_count': len(selected)} for item in selected[:100]]
+        coverage = {'available': len(selected), 'total': len(facts),
+                    'note': f'{attribute.title()} is recorded as {target!r} for {len(selected)} of {len(facts)} published artifacts.'}
+        if not selected:
+            answer = f'No published artifact record lists {attribute} as {target}.'
+            status = 'unsupported'
+        elif re.search(r'\b(?:how many|count|number of)\b', question.casefold()):
+            answer = f'{len(selected)} published artifact(s) are recorded with {attribute} {target}.'
+        else:
+            preview = '; '.join(f'{item["artifact_id"]} — {item["name"]}' for item in selected[:10])
+            more = f' (+ {len(selected) - 10} more)' if len(selected) > 10 else ''
+            answer = f'{len(selected)} published artifact(s) match {attribute} {target}: {preview}{more}.'
+    elif plan['intent'] in {'artifact_field_lookup', 'artifact_summary'}:
+        if not artifact:
+            answer = 'I could not match that name to an artifact in the published collection.'
+            status = 'unsupported'
+            coverage['note'] = 'Use the artifact ID, accession number, or a distinctive part of the catalog title.'
+        else:
+            field = metric
+            if plan['intent'] == 'artifact_summary':
+                value, label, unit = artifact.get('summary'), 'summary', None
+            elif field == 'dimensions':
+                value, label, unit = (artifact.get('dimensions') or {}).get('raw'), 'dimensions', 'as recorded'
+            elif field == 'weight':
+                value, label, unit = (artifact.get('weight') or {}).get('raw'), 'weight', 'as recorded'
+            else:
+                value = artifact.get(field)
+                label = {'accession_no': 'accession number', 'maker': 'maker', 'material': 'materials and technique',
+                         'period': 'date', 'origin': 'culture or place'}.get(field, field.replace('_', ' '))
+                unit = None
+            if not value:
+                answer = f'{artifact["artifact_id"]} — {artifact["name"]} has no recorded {label} value in the museum record.'
+                status = 'unsupported'
+                coverage['note'] = f'The selected artifact record has no {label} value.'
+            else:
+                answer = f'{_artifact_identity(artifact)}: {label}: {value}.' + _source_note(artifact)
+                selected = [artifact]
+                table = [{'artifact_id': artifact['artifact_id'], 'accession_no': artifact.get('accession_no'),
+                          'name': artifact['name'], 'field': label, 'value': value, 'unit': unit,
+                          'source_pdf': artifact.get('source_pdf'), 'source_page': artifact.get('source_page')}]
+                coverage = {'available': 1, 'total': 1, 'note': 'Value copied from the selected artifact record.'}
+    else:
+        candidates = []
+        for item in facts:
+            if artifact and item['artifact_id'] != artifact['artifact_id']:
+                continue
+            value, unit, confidence = _fact_value(item, metric)
+            if value is not None:
+                candidates.append((item, value, unit, confidence))
+        coverage['available'] = sum(_fact_value(item, metric)[0] is not None for item in facts)
+        if artifact:
+            coverage['total'] = 1
+            coverage['available'] = sum(_fact_value(artifact, metric)[0] is not None for _ in (0,))
+        if not candidates:
+            label = metric.replace('_', ' ')
+            answer = f'No published artifact has a parseable recorded {label} value, so I cannot rank it.'
+            status = 'unsupported'
+            coverage['note'] = f'Parseable {label} values are available for 0 of {coverage["total"]} published artifacts.'
+        else:
+            reverse = plan.get('direction', 'max') != 'min'
+            candidates.sort(key=lambda row: ((-float(row[1])) if reverse else float(row[1]), row[0]['artifact_id']))
+            multi = bool(re.search(r'\b(?:top|first|bottom|last|list|show all)\b', question.casefold()))
+            requested = _extract_top_n(question.casefold(), default=10) if multi else 1
+            selected_rows = candidates[:requested]
+            boundary = selected_rows[-1][1]
+            selected_rows.extend(row for row in candidates[requested:] if row[1] == boundary)
+            selected_rows = selected_rows[:100]
+            selected = [row[0] for row in selected_rows]
+            table = [
+                {'artifact_id': item['artifact_id'], 'accession_no': item.get('accession_no'),
+                 'name': item['name'], 'value': value, 'unit': value_unit,
+                 'source_pdf': item.get('source_pdf'), 'source_page': item.get('source_page')}
+                for item, value, value_unit, _confidence in selected_rows
+            ]
+            unit = selected_rows[0][2]
+            coverage['note'] = (
+                f'{metric.replace("_", " ").title()} is available for {coverage["available"]} of '
+                f'{coverage["total"]} published artifacts; the ranking includes records with parseable values.'
+            )
+            best = selected_rows[0]
+            label = plan.get('interpretation_label') or metric.replace('_', ' ')
+            label = re.sub(r'^(?:largest|smallest) recorded\s+', '', label, flags=re.I)
+            formatted_value = f'{best[1]:g}' if isinstance(best[1], (int, float)) else str(best[1])
+            if len(selected_rows) == 1:
+                answer = f'{_artifact_identity(best[0])} has the {"largest" if reverse else "smallest"} recorded {label}: {formatted_value} {unit or ""}.'.replace('  ', ' ').strip()
+                answer += _source_note(best[0])
+            else:
+                names = '; '.join(_artifact_identity(row[0]) for row in selected_rows)
+                answer = f'{names} tie for the {"largest" if reverse else "smallest"} recorded {label} at {formatted_value} {unit or ""}.'.replace('  ', ' ').strip()
+
+    usage: dict[str, dict] = {}
+    try:
+        usage = await asyncio.wait_for(asyncio.to_thread(_artifact_usage, [item['artifact_id'] for item in selected[:100]]), timeout=0.9)
+    except Exception:
+        usage = {}
+    artifacts = []
+    for item in selected[:100]:
+        item_value, item_unit, confidence = _fact_value(item, metric)
+        if plan['intent'] == 'answer_length':
+            item_value = next((row['value'] for row in table if row.get('artifact_id') == item['artifact_id']), None)
+            item_unit = 'characters'
+            confidence = 1.0 if item_value is not None else 0.0
+        elif plan['intent'] in {'artifact_field_lookup', 'artifact_summary'} and table:
+            item_value = table[0].get('value')
+            item_unit = table[0].get('unit')
+        elif plan['intent'] == 'facet_filter':
+            item_value = plan['filter_value']
+            item_unit = None
+        artifacts.append(_public_artifact_fact(
+            item, item_value, item_unit, confidence,
+            usage.get(item['artifact_id']),
+        ))
+    if not artifacts and status == 'answered' and plan['intent'] not in {'facet_frequency'}:
+        status = 'unsupported'
+
+    # The narrative is generated only from rows included in this response.
+    for row in table:
+        if row.get('artifact_id'):
+            match = next((item for item in selected if item['artifact_id'] == row['artifact_id']), None)
+            mentions_id = row['artifact_id'] in answer
+            mentions_name = bool(match and match['name'] in answer)
+            if match and (mentions_id or mentions_name) and not (mentions_id and mentions_name):
+                status = 'error'
+                answer = 'The result failed its artifact identity check. Please retry.'
+                break
+    if status in {'answered', 'needs_clarification'} and table and not _answer_numbers_match_rows(answer, table):
+        status = 'error'
+        answer = 'The result failed its evidence check. Please retry.'
+
+    suggestions = [] if status == 'answered' else _dashboard_suggestions(question)
+    result = {
+        'status': status,
+        'request_id': request_id,
+        'interpretation': {
+            'intent': plan['intent'], 'metric': metric,
+            'label': plan.get('interpretation_label') or metric.replace('_', ' '),
+            'confidence': plan.get('confidence', 0.0),
+        },
+        'headline': answer,
+        'answer': answer,
+        'answer_source': answer_source if status == 'answered' else 'unanswerable',
+        'artifacts': artifacts,
+        'table': table,
+        'coverage': coverage,
+        'alternatives': alternatives,
+        'suggestions': suggestions,
+        'evidence': {
+            'sql': evidence_sql, 'params': evidence_params, 'row_count': len(table),
+            'data_as_of': fact_meta.get('data_as_of'), 'sources': evidence_sources,
+        },
+        'query': evidence_sql,
+        'parameters': [str(param) for param in evidence_params],
+        'rows': table,
+        'date_range': date_range,
+    }
+    return result
+
+
 def _format_sql_answer(kind: str, result_rows: list[dict], date_range: dict[str, str], meta: dict[str, Any]) -> str:
     artifact = meta.get('artifact')
     dr_label = date_range['from'] if date_range['from'] == date_range['to'] else f"{date_range['from']} to {date_range['to']}"
@@ -1182,9 +1667,64 @@ class DashboardQuestion(BaseModel):
 async def ask_dashboard(body: DashboardQuestion, request: Request):
     actor = access.require(request, 'MANAGER')
     request_id = uuid.uuid4().hex
+    if _dashboard_rate_limited(actor):
+        _record_dashboard_ask(actor, request_id, body.question, 'rate_limited', None)
+        _safe_dashboard_audit('dashboard_question', None, 'rate_limited', actor,
+                              {'request_id': request_id, 'status': 'rate_limited'})
+        raise HTTPException(429, 'Please wait before asking another dashboard question.')
+    if _PRIVATE_MANAGER_REQUEST.search(body.question):
+        suggestions = [
+            'How many visitors today?',
+            'What were the most asked questions?',
+            'What is the least visited artifact?',
+        ]
+        result = {
+            'status': 'unsupported', 'request_id': request_id,
+            'interpretation': {'intent': 'private_visitor_data', 'confidence': 0.99},
+            'headline': 'I can only provide aggregated museum activity, not visitor contact or identity details.',
+            'answer': 'I can only provide aggregated museum activity, not visitor contact or identity details.',
+            'answer_source': 'unanswerable', 'suggestions': suggestions, 'alternatives': [],
+            'query': None, 'parameters': [], 'rows': [], 'date_range': None,
+        }
+        _record_dashboard_ask(actor, request_id, body.question, 'unsupported', 'private_visitor_data')
+        _safe_dashboard_audit('dashboard_question', 'private_visitor_data', 'unsupported', actor,
+                              {'request_id': request_id, 'status': 'unsupported'})
+        return result
+    try:
+        facts, fact_meta = load_artifact_facts(config.DATA)
+    except Exception:
+        facts, fact_meta = [], {'sql': None, 'params': [], 'data_as_of': None}
+    vocabularies = build_vocabularies(facts)
+    # SQLite is the primary source for deterministic artifact facts.
+    catalog = [{'id': item['artifact_id'], 'title': item['name']} for item in facts]
+    fact_plan = classify_artifact_question(
+        body.question, facts, vocabularies,
+        high=config.DASHBOARD_INTENT_HIGH,
+        low=config.DASHBOARD_INTENT_LOW,
+        margin=config.DASHBOARD_INTENT_MARGIN,
+    )
+    if fact_plan:
+        result = await _artifact_fact_result(body.question, fact_plan, facts, fact_meta, request_id)
+        _record_dashboard_ask(actor, request_id, body.question, result['status'], fact_plan['intent'],
+                              {'row_count': result['evidence']['row_count']})
+        _safe_dashboard_audit('dashboard_question', fact_plan['intent'], result['status'], actor,
+                              {'request_id': request_id, 'status': result['status'],
+                               'question': redact_text(body.question), 'row_count': result['evidence']['row_count']})
+        return result
+
+    # For analytics questions, merge names missing from SQLite so legacy
+    # activity records and recent catalog syncs remain addressable.
     v_art = mysql_db.v_dashboard_artifacts
-    with mysql_db.rw_connection() as conn:
-        catalog = [dict(r) for r in conn.execute(select(v_art.c.id, v_art.c.title)).mappings().all()]
+    try:
+        with mysql_db.ro_connection() as conn:
+            known = {str(item['id']) for item in catalog}
+            catalog.extend(
+                {'id': str(row['id']), 'title': str(row['title'])}
+                for row in conn.execute(select(v_art.c.id, v_art.c.title)).mappings().all()
+                if str(row['id']) not in known
+            )
+    except Exception:
+        pass
 
     plan = _ask_plan(body.question, catalog)
     if not plan and config.DASHBOARD_LLM_PLAN and _is_stat_like_question(body.question):
@@ -1202,20 +1742,23 @@ async def ask_dashboard(body: DashboardQuestion, request: Request):
                         headline=rag_reply.get('answer', ''),
                         interpretation={'intent': 'artifact_content', 'confidence': 0.8},
                     )
-                    access.audit('dashboard_question', 'museum_record', principal=actor,
-                                 details={'request_id': request_id, 'status': 'answered',
-                                          'question': redact_text(body.question), 'artifact_id': artifact['id']})
+                    _record_dashboard_ask(actor, request_id, body.question, 'answered', 'artifact_content',
+                                          {'artifact_id': artifact['id']})
+                    _safe_dashboard_audit('dashboard_question', 'museum_record', 'answered', actor,
+                                          {'request_id': request_id, 'status': 'answered',
+                                           'question': redact_text(body.question), 'artifact_id': artifact['id']})
                     return rag_reply
 
-        examples_text = '; '.join(EXAMPLE_QUESTIONS)
+        suggestions = _dashboard_suggestions(body.question)
+        examples_text = '; '.join(suggestions)
         result = {
             'status': 'unsupported',
             'request_id': request_id,
             'interpretation': {'intent': 'unknown', 'confidence': 0.0},
             'headline': "I can't answer that from the available data.",
             'answer': f"I can't answer that from the available data. Try: {examples_text}",
-            'examples': EXAMPLE_QUESTIONS,
-            'suggestions': EXAMPLE_QUESTIONS,
+            'examples': suggestions,
+            'suggestions': suggestions,
             'alternatives': [],
             'answer_source': 'unanswerable',
             'query': None,
@@ -1223,9 +1766,10 @@ async def ask_dashboard(body: DashboardQuestion, request: Request):
             'rows': [],
             'date_range': None,
         }
-        access.audit('dashboard_question', None, 'unanswerable', actor,
-                     {'request_id': request_id, 'status': 'unsupported',
-                      'question': redact_text(body.question), 'answer': result['answer'][:300]})
+        _record_dashboard_ask(actor, request_id, body.question, 'unsupported', None)
+        _safe_dashboard_audit('dashboard_question', None, 'unsupported', actor,
+                              {'request_id': request_id, 'status': 'unsupported',
+                               'question': redact_text(body.question)})
         return result
 
     intent, stmt, date_range, meta = plan
@@ -1233,8 +1777,10 @@ async def ask_dashboard(body: DashboardQuestion, request: Request):
 
     _, ro_pw = config.resolve_readonly_credentials()
     if not ro_pw or ro_pw.startswith('replace-'):
-        access.audit('dashboard_question', intent, 'unavailable', actor,
-                     {'question': redact_text(body.question), 'reason': 'readonly_not_configured'})
+        _record_dashboard_ask(actor, request_id, body.question, 'error', intent,
+                              {'reason': 'readonly_not_configured'})
+        _safe_dashboard_audit('dashboard_question', intent, 'unavailable', actor,
+                              {'request_id': request_id, 'reason': 'readonly_not_configured'})
         raise HTTPException(503, 'Dashboard question account is not configured')
 
     def read():
@@ -1249,32 +1795,104 @@ async def ask_dashboard(body: DashboardQuestion, request: Request):
     except Exception as exc:
         err_text = str(exc)
         if '1142' in err_text and intent in ('problem_reports', 'uploads_detail'):
-            access.audit('dashboard_question', intent, 'unavailable', actor,
-                         {'question': redact_text(body.question), 'reason': 'readonly_view_grant_missing'})
+            _record_dashboard_ask(actor, request_id, body.question, 'error', intent,
+                                  {'reason': 'readonly_view_grant_missing'})
+            _safe_dashboard_audit('dashboard_question', intent, 'unavailable', actor,
+                                  {'request_id': request_id, 'reason': 'readonly_view_grant_missing'})
             raise HTTPException(
                 503,
                 'The read-only account needs updated grants for the reports/uploads view. Run .\\scripts\\mysql_readonly_setup.ps1.',
             )
         reason = mysql_db.sanitize_db_error(exc)
-        access.audit('dashboard_question', intent, 'unavailable', actor,
-                     {'question': redact_text(body.question), 'reason': reason})
+        _record_dashboard_ask(actor, request_id, body.question, 'error', intent, {'reason': reason})
+        _safe_dashboard_audit('dashboard_question', intent, 'unavailable', actor,
+                              {'request_id': request_id, 'reason': reason})
         raise HTTPException(503, f'Dashboard data is unavailable: {reason}')
 
     answer = _format_sql_answer(intent, result_rows, date_range, meta)
+    artifacts_by_id = {item['artifact_id']: item for item in facts}
+    enriched_artifacts = []
+    for row in result_rows[:10]:
+        ident = str(row.get('artifact_id') or row.get('id') or '')
+        item = artifacts_by_id.get(ident)
+        if not item:
+            continue
+        value_key = next((key for key in ('scans', 'questions', 'visitors', 'count', 'avg_faithfulness', 'faithfulness')
+                          if row.get(key) is not None), None)
+        value = row.get(value_key) if value_key else None
+        unit = {'scans': 'scans', 'questions': 'questions', 'visitors': 'visitors',
+                'count': 'records', 'avg_faithfulness': '%', 'faithfulness': '%'}.get(value_key)
+        usage = {
+            'scans': row.get('scans'), 'questions': row.get('questions'),
+            'avg_faithfulness': row.get('avg_faithfulness', row.get('faithfulness')),
+        }
+        enriched_artifacts.append(_public_artifact_fact(
+            item, value, unit, 1.0, usage if any(v is not None for v in usage.values()) else None,
+        ))
+    for item in enriched_artifacts:
+        if item['artifact_id'] in answer and item['name'] in answer:
+            if item.get('accession_no') and item['accession_no'] not in answer:
+                answer = answer.replace(item['name'], f"{item['name']} (accession {item['accession_no']})", 1)
+            local_fact = artifacts_by_id[item['artifact_id']]
+            answer += _source_note(local_fact)
+            break
+    # The visible answer may include catalog accession and source metadata.
+    # Include only metadata for artifacts returned by the read-only query, so
+    # those copied numbers can be checked without admitting unrelated records.
+    evidence_check_rows = list(result_rows)
+    for row in result_rows:
+        item = artifacts_by_id.get(str(row.get('artifact_id') or row.get('id') or ''))
+        if item:
+            evidence_check_rows.append({
+                'accession_no': item.get('accession_no'),
+                'source_pdf': item.get('source_pdf'),
+                'source_page': item.get('source_page'),
+            })
+    evidence_check_rows.append({
+        'returned_row_count': len(result_rows),
+        'range_from': date_range.get('from'),
+        'range_to': date_range.get('to'),
+    })
+    identity_failed = any(
+        str(row.get('artifact_id') or row.get('id') or '') in answer
+        and (row.get('title') or row.get('name'))
+        and str(row.get('title') or row.get('name')) not in answer
+        for row in result_rows
+    )
+    if identity_failed or not _answer_numbers_match_rows(answer, evidence_check_rows):
+        answer = 'The result failed its evidence check. Please retry.'
+        answer_status = 'error'
+    else:
+        answer_status = 'answered'
     result = {
-        'status': 'answered',
+        'status': answer_status,
         'request_id': request_id,
-        'interpretation': {'intent': intent, 'confidence': 0.93},
+        'interpretation': {'intent': intent, 'label': intent.replace('_', ' '), 'confidence': 0.93},
         'headline': answer,
         'answer': answer,
-        'answer_source': 'sql',
+        'answer_source': 'sql' if answer_status == 'answered' else 'unanswerable',
+        'artifacts': enriched_artifacts,
+        'table': result_rows,
+        'coverage': {'available': len(result_rows), 'total': None,
+                     'note': f'The read-only analytics view returned {len(result_rows)} matching row(s); query results are capped at 100.'},
+        'alternatives': [],
+        'suggestions': [] if answer_status == 'answered' else _dashboard_suggestions(body.question),
         'query': sql_display if '?' in sql_ran or ':' in sql_ran else sql_ran,
         'parameters': [str(p) for p in bound_params],
         'rows': result_rows,
         'date_range': date_range,
+        'evidence': {
+            'sql': sql_ran,
+            'params': bound_params,
+            'row_count': len(result_rows),
+            'data_as_of': datetime.now(timezone.utc).isoformat(timespec='seconds'),
+            'sources': [{'name': 'read_only_analytics_views', 'sql': sql_ran, 'params': bound_params}],
+        },
     }
-    access.audit('dashboard_question', intent, principal=actor,
-                 details={'request_id': request_id, 'status': 'answered',
-                          'question': redact_text(body.question), 'row_count': len(result_rows),
-                          'date_range': date_range, 'answer': redact_text(answer)[:300]})
+    _record_dashboard_ask(actor, request_id, body.question, answer_status, intent,
+                          {'row_count': len(result_rows), 'date_range': date_range})
+    _safe_dashboard_audit('dashboard_question', intent, answer_status, actor,
+                          {'request_id': request_id, 'status': answer_status,
+                           'question': redact_text(body.question), 'row_count': len(result_rows),
+                           'date_range': date_range})
     return result
